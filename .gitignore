@@ -12,7 +12,23 @@ dist-ssr
 .env.*
 !.env.example
 *.local
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
 .claude/settings.local.json
+
+# 数据库与本地数据文件
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.dump
+.supabase/
+supabase/.temp/
 
 # 日志
 *.log
