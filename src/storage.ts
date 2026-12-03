@@ -5,7 +5,7 @@ export const CORRUPT_BACKUP_PREFIX = 'planflow-v1-backup-corrupt-'
 export const CONFLICT_BACKUP_PREFIX = 'planflow-v1-backup-conflict-'
 const MAX_BACKUPS = 3
 
-function getStorage(): Storage | null {
+export function getStorage(): Storage | null {
   try {
     return typeof window !== 'undefined' ? window.localStorage : null
   } catch {

@@ -35,16 +35,16 @@ interface Ctx {
 }
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-const PROJECT_KEYS = new Set(['id', 'title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate', 'stages', 'isDemo'])
+const PROJECT_KEYS = new Set(['id', 'title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate', 'stages', 'isDemo', 'pinned', 'notes', 'isTemplate'])
 const STAGE_KEYS = new Set(['id', 'title', 'description', 'startDate', 'endDate', 'tasks'])
-const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources'])
+const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'tags', 'completedAt'])
 const SUBTASK_KEYS = new Set(['id', 'title', 'done'])
 const NOTE_KEYS = new Set(['id', 'date', 'content'])
 const RESOURCE_KEYS = new Set(['id', 'title', 'url'])
 
 const PRIORITIES: Priority[] = ['high', 'medium', 'low']
 const TASK_STATUSES: Status[] = ['todo', 'doing', 'done', 'paused']
-const PROJECT_STATUSES: Project['status'][] = ['active', 'paused', 'done']
+const PROJECT_STATUSES: Project['status'][] = ['todo', 'active', 'paused', 'done', 'archived']
 
 function isPlainObject(value: unknown): value is Obj {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
@@ -153,6 +153,13 @@ function asStringArray(value: unknown, ctx: Ctx, label: string, key: string): st
   }
   repair(ctx, `${label} 的 ${key} 缺失或非法，已使用空列表`)
   return []
+}
+
+function asOptionalTags(value: unknown, ctx: Ctx, label: string): string[] {
+  if (typeof value === 'string') {
+    return value.split(/[,，\n]/).map(item => item.trim()).filter(Boolean)
+  }
+  return asStringArray(value, ctx, label, 'tags')
 }
 
 function uniqueId(value: unknown, fallback: string, ctx: Ctx, label: string): string {
@@ -270,6 +277,9 @@ function normalizeTask(raw: Obj, index: number, stageIndex: number, ctx: Ctx, la
     subtasks: subtaskList,
     notes: noteList,
     resources: resourceList,
+    ...(raw.actualHours !== undefined ? { actualHours: asNumber(raw.actualHours, ctx, label, 'actualHours') } : {}),
+    ...(raw.tags !== undefined ? { tags: asOptionalTags(raw.tags, ctx, label) } : {}),
+    ...(raw.completedAt !== undefined ? { completedAt: asDate(raw.completedAt, ctx, label, 'completedAt') } : {}),
   } as Task
 }
 
@@ -334,6 +344,11 @@ function normalizeProject(raw: Obj, index: number, ctx: Ctx): Project {
   }
   if (typeof raw.isDemo === 'boolean') project.isDemo = raw.isDemo
   else if (raw.isDemo !== undefined) repair(ctx, `${label} 的 isDemo 非布尔值，已忽略`)
+  if (typeof raw.pinned === 'boolean') project.pinned = raw.pinned
+  else if (raw.pinned !== undefined) repair(ctx, `${label} 的 pinned 非布尔值，已忽略`)
+  if (typeof raw.isTemplate === 'boolean') project.isTemplate = raw.isTemplate
+  else if (raw.isTemplate !== undefined) repair(ctx, `${label} 的 isTemplate 非布尔值，已忽略`)
+  if (raw.notes !== undefined) project.notes = asString(raw.notes, '', ctx, label, 'notes')
   return project as unknown as Project
 }
 

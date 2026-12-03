@@ -1,10 +1,18 @@
 import type { Project, Task } from './types'
 
+const demoResources: Record<string, Task['resources']> = {
+  t4: [{ id: 't4-r1', title: 'ToonCrafter 项目主页', url: 'https://github.com/Doubiiu/ToonCrafter' }],
+  t7: [{ id: 't7-r1', title: 'AnimeRun 数据集说明', url: 'https://github.com/lisiyao21/AnimeRun' }],
+  t19: [{ id: 't19-r1', title: '论文格式规范（学校模板）', url: '' }],
+}
+
 const task = (id: string, title: string, description: string, status: Task['status'], priority: Task['priority'], dueDate: string, steps: string[], cautions: string[], subtasks: string[], criteria: string): Task => ({
   id, title, description, status, priority, startDate: '2026-11-25', dueDate, estimatedHours: 4, completionCriteria: criteria,
   steps, cautions, subtasks: subtasks.map((s, i) => ({ id: `${id}-s${i}`, title: s, done: status === 'done' || (status === 'doing' && i === 0) })),
   notes: status === 'done' ? [{ id: `${id}-n1`, date: '2026-11-29', content: '已完成，相关材料已整理归档。' }] : [],
-  resources: []
+  resources: demoResources[id] ?? [],
+  ...(status === 'done' ? { actualHours: 4, completedAt: '2026-12-01' } : status === 'doing' ? { actualHours: 2 } : {}),
+  ...(id === 't4' ? { tags: ['模型复现', '实验'] } : id === 't7' ? { tags: ['数据', '实验'] } : id === 't19' ? { tags: ['论文'] } : {}),
 })
 
 export const demoProjects: Project[] = [

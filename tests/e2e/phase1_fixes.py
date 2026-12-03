@@ -80,6 +80,7 @@ STATE = {
     "posts": [],
     "successful": 0,
     "data": {},
+    "versions": {},
     "missing_rows": set(),
 }
 
@@ -90,7 +91,16 @@ def reset_state() -> None:
     STATE["post_fail"] = 0
     STATE["posts"] = []
     STATE["successful"] = 0
+    STATE["versions"] = {}
     STATE["missing_rows"] = set()
+
+
+def row_version(uid: str) -> int:
+    return STATE["versions"].get(uid, 0)
+
+
+def updated_at() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def user_obj(uid: str) -> dict:
@@ -177,7 +187,11 @@ class MockHandler(BaseHTTPRequestHandler):
             if uid in STATE["missing_rows"]:
                 self._send_null()
                 return
-            self._send(200, {"projects": STATE["data"].get(uid, [])})
+            self._send(200, {
+                "projects": STATE["data"].get(uid, []),
+                "version": row_version(uid),
+                "updated_at": updated_at(),
+            })
             return
         if path.startswith("/realtime/"):
             self._send(404, {"message": "no realtime in mock"})
@@ -209,6 +223,38 @@ class MockHandler(BaseHTTPRequestHandler):
             return
         if path.startswith("/auth/v1/signup"):
             self._send(200, {"user": user_obj("u1")})
+            return
+        if path.startswith("/rest/v1/rpc/save_user_projects"):
+            uid = self._uid()
+            projects = body.get("p_projects")
+            base = body.get("p_base_version")
+            STATE["posts"].append({"uid": uid, "projects": projects, "base": base})
+            if STATE["post_fail"] > 0:
+                STATE["post_fail"] -= 1
+                self._send(500, {"message": "mock upsert failure", "code": "mock500"})
+                return
+            time.sleep(STATE["post_delay"])
+            current = row_version(uid)
+            if not isinstance(projects, list):
+                self._send(400, {"message": "projects must be a JSON array", "code": "22023"})
+                return
+            if base != current:
+                self._send(200, {
+                    "saved": False,
+                    "projects": STATE["data"].get(uid, []),
+                    "version": current,
+                    "updated_at": updated_at(),
+                })
+                return
+            STATE["data"][uid] = projects
+            STATE["versions"][uid] = current + 1
+            STATE["successful"] += 1
+            self._send(200, {
+                "saved": True,
+                "projects": projects,
+                "version": current + 1,
+                "updated_at": updated_at(),
+            })
             return
         if path.startswith("/rest/v1/user_projects"):
             uid = self._uid()
@@ -254,8 +300,9 @@ def start_vite(port: int, env_extra: dict | None = None) -> subprocess.Popen:
     node = shutil.which("node") or "node"
     vite = ROOT / "node_modules" / "vite" / "bin" / "vite.js"
     env = os.environ.copy()
-    env.pop("VITE_SUPABASE_URL", None)
-    env.pop("VITE_SUPABASE_ANON_KEY", None)
+    env["VITE_SUPABASE_URL"] = ""
+    env["VITE_SUPABASE_ANON_KEY"] = ""
+    env["VITE_SUPABASE_PUBLISHABLE_KEY"] = ""
     if env_extra:
         env.update(env_extra)
     proc = subprocess.Popen(
@@ -877,7 +924,7 @@ def test_r1_no_cloud_record(browser, cloud_url):
     try:
         seed_local_projects(page, cloud_url, [valid_project("r1-local", "本地项目")])
         login(page, "ur1d@test.com")
-        page.wait_for_selector(".sync-status:has-text('已连接')", timeout=10000)
+        page.wait_for_selector(".sync-status:has-text('待同步')", timeout=10000)
         assert page.get_by_text("检测到同步冲突").count() == 0
         open_project(page)
         assert "本地项目" in page.locator(".project-title-row h1").inner_text()
