@@ -40,7 +40,8 @@ def wait_until(predicate, timeout=10.0, message="condition"):
 
 
 def edit_project_title(page, title):
-    open_project(page)
+    if page.locator(".project-title-row h1").count() == 0:
+        open_project(page)
     page.get_by_role("button", name="编辑项目").click()
     page.wait_for_selector("text=编辑项目", timeout=5000)
     page.locator("input[name=title]").fill(title)
@@ -193,6 +194,32 @@ def test_offline_draft_survives_close_and_reconnect(browser, cloud_url):
         context.set_offline(True)
         page.evaluate("window.dispatchEvent(new Event('offline'))")
         edit_project_title(page, "离线修改后的项目")
+        open_project(page)
+        if page.locator(".stage-task .task-status-icon").count() == 0:
+            page.locator(".stage-toggle").first.click()
+        page.locator(".stage-task-main").first.click()
+        page.wait_for_selector(".task-drawer", timeout=5000)
+        for title, parent in (("离线一级", None), ("离线二级", "离线一级"), ("离线三级完成", "离线二级"), ("离线三级未完成", "离线二级")):
+            if parent:
+                page.get_by_role("button", name=f"为 {parent} 添加子项").click()
+                form = page.locator(".nested-child", has=page.locator(f'input[aria-label="为 {parent} 添加子项标题"]'))
+                form.locator("input").fill(title)
+                form.get_by_role("button", name="添加").click()
+            else:
+                form = page.locator(".add-subtask-form").first
+                form.locator("input[name=subtask]").fill(title)
+                form.get_by_role("button", name="添加").click()
+            page.wait_for_timeout(150)
+        page.locator(".subtask-row", has_text="离线三级完成").first.locator('input[type=checkbox]').click()
+        page.wait_for_timeout(250)
+        assert page.locator(".subtask-row", has_text="离线二级").first.locator('input[type=checkbox]').evaluate("el => el.indeterminate")
+        page.locator("#note-input").fill("离线执行记录")
+        page.get_by_role("button", name="添加记录").click()
+        page.wait_for_timeout(300)
+        page.locator('.task-drawer button[aria-label="关闭任务详情"]').click()
+        page.get_by_role("button", name="归档项目", exact=True).click()
+        page.locator(".modal").get_by_role("button", name="归档项目", exact=True).click()
+        page.wait_for_timeout(300)
         page.wait_for_selector(".sync-status:has-text('离线')", timeout=8000)
         wait_until(lambda: page.evaluate(
             "Boolean(localStorage.getItem('planflow-v2-cloud-draft:" + uid + "'))"), 5, "draft stored")
@@ -205,6 +232,13 @@ def test_offline_draft_survives_close_and_reconnect(browser, cloud_url):
         wait_app(page)
         page.wait_for_selector(".sync-status:has-text('已同步')", timeout=15000)
         wait_until(lambda: STATE["data"][uid][0]["title"] == "离线修改后的项目", 10, "offline edit uploaded")
+        assert STATE["data"][uid][0]["status"] == "archived"
+        task = STATE["data"][uid][0]["stages"][0]["tasks"][0]
+        parent = task["subtasks"][0]["children"][0]
+        assert parent["title"] == "离线二级" and parent["done"] is False
+        assert parent["children"][0]["title"] == "离线三级完成" and parent["children"][0]["done"] is True
+        assert parent["children"][1]["title"] == "离线三级未完成" and parent["children"][1]["done"] is False
+        assert task["notes"][0]["content"] == "离线执行记录"
         assert not errors, errors
         print("PASS offline draft survives closing the tab and uploads after reconnect")
     finally:
@@ -223,9 +257,9 @@ def test_empty_cloud_array_is_valid(browser, cloud_url):
         login(page, f"{uid}@test.com")
         page.wait_for_selector(".sync-status:has-text('已同步')", timeout=10000)
         assert page.get_by_text("检测到同步冲突").count() == 0
-        page.get_by_role("button", name="我的项目").first.click()
-        page.wait_for_timeout(300)
-        assert page.locator(".project-card").count() == 0
+        page.locator('.sidebar .nav-item[data-nav="项目"]').first.click()
+        page.wait_for_selector(".project-list-toolbar", timeout=5000)
+        assert page.locator(".project-list-grid .project-card").count() == 0
         assert page.locator(".stage-toggle").count() == 0
         assert STATE["data"][uid] == []
         assert STATE["posts"] == []

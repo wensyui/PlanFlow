@@ -23,6 +23,22 @@ try {
     path.join(root, 'src', 'syncDecision.ts'),
     path.join(root, 'src', 'storage.ts'),
     path.join(root, 'src', 'cloudDraft.ts'),
+    path.join(root, 'src', 'lib', 'plan.ts'),
+    path.join(root, 'src', 'lib', 'reviews.ts'),
+    path.join(root, 'src', 'lib', 'meta.ts'),
+    path.join(root, 'src', 'lib', 'checkin.ts'),
+    path.join(root, 'src', 'lib', 'checklist.ts'),
+    path.join(root, 'src', 'lib', 'reorder.ts'),
+    path.join(root, 'src', 'lib', 'timer.ts'),
+    path.join(root, 'src', 'lib', 'validation.ts'),
+    path.join(root, 'src', 'lib', 'actualHours.ts'),
+    path.join(root, 'src', 'lib', 'templateDraft.ts'),
+    path.join(root, 'src', 'lib', 'storageStats.ts'),
+    path.join(root, 'src', 'lib', 'tombstones.ts'),
+    path.join(root, 'src', 'lib', 'summaries.ts'),
+    path.join(root, 'src', 'lib', 'dataCleanup.ts'),
+    path.join(root, 'src', 'lib', 'legacyCleanup.ts'),
+    path.join(root, 'src', 'lib', 'restoreCopy.ts'),
     '--outDir', outDir,
     '--module', 'commonjs',
     '--target', 'es2020',
@@ -54,7 +70,29 @@ try {
   const { mergeProjectDocuments, mergeKeepingBoth, duplicateProject } = require(path.join(outDir, 'merge.js'))
   const { decideRemoteUpdate } = require(path.join(outDir, 'syncDecision.js'))
   const { readDraft, writeDraft, clearDraft, readAck, writeAck, readEmergencyDraft, writeEmergencyDraft, CLOUD_DRAFT_PREFIX } = require(path.join(outDir, 'cloudDraft.js'))
+  const { effectiveQuadrant, greetingForHour, intervalError, safeResourceHref, taskTimeError } = require(path.join(outDir, 'lib', 'plan.js'))
+  const { checkinDayInfo, checkinRange, countRecords, isCheckinActive } = require(path.join(outDir, 'lib', 'checkin.js'))
+  const { addSubtaskNode, allSubtasksDone, countSubtasks, moveSubtaskNode, removeSubtaskNode, subtaskBoxState, taskBoxState, toggleSubtaskTree, updateSubtaskTitle } = require(path.join(outDir, 'lib', 'checklist.js'))
+  const { moveItemBy, moveItemTo } = require(path.join(outDir, 'lib', 'reorder.js'))
+  const { resolveActiveTimers } = require(path.join(outDir, 'lib', 'timer.js'))
+  const { projectDateError, stageDateError, validateProjectDateRanges } = require(path.join(outDir, 'lib', 'validation.js'))
+  const { manualActualHours, timedHours, totalActualHours } = require(path.join(outDir, 'lib', 'actualHours.js'))
+  const { weekStartOf } = require(path.join(outDir, 'lib', 'reviews.js'))
+  const { clearMetaTaskRefs, defaultPlanMeta, getPlanMeta, upsertPlanMeta, migrateLegacyReviews } = require(path.join(outDir, 'lib', 'meta.js'))
+  const { analyzeProjects, analyzeLocalStorage, readStorageEstimate, describeStorageEntry, formatBytes, sizeLevel, utf8Bytes, SIZE_NOTICE_BYTES, SIZE_WARNING_BYTES, SIZE_DANGER_BYTES } = require(path.join(outDir, 'lib', 'storageStats.js'))
+  const { applyCleanup, previewCleanup } = require(path.join(outDir, 'lib', 'dataCleanup.js'))
+  const { addTombstones, mergeTombstones, pruneTombstones } = require(path.join(outDir, 'lib', 'tombstones.js'))
+  const { stripLegacyCleanupLogs } = require(path.join(outDir, 'lib', 'legacyCleanup.js'))
+  const { parseStoredProjects } = require(path.join(outDir, 'lib', 'restoreCopy.js'))
   const demo = () => JSON.parse(JSON.stringify(demoProjects))
+  const metaProject = meta => ({
+    id: '__planflow_meta__', title: 'PlanFlow 计划数据', description: '', category: '系统', color: '#6d75df',
+    priority: 'low', status: 'archived', startDate: '', endDate: '', stages: [], isSystem: true, planflowMeta: meta,
+  })
+  const time_entry_fixture = (id, project) => ({
+    id, taskId: project.stages[0].tasks[0].id, projectId: project.id, stageId: project.stages[0].id,
+    startedAt: '2026-01-10T10:00:00.000Z', endedAt: '2026-01-10T11:00:00.000Z', seconds: 3600,
+  })
 
   const tests = [
     ['valid demo data round-trips without changes', () => {
@@ -163,6 +201,308 @@ try {
       const reopened = applyTaskStatus(done, 'doing')
       assert.equal(reopened.completedAt, undefined)
       assert.equal(Object.prototype.hasOwnProperty.call(reopened, 'completedAt'), false)
+    }],
+    ['resource links allow only web and mail protocols', () => {
+      assert.equal(safeResourceHref('https://example.com/a'), 'https://example.com/a')
+      assert.equal(safeResourceHref('http://example.com'), 'http://example.com')
+      assert.equal(safeResourceHref('mailto:test@example.com'), 'mailto:test@example.com')
+      assert.equal(safeResourceHref('javascript:alert(1)'), null)
+      assert.equal(safeResourceHref('data:text/html,<script>alert(1)</script>'), null)
+      assert.equal(safeResourceHref('D:\data\file.pdf'), null)
+      assert.equal(safeResourceHref(''), null)
+    }],
+    ['greeting follows local time of day', () => {
+      assert.equal(greetingForHour(4), '夜深了')
+      assert.equal(greetingForHour(8), '早上好')
+      assert.equal(greetingForHour(13), '下午好')
+      assert.equal(greetingForHour(20), '晚上好')
+    }],
+    ['review week starts on Monday', () => {
+      assert.equal(weekStartOf('2026-12-02'), '2026-11-30')
+      assert.equal(weekStartOf('2026-11-30'), '2026-11-30')
+      assert.equal(weekStartOf('2026-12-06'), '2026-11-30')
+      assert.equal(weekStartOf('2026-12-07'), '2026-12-07')
+    }],
+    ['planned start/end normalize and reject invalid datetimes', () => {
+      const input = demo()
+      input[0].stages[0].tasks[0].plannedStart = '2026-12-02T09:15'
+      input[0].stages[0].tasks[0].plannedEnd = '2026-12-02T10:45'
+      input[0].stages[0].tasks[1].plannedStart = '2026-02-30T25:00'
+      const first = normalizeProjects(input)
+      assert.equal(first.projects[0].stages[0].tasks[0].plannedStart, '2026-12-02T09:15')
+      assert.equal(first.projects[0].stages[0].tasks[0].plannedEnd, '2026-12-02T10:45')
+      assert.equal(first.projects[0].stages[0].tasks[1].plannedStart, '')
+      assert.equal(first.report.changed, true)
+      const second = normalizeProjects(JSON.parse(JSON.stringify(first.projects)))
+      assert.equal(second.report.changed, false)
+    }],
+    ['plan meta round-trips through the reserved project record', () => {
+      const base = demo()
+      const meta = { ...defaultPlanMeta(), reviews: [{ id: 'r1', weekStart: '2026-11-30', done: 'done', unfinished: '', reasons: '', next: '', createdAt: '2026-12-02T00:00:00.000Z' }] }
+      const withMeta = upsertPlanMeta(base, meta)
+      assert.equal(withMeta.length, base.length + 1)
+      assert.equal(getPlanMeta(withMeta).reviews[0].id, 'r1')
+      assert.equal(getPlanMeta(withMeta).pomodoroSettings.focusMinutes, 25)
+      const normalized = normalizeProjects(JSON.parse(JSON.stringify(withMeta)))
+      assert.equal(getPlanMeta(normalized.projects).reviews[0].done, 'done')
+      assert.equal(normalized.report.changed, false)
+    }],
+    ['task and schedule time ranges reject inverted input', () => {
+      assert.equal(taskTimeError({ startDate: '2026-12-05', dueDate: '2026-12-01' }), '开始日期不能晚于截止日期')
+      assert.equal(taskTimeError({ startDate: '2026-12-05', dueDate: '2026-12-05' }), null)
+      assert.equal(taskTimeError({ startDate: '', dueDate: '', plannedStart: '2026-12-03T10:00', plannedEnd: '' }), '计划开始和计划结束必须同时填写，或同时留空')
+      assert.equal(taskTimeError({ startDate: '', dueDate: '', plannedStart: '2026-12-03T10:00', plannedEnd: '2026-12-03T09:00' }), '计划结束时间必须晚于计划开始时间')
+      assert.equal(taskTimeError({ startDate: '', dueDate: '', plannedStart: '2026-12-03T10:00', plannedEnd: '2026-12-03T11:00' }), null)
+      assert.equal(intervalError('2026-12-03T10:00', '2026-12-03T10:00'), '结束时间必须晚于开始时间')
+      assert.equal(intervalError('', '2026-12-03T10:00'), '开始时间和结束时间都必须填写')
+    }],
+    ['quadrant defaults are explicit and stable', () => {
+      assert.equal(effectiveQuadrant({ priority: 'high', dueDate: '' }, '2026-12-03'), 'q1')
+      assert.equal(effectiveQuadrant({ priority: 'medium', dueDate: '2027-01-01' }, '2026-12-03'), 'q2')
+      assert.equal(effectiveQuadrant({ priority: 'low', dueDate: '2026-12-04' }, '2026-12-03'), 'q3')
+      assert.equal(effectiveQuadrant({ priority: 'low', dueDate: '' }, '2026-12-03'), 'q4')
+      assert.equal(effectiveQuadrant({ priority: 'low', dueDate: '', importance: 'high' }, '2026-12-03'), 'q2')
+      assert.equal(effectiveQuadrant({ priority: 'high', dueDate: '', importance: 'low', urgency: 'low' }, '2026-12-03'), 'q4')
+    }],
+    ['check-in day rule stores the local calendar date and offset', () => {
+      const now = new Date('2026-12-03T23:30:00')
+      const info = checkinDayInfo(now)
+      assert.equal(info.date, localDateString(now))
+      assert.equal(info.timezoneOffsetMinutes, -now.getTimezoneOffset())
+      assert.equal(typeof info.timeZone, 'string')
+    }],
+    ['check-in validity and counts honor optional ranges', () => {
+      const task = { id: 'c1', title: '阅读', description: '', startDate: '2026-12-01', endDate: '2026-12-31', createdAt: '' }
+      assert.equal(isCheckinActive(task, '2026-11-30'), false)
+      assert.equal(isCheckinActive(task, '2026-12-15'), true)
+      assert.equal(isCheckinActive(task, '2027-01-01'), false)
+      assert.equal(isCheckinActive({ ...task, startDate: '', endDate: '' }, '2030-01-01'), true)
+      const records = [{ id: 'r1', taskId: 'c1', date: '2026-12-01', checkedAt: '2026-12-01T08:00:00Z' }, { id: 'r2', taskId: 'c1', date: '2026-12-01', checkedAt: '2026-12-01T20:00:00Z' }, { id: 'r3', taskId: 'c1', date: '2026-12-02', checkedAt: '2026-12-02T08:00:00Z' }]
+      assert.equal(countRecords(records, 'c1', '2026-12-01', '2026-12-07'), 3)
+      assert.deepEqual(checkinRange('2026-12-03', 'week'), { start: '2026-11-30', end: '2026-12-06' })
+    }],
+    ['quadrant fields and check-in data normalize without touching old tasks', () => {
+      const project = demo()[0]
+      project.stages[0].tasks[0].importance = 'high'
+      project.stages[0].tasks[0].urgency = 'low'
+      const meta = { ...defaultPlanMeta(), checkinTasks: [{ id: 'c1', title: '阅读', description: '', startDate: '2026-12-01', endDate: '', createdAt: '2026-12-01T00:00:00.000Z' }], checkinRecords: [{ id: 'cr1', taskId: 'c1', date: '2026-12-03', checkedAt: '2026-12-03T08:00:00.000Z' }] }
+      const input = upsertPlanMeta([project], meta)
+      const result = normalizeProjects(JSON.parse(JSON.stringify(input)))
+      assert.equal(result.projects[0].stages[0].tasks[0].importance, 'high')
+      assert.equal(result.projects[0].stages[0].tasks[0].urgency, 'low')
+      assert.equal(getPlanMeta(result.projects).checkinTasks[0].id, 'c1')
+      assert.equal(getPlanMeta(result.projects).checkinRecords[0].date, '2026-12-03')
+      assert.equal(result.report.changed, false)
+      const old = normalizeProjects(JSON.parse(JSON.stringify(upsertPlanMeta(demo(), { ...defaultPlanMeta(), checkinTasks: [], checkinRecords: [] }))))
+      assert.equal(old.report.changed, false)
+    }],
+    ['check-in merge unions records and keeps a visible copy on delete conflict', () => {
+      const task = { id: 'c1', title: '阅读', description: '', startDate: '', endDate: '', createdAt: '2026-12-01T00:00:00.000Z' }
+      const record = (id) => ({ id, taskId: 'c1', date: '2026-12-03', checkedAt: '2026-12-03T08:00:00.000Z' })
+      const base = upsertPlanMeta(demo(), { ...defaultPlanMeta(), checkinTasks: [task], checkinRecords: [record('r1')] })
+      const local = upsertPlanMeta(demo(), { ...defaultPlanMeta(), checkinTasks: [task], checkinRecords: [record('r1'), record('r2')] })
+      const remote = upsertPlanMeta(demo(), { ...defaultPlanMeta(), checkinTasks: [task], checkinRecords: [record('r1'), record('r3')] })
+      let counter = 0
+      const merged = mergeProjectDocuments(base, local, remote, () => `copy-${++counter}`)
+      assert.deepEqual(getPlanMeta(merged.merged).checkinRecords.map(item => item.id).sort(), ['r1', 'r2', 'r3'])
+      const deleted = upsertPlanMeta(demo(), { ...defaultPlanMeta(), checkinTasks: [], checkinRecords: [] })
+      const orphan = mergeProjectDocuments(base, deleted, remote, () => `copy-${++counter}`)
+      const keptMeta = getPlanMeta(orphan.merged)
+      assert.equal(keptMeta.checkinTasks.length, 1)
+      assert.ok(keptMeta.checkinTasks[0].title.endsWith("（同步保留）"))
+      assert.equal(keptMeta.checkinRecords.length, 1)
+      assert.equal(keptMeta.checkinRecords[0].taskId, keptMeta.checkinTasks[0].id)
+    }],
+    ['check-in task conflicts create copies without losing records', () => {
+      const baseTask = { id: 'c1', title: '阅读', description: '', startDate: '', endDate: '', createdAt: '2026-12-01T00:00:00.000Z' }
+      const record = { id: 'r1', taskId: 'c1', date: '2026-12-03', checkedAt: '2026-12-03T08:00:00.000Z' }
+      const base = upsertPlanMeta(demo(), { ...defaultPlanMeta(), checkinTasks: [baseTask], checkinRecords: [record] })
+      const local = upsertPlanMeta(demo(), { ...defaultPlanMeta(), checkinTasks: [{ ...baseTask, title: '本地标题' }], checkinRecords: [record] })
+      const remote = upsertPlanMeta(demo(), { ...defaultPlanMeta(), checkinTasks: [{ ...baseTask, title: '远端标题' }], checkinRecords: [record] })
+      let counter = 0
+      const merged = mergeProjectDocuments(base, local, remote, () => `copy-${++counter}`)
+      const tasks = getPlanMeta(merged.merged).checkinTasks
+      assert.equal(tasks.length, 2)
+      assert.equal(tasks.find(task => task.id === 'c1').title, '本地标题')
+      assert.equal(tasks.find(task => task.id === 'copy-1').title, '远端标题')
+      assert.equal(getPlanMeta(merged.merged).checkinRecords[0].id, 'r1')
+    }],
+    ['nested checklist supports three levels, completion, edit, move and delete', () => {
+      let tree = [
+        { id: 'a', title: '根任务', done: false, children: [
+          { id: 'a1', title: '二级', done: false, children: [{ id: 'a11', title: '三级', done: false }] },
+        ] },
+        { id: 'b', title: '第二个根', done: false },
+      ]
+      tree = toggleSubtaskTree(tree, 'a11', true)
+      assert.equal(tree[0].children[0].children[0].done, true)
+      assert.equal(tree[0].children[0].done, true)
+      assert.equal(tree[0].done, true)
+      assert.equal(allSubtasksDone(tree), false)
+      tree = addSubtaskNode(tree, 'a11', { id: 'a111', title: '四级', done: false })
+      assert.equal(tree[0].done, false)
+      assert.equal(countSubtasks(tree).total, 5)
+      tree = updateSubtaskTitle(tree, 'a111', '四级改名')
+      assert.equal(tree[0].children[0].children[0].children[0].title, '四级改名')
+      tree = moveSubtaskNode(tree, 'b', -1)
+      assert.deepEqual(tree.map(node => node.id), ['b', 'a'])
+      tree = removeSubtaskNode(tree, 'a11')
+      assert.deepEqual(tree.find(node => node.id === 'a').children[0].children, [])
+    }],
+    ['checklist nodes derive three states recursively at 2, 3 and 6 levels', () => {
+      const leaf = (id, done) => ({ id, title: id, done })
+      const two = { id: 'r2', title: 'r2', done: false, children: [leaf('r2a', true), leaf('r2b', false)] }
+      const three = { id: 'r3', title: 'r3', done: false, children: [{ id: 'r3a', title: 'r3a', done: false, children: [leaf('r3b', true), leaf('r3c', false)] }] }
+      let six = leaf('l6b', false)
+      for (let level = 6; level >= 1; level -= 1) {
+        if (level === 6) six = { id: 'l6', title: 'l6', done: false, children: [leaf('l6a', true), six] }
+        else six = { id: `l${level}`, title: `l${level}`, done: false, children: [six] }
+      }
+      assert.equal(subtaskBoxState(two), 'partial')
+      assert.equal(subtaskBoxState(three), 'partial')
+      assert.equal(subtaskBoxState(three.children[0]), 'partial')
+      assert.equal(subtaskBoxState(six), 'partial')
+      let node = six
+      while (node.children?.length) { assert.equal(subtaskBoxState(node), 'partial'); node = node.children[0] }
+      const completedTwo = toggleSubtaskTree([two], 'r2', true)[0]
+      assert.equal(subtaskBoxState(completedTwo), 'done')
+      const reopened = toggleSubtaskTree([completedTwo], 'r2', false)[0]
+      assert.equal(subtaskBoxState(reopened), 'empty')
+      const afterLeaf = toggleSubtaskTree([three], 'r3c', true)[0]
+      assert.equal(subtaskBoxState(afterLeaf), 'done')
+      const afterUncheck = toggleSubtaskTree([afterLeaf], 'r3b', false)[0]
+      assert.equal(subtaskBoxState(afterUncheck), 'partial')
+      assert.equal(subtaskBoxState(afterUncheck.children[0]), 'partial')
+    }],
+    ['task box state is empty/partial/done and respects manual completion', () => {
+      const leaf = (done) => ({ id: Math.random().toString(36).slice(2), title: 'x', done })
+      assert.equal(taskBoxState({ status: 'todo', subtasks: [] }), 'none')
+      assert.equal(taskBoxState({ status: 'doing', subtasks: [] }), 'none')
+      assert.equal(taskBoxState({ status: 'todo', subtasks: [leaf(false), leaf(false)] }), 'empty')
+      assert.equal(taskBoxState({ status: 'todo', subtasks: [leaf(true), leaf(false)] }), 'partial')
+      assert.equal(taskBoxState({ status: 'doing', subtasks: [{ id: 'p', title: 'p', done: false, children: [{ id: 'c1', title: 'c1', done: true }, { id: 'c2', title: 'c2', done: false }] }] }), 'partial')
+      assert.equal(taskBoxState({ status: 'todo', subtasks: [leaf(true), leaf(true)] }), 'done')
+      assert.equal(taskBoxState({ status: 'done', subtasks: [leaf(false)] }), 'done')
+    }],
+    ['reorder helpers move items before/after and by direction', () => {
+      const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+      assert.deepEqual(moveItemTo(list, 'c', 'a', false).map(item => item.id), ['c', 'a', 'b'])
+      assert.deepEqual(moveItemTo(list, 'a', 'c', true).map(item => item.id), ['b', 'c', 'a'])
+      assert.deepEqual(moveItemBy(list, 'b', -1).map(item => item.id), ['b', 'a', 'c'])
+      assert.equal(moveItemBy(list, 'a', -1), list)
+    }],
+    ['timer conflict keeps earlier timer and archives the losing segment', () => {
+      const projectA = demo()[0]
+      const projectB = demo()[1]
+      const taskA = projectA.stages[0].tasks[0]
+      const taskB = projectB.stages[0].tasks[0]
+      const timerA = { taskId: taskA.id, projectId: projectA.id, stageId: projectA.stages[0].id, startedAt: '2026-12-03T10:00:00.000Z', accumulatedSeconds: 0, runningSince: '2026-12-03T10:00:00.000Z', deviceId: 'tab-a' }
+      const timerB = { taskId: taskB.id, projectId: projectB.id, stageId: projectB.stages[0].id, startedAt: '2026-12-03T10:01:00.000Z', accumulatedSeconds: 0, runningSince: '2026-12-03T10:01:00.000Z', deviceId: 'tab-b' }
+      const now = new Date('2026-12-03T10:05:00.000Z').getTime()
+      let counter = 0
+      const resolved = resolveActiveTimers(null, timerA, timerB, () => `timer-copy-${++counter}`, now)
+      assert.equal(resolved.activeTimer.taskId, taskA.id)
+      assert.equal(resolved.archived.length, 1)
+      assert.equal(resolved.archived[0].taskId, taskB.id)
+      assert.equal(resolved.archived[0].seconds, 240)
+      assert.equal(resolved.archived[0].source, 'timer-conflict')
+      assert.equal(resolved.archived[0].actualHoursApplied, false)
+
+      const base = upsertPlanMeta([projectA, projectB], { ...defaultPlanMeta(), activeTimer: null })
+      const local = upsertPlanMeta([projectA, projectB], { ...defaultPlanMeta(), activeTimer: timerA })
+      const remote = upsertPlanMeta([projectA, projectB], { ...defaultPlanMeta(), activeTimer: timerB })
+      const merged = mergeProjectDocuments(base, local, remote, () => `timer-copy-${++counter}`)
+      assert.equal(merged.timerConflicts, 1)
+      const meta = getPlanMeta(merged.merged)
+      assert.equal(meta.activeTimer.taskId, taskA.id)
+      assert.equal(meta.timeEntries[0].taskId, taskB.id)
+      assert.equal(meta.timeEntries[0].actualHoursApplied, true)
+      const mergedTaskB = merged.merged.find(project => project.id === projectB.id).stages[0].tasks.find(task => task.id === taskB.id)
+      assert.ok(mergedTaskB.actualHours > (taskB.actualHours ?? 0))
+    }],
+    ['three-level subtasks and edited note metadata normalize idempotently', () => {
+      const project = demo()[0]
+      const task = project.stages[0].tasks[0]
+      task.subtasks = [{ id: 's1', title: '一级', done: false, children: [{ id: 's2', title: '二级', done: false, children: [{ id: 's3', title: '三级', done: true }] }] }]
+      task.notes = [{ id: 'n1', date: '2026-12-01', content: '记录', updatedAt: '2026-12-03T00:00:00.000Z' }]
+      const first = normalizeProjects([project])
+      const flatTask = first.projects[0].stages[0].tasks[0]
+      assert.equal(flatTask.subtasks[0].children[0].children[0].title, '三级')
+      assert.equal(flatTask.notes[0].updatedAt, '2026-12-03T00:00:00.000Z')
+      const second = normalizeProjects(JSON.parse(JSON.stringify(first.projects)))
+      assert.equal(second.report.changed, false)
+    }],
+    ['review project association and history snapshots normalize safely', () => {
+      const meta = { ...defaultPlanMeta(), reviews: [{ id: 'rv', weekStart: '2026-12-01', done: 'x', unfinished: '', reasons: '', next: '', createdAt: '2026-12-03T00:00:00Z', projectId: 'p1', projectTitle: '项目一' }], timeEntries: [{ id: 'te', taskId: 't1', projectId: 'p1', stageId: 's1', startedAt: '2026-12-03T08:00:00Z', endedAt: '2026-12-03T09:00:00Z', seconds: 3600, taskTitle: '任务一', projectTitle: '项目一', stageTitle: '阶段一' }], focusSessions: [{ id: 'fs', taskId: 't1', mode: 'focus', startedAt: '2026-12-03T09:00:00Z', endedAt: '2026-12-03T09:25:00Z', minutes: 25, completed: true, taskTitle: '任务一' }] }
+      const input = upsertPlanMeta(demo(), meta)
+      const result = normalizeProjects(JSON.parse(JSON.stringify(input)))
+      assert.equal(getPlanMeta(result.projects).reviews[0].projectId, 'p1')
+      assert.equal(getPlanMeta(result.projects).reviews[0].projectTitle, '项目一')
+      assert.equal(getPlanMeta(result.projects).timeEntries[0].taskTitle, '任务一')
+      assert.equal(getPlanMeta(result.projects).focusSessions[0].taskTitle, '任务一')
+    }],
+    ['project/stage/task date bounds are validated without mutating historical data', () => {
+      assert.equal(projectDateError('2026-12-10', '2026-12-01'), '项目开始日期不能晚于项目结束日期')
+      assert.equal(stageDateError('2026-11-01', '2026-12-01', '2026-12-01', '2027-01-01'), '阶段开始日期不能早于项目开始日期（2026-12-01）')
+      assert.equal(stageDateError('2026-12-01', '2027-02-01', '2026-12-01', '2027-01-01'), '阶段结束日期不能晚于项目结束日期（2027-01-01）')
+      const project = demo()[0]
+      project.startDate = '2026-12-01'; project.endDate = '2026-12-31'
+      project.stages[0].startDate = '2026-12-01'; project.stages[0].endDate = '2026-12-31'
+      project.stages[0].tasks[0].startDate = '2026-11-01'
+      project.stages[0].tasks[0].dueDate = '2026-12-05'
+      const before = JSON.stringify(project)
+      const issues = validateProjectDateRanges([project])
+      assert.ok(issues.some(issue => issue.includes('任务开始日期')))
+      assert.equal(JSON.stringify(project), before)
+    }],
+    ['manual and timed actual hours stay separate and are not double counted', () => {
+      const entry = { id: 't1', taskId: 'task', projectId: 'p', stageId: 's', startedAt: '2026-12-03T08:00:00Z', endedAt: '2026-12-03T09:00:00Z', seconds: 3600 }
+      assert.equal(timedHours([entry], 'task'), 1)
+      assert.equal(manualActualHours({ id: 'task', actualHours: 3 }, [entry]), 2)
+      assert.equal(manualActualHours({ id: 'task', actualHours: 3, manualActualHours: 1 }, [entry]), 1)
+      assert.equal(totalActualHours(1, 1), 2)
+    }],
+    ['check-in date rule stores local date plus timezone audit fields', () => {
+      const result = normalizeProjects([demo()[0], { id: '__planflow_meta__', title: 'meta', description: '', category: '系统', color: '#6d75df', priority: 'low', status: 'archived', startDate: '', endDate: '', stages: [], isSystem: true, planflowMeta: { ...defaultPlanMeta(), checkinTasks: [{ id: 'c', title: '阅读', description: '', startDate: '', endDate: '', createdAt: '2026-12-01T00:00:00Z' }], checkinRecords: [{ id: 'r', taskId: 'c', date: '2026-12-03', checkedAt: '2026-12-03T15:30:00Z', timezoneOffsetMinutes: 480, timeZone: 'Asia/Shanghai' }] } }])
+      const record = getPlanMeta(result.projects).checkinRecords[0]
+      assert.equal(record.date, '2026-12-03')
+      assert.equal(record.timezoneOffsetMinutes, 480)
+      assert.equal(record.timeZone, 'Asia/Shanghai')
+    }],
+    ['deleting a task clears its active timer and pomodoro but keeps history', () => {
+      const activeTimer = { projectId: 'p1', stageId: 's1', taskId: 't1', startedAt: '2026-12-03T08:00:00.000Z', runningSince: '2026-12-03T08:00:00.000Z', accumulatedSeconds: 0 }
+      const activePomodoro = { mode: 'focus', taskId: 't1', startedAt: '2026-12-03T08:00:00.000Z', endsAt: null, remainingSeconds: 600, deviceId: 'd1' }
+      const meta = { ...defaultPlanMeta(), activeTimer, activePomodoro, timeEntries: [{ id: 'e1', projectId: 'p1', stageId: 's1', taskId: 't1', startedAt: '2026-12-03T07:00:00.000Z', endedAt: '2026-12-03T07:30:00.000Z', seconds: 1800 }] }
+      const cleared = clearMetaTaskRefs(meta, new Set(['t1']))
+      assert.equal(cleared.activeTimer, null)
+      assert.equal(cleared.activePomodoro, null)
+      assert.equal(cleared.timeEntries[0].id, 'e1')
+      assert.equal(clearMetaTaskRefs(meta, new Set(['other'])), meta)
+    }],
+    ['legacy reviews migrate once without deleting older records', () => {
+      const base = demo()
+      const legacy = [{ id: 'legacy-1', weekStart: '2026-11-23', done: 'old', unfinished: '', reasons: '', next: '', createdAt: '2026-11-29T00:00:00.000Z' }]
+      const first = migrateLegacyReviews(base, legacy)
+      assert.equal(getPlanMeta(first).reviews.length, 1)
+      assert.equal(getPlanMeta(first).legacyReviewsMigrated, true)
+      const second = migrateLegacyReviews(first, [...legacy, { ...legacy[0], id: 'legacy-2' }])
+      assert.equal(getPlanMeta(second).reviews.length, 1)
+    }],
+    ['meta three-way merge unions reviews and keeps conflicting copies', () => {
+      const meta = (reviews, activeTimer = null) => ({ ...defaultPlanMeta(), reviews, activeTimer })
+      const review = (id, done) => ({ id, weekStart: '2026-11-30', done, unfinished: '', reasons: '', next: '', createdAt: '2026-12-01T00:00:00.000Z' })
+      const metaProject = value => ({ id: '__planflow_meta__', title: 'meta', description: '', category: '系统', color: '#6d75df', priority: 'low', status: 'archived', startDate: '', endDate: '', stages: [], isSystem: true, planflowMeta: value })
+      const base = [...demo(), metaProject(meta([review('same', 'base')]))]
+      const local = [...demo(), metaProject(meta([review('same', 'local'), review('local-only', 'L')]))]
+      const remote = [...demo(), metaProject(meta([review('same', 'remote'), review('remote-only', 'R')]))]
+      let counter = 0
+      const result = mergeProjectDocuments(base, local, remote, () => `copy-${++counter}`)
+      assert.equal(result.conflicts.length, 0)
+      const mergedMeta = getPlanMeta(result.merged)
+      assert.deepEqual(mergedMeta.reviews.map(item => item.id).sort(), ['copy-1', 'local-only', 'remote-only', 'same'])
+      assert.equal(mergedMeta.reviews.find(item => item.id === 'same').done, 'local')
+      assert.equal(mergedMeta.reviews.find(item => item.id === 'copy-1').copiedFrom, 'same')
+      assert.equal(getPlanMeta(result.merged).timeEntries.length, 0)
     }],
     ['local date helpers', () => {
       assert.equal(localDateString(new Date(2026, 11, 1, 0, 30)), '2026-12-01')
@@ -298,12 +638,290 @@ try {
       assert.equal(emergency.corrupt, false)
       assert.deepEqual(emergency.draft.projects, draft.projects)
     }],
+    ['storage stats count empty data and handle serialization failure', () => {
+      const empty = analyzeProjects([])
+      assert.equal(empty.ok, true)
+      assert.equal(empty.bytes, utf8Bytes('[]'))
+      assert.equal(empty.projects, 0)
+      assert.equal(empty.stages, 0)
+      assert.equal(empty.tasks, 0)
+      assert.equal(empty.subtasks, 0)
+      assert.equal(empty.level, 'ok')
+      assert.equal(empty.largestProjects.length, 0)
+      assert.equal(empty.largestTasks.length, 0)
+
+      const circular = { id: 'circular', title: '循环数据', status: 'active', stages: [] }
+      circular.self = circular
+      const broken = analyzeProjects([circular])
+      assert.equal(broken.ok, false)
+      assert.ok(broken.error)
+      assert.equal(broken.bytes, 0)
+      assert.equal(broken.projects, 1)
+      assert.equal(broken.stages, 0)
+    }],
+    ['storage stats count demo projects, stages, tasks and checklist items', () => {
+      const stats = analyzeProjects(demo())
+      assert.equal(stats.ok, true)
+      assert.ok(stats.bytes > 0)
+      assert.equal(stats.projects, 2)
+      assert.equal(stats.stages, 8)
+      assert.equal(stats.tasks, 26)
+      assert.equal(stats.subtasks, 84)
+      assert.equal(stats.templates, 0)
+      assert.equal(stats.largestProjects.length, 2)
+      assert.ok(stats.largestProjects[0].bytes >= stats.largestProjects[1].bytes)
+      assert.ok(stats.largestTasks.length > 0)
+      assert.ok(stats.largestTasks[0].bytes >= stats.largestTasks[stats.largestTasks.length - 1].bytes)
+    }],
+    ['storage size thresholds and byte formatting are stable', () => {
+      assert.equal(sizeLevel(SIZE_NOTICE_BYTES - 1), 'ok')
+      assert.equal(sizeLevel(SIZE_NOTICE_BYTES), 'notice')
+      assert.equal(sizeLevel(SIZE_WARNING_BYTES), 'warning')
+      assert.equal(sizeLevel(SIZE_DANGER_BYTES), 'danger')
+      assert.equal(formatBytes(0), '0 B')
+      assert.equal(formatBytes(1024), '1.0 KB')
+      assert.equal(formatBytes(1024 * 1024), '1.00 MB')
+    }],
+    ['localStorage stats classify full copies, backups and duplicates', () => {
+      const storage = globalThis.window.localStorage
+      storage.clear()
+      const doc = JSON.stringify([demo()[0]])
+      storage.setItem('planflow-v1-projects', doc)
+      storage.setItem('planflow-v2-cloud-draft:u1', JSON.stringify({ projects: [demo()[0]] }))
+      storage.setItem('planflow-v2-cloud-ack:u1', JSON.stringify({ projects: [demo()[1]] }))
+      storage.setItem('planflow-v1-backup-preimport-test', doc)
+      storage.setItem('planflow-v1-reviews:u1', '[]')
+      const stats = analyzeLocalStorage(storage)
+      assert.equal(stats.available, true)
+      assert.equal(stats.keyCount, 5)
+      assert.ok(stats.totalBytes > 0)
+      assert.equal(stats.keys.find(item => item.key === 'planflow-v1-projects').category, 'main')
+      assert.equal(stats.keys.find(item => item.key === 'planflow-v1-backup-preimport-test').backup, true)
+      assert.equal(stats.keys.find(item => item.key === 'planflow-v2-cloud-draft:u1').fullCopy, true)
+      assert.ok(stats.duplicateGroups.some(group =>
+        group.keys.includes('planflow-v1-projects') && group.keys.includes('planflow-v1-backup-preimport-test')))
+      assert.equal(analyzeLocalStorage(null).available, false)
+    }],
+    ['storage estimate handles success, unsupported and error', async () => {
+      const ok = await readStorageEstimate(async () => ({ usage: 2048, quota: 4096 }))
+      assert.equal(ok.status, 'ok')
+      assert.equal(ok.usage, 2048)
+      assert.equal(ok.quota, 4096)
+      const unsupported = await readStorageEstimate(null)
+      assert.equal(unsupported.status, 'unsupported')
+      const failed = await readStorageEstimate(async () => { throw new Error('estimate blocked') })
+      assert.equal(failed.status, 'error')
+      assert.equal(failed.reason, 'estimate blocked')
+    }],
+    ['time cleanup aggregates idempotently and preserves total hours', () => {
+      const project = {
+        id: 'p1', title: '清理项目', description: '', category: '测试', color: '#6d75df', priority: 'medium', status: 'active', startDate: '', endDate: '',
+        stages: [{ id: 's1', title: '阶段', description: '', startDate: '', endDate: '', tasks: [{
+          id: 't1', title: '任务', description: '', status: 'todo', priority: 'medium', startDate: '', dueDate: '', estimatedHours: 0,
+          completionCriteria: '', steps: [], cautions: [], subtasks: [], notes: [], resources: [], manualActualHours: 3.5, actualHours: 5,
+        }] }],
+      }
+      const stage = project.stages[0]
+      const task = stage.tasks[0]
+      const entries = [
+        { id: 'entry-1', taskId: task.id, projectId: project.id, stageId: stage.id, startedAt: '2026-01-15T10:00:00.000Z', endedAt: '2026-01-15T11:00:00.000Z', seconds: 3600 },
+        { id: 'entry-2', taskId: task.id, projectId: project.id, stageId: stage.id, startedAt: '2026-01-16T10:00:00.000Z', endedAt: '2026-01-16T10:30:00.000Z', seconds: 1800 },
+        { id: 'entry-3', taskId: 'ghost-task', projectId: 'ghost-project', stageId: 'ghost-stage', startedAt: '2026-01-20T10:00:00.000Z', endedAt: '2026-01-20T12:00:00.000Z', seconds: 7200, taskTitle: '已删除任务', projectTitle: '已删除项目' },
+      ]
+      const projects = [project, metaProject({ ...defaultPlanMeta(), timeEntries: entries })]
+      const request = { kind: 'timeEntries', start: '2026-01-01', end: '2026-01-31' }
+      assert.equal(previewCleanup(projects, request).count, 3)
+      const result = applyCleanup(projects, request, '2026-02-01T00:00:00.000Z')
+      assert.equal(result.ok, true, result.error)
+      assert.equal(result.deletedCount, 3)
+      assert.equal(result.hoursBefore, 7)
+      assert.equal(result.hoursAfter, 7)
+      const nextMeta = getPlanMeta(result.next)
+      assert.equal(nextMeta.timeEntries.length, 0)
+      assert.equal(nextMeta.hourlySummaries.length, 2)
+      const taskSummary = nextMeta.hourlySummaries.find(item => item.taskId === task.id)
+      assert.equal(taskSummary.seconds, 5400)
+      assert.equal(taskSummary.absorbedIntoTask, true)
+      const ghostSummary = nextMeta.hourlySummaries.find(item => item.taskId === 'ghost-task')
+      assert.equal(ghostSummary.seconds, 7200)
+      assert.equal(ghostSummary.absorbedIntoTask, false)
+      const nextTask = result.next.find(item => item.id === project.id).stages[0].tasks[0]
+      assert.equal(nextTask.manualActualHours, 5)
+      assert.equal(nextTask.actualHours, 5)
+
+      const again = applyCleanup(result.next, request, '2026-02-02T00:00:00.000Z')
+      assert.equal(again.ok, true)
+      assert.equal(again.deletedCount, 0)
+      assert.equal(getPlanMeta(again.next).hourlySummaries.length, 2)
+      const mismatch = applyCleanup(result.next, { ...request, expectedRecordIds: ['wrong-id'] }, '2026-02-03T00:00:00.000Z')
+      assert.equal(mismatch.ok, false)
+    }],
+    ['time cleanup handles missing manual hours and cross-day entries', () => {
+      const project = {
+        id: 'p2', title: '跨天项目', description: '', category: '测试', color: '#6d75df', priority: 'medium', status: 'active', startDate: '', endDate: '',
+        stages: [{ id: 's2', title: '阶段', description: '', startDate: '', endDate: '', tasks: [{
+          id: 't2', title: '跨天任务', description: '', status: 'todo', priority: 'medium', startDate: '', dueDate: '', estimatedHours: 0,
+          completionCriteria: '', steps: [], cautions: [], subtasks: [], notes: [], resources: [],
+        }] }],
+      }
+      const task = project.stages[0].tasks[0]
+      const entry = {
+        id: 'cross-day', taskId: task.id, projectId: project.id, stageId: project.stages[0].id,
+        startedAt: '2026-01-15T23:30:00.000Z', endedAt: '2026-01-16T00:30:00.000Z', seconds: 3600,
+      }
+      const projects = [project, metaProject({ ...defaultPlanMeta(), timeEntries: [entry] })]
+      const result = applyCleanup(projects, { kind: 'timeEntries', start: '2026-01-15', end: '2026-01-16' }, '2026-02-01T00:00:00.000Z')
+      assert.equal(result.ok, true, result.error)
+      assert.equal(result.deletedCount, 1)
+      assert.equal(result.hoursBefore, 1)
+      assert.equal(result.hoursAfter, 1)
+      const nextTask = result.next.find(item => item.id === project.id).stages[0].tasks[0]
+      assert.equal(nextTask.manualActualHours, 1)
+      assert.equal(nextTask.actualHours, 1)
+      const summary = getPlanMeta(result.next).hourlySummaries[0]
+      assert.equal(summary.firstStartedAt, entry.startedAt)
+      assert.equal(summary.lastEndedAt, entry.endedAt)
+    }],
+    ['time cleanup handles deleted project, deleted task and cross-month records', () => {
+      const project = {
+        id: 'p-mixed', title: '混合项目', description: '', category: '测试', color: '#6d75df', priority: 'medium', status: 'active', startDate: '', endDate: '',
+        stages: [{ id: 's-mixed', title: '阶段', description: '', startDate: '', endDate: '', tasks: [{
+          id: 't-mixed', title: '现役任务', description: '', status: 'todo', priority: 'medium', startDate: '', dueDate: '', estimatedHours: 0,
+          completionCriteria: '', steps: [], cautions: [], subtasks: [], notes: [], resources: [], manualActualHours: 1, actualHours: 3,
+        }] }],
+      }
+      const entries = [
+        { id: 'active-jan', taskId: 't-mixed', projectId: 'p-mixed', stageId: 's-mixed', startedAt: '2026-01-10T10:00:00.000Z', endedAt: '2026-01-10T11:00:00.000Z', seconds: 3600 },
+        { id: 'active-feb', taskId: 't-mixed', projectId: 'p-mixed', stageId: 's-mixed', startedAt: '2026-02-10T10:00:00.000Z', endedAt: '2026-02-10T11:00:00.000Z', seconds: 3600 },
+        { id: 'ghost-task', taskId: 'ghost-task', projectId: 'p-mixed', stageId: 's-mixed', startedAt: '2026-01-05T10:00:00.000Z', endedAt: '2026-01-05T12:00:00.000Z', seconds: 7200, taskTitle: '已删除任务' },
+        { id: 'ghost-project', taskId: 'ghost-project-task', projectId: 'deleted-project', stageId: 'deleted-stage', startedAt: '2026-02-05T10:00:00.000Z', endedAt: '2026-02-05T13:00:00.000Z', seconds: 10800, taskTitle: '已删除项目任务', projectTitle: '已删除项目' },
+      ]
+      const projects = [project, metaProject({ ...defaultPlanMeta(), timeEntries: entries })]
+      const result = applyCleanup(projects, { kind: 'timeEntries', start: '0000-01-01', end: '9999-12-31' }, '2026-03-01T00:00:00.000Z')
+      assert.equal(result.ok, true, result.error)
+      assert.equal(result.deletedCount, 4)
+      assert.equal(result.hoursBefore, 8)
+      assert.equal(result.hoursAfter, 8)
+      const nextMeta = getPlanMeta(result.next)
+      assert.equal(nextMeta.timeEntries.length, 0)
+      assert.equal(nextMeta.hourlySummaries.length, 4)
+      const activeSummaries = nextMeta.hourlySummaries.filter(item => item.taskId === 't-mixed')
+      assert.deepEqual(activeSummaries.map(item => item.month).sort(), ['2026-01', '2026-02'])
+      assert.ok(activeSummaries.every(item => item.absorbedIntoTask === true))
+      assert.equal(nextMeta.hourlySummaries.find(item => item.taskId === 'ghost-task').seconds, 7200)
+      assert.equal(nextMeta.hourlySummaries.find(item => item.taskId === 'ghost-project-task').seconds, 10800)
+      const nextTask = result.next.find(item => item.id === 'p-mixed').stages[0].tasks[0]
+      assert.equal(nextTask.manualActualHours, 3)
+      assert.equal(nextTask.actualHours, 3)
+    }],
+    ['time cleanup rejects changed selection with a specific reason', () => {
+      const projects = [demo()[0], metaProject({ ...defaultPlanMeta(), timeEntries: [time_entry_fixture('x', demo()[0])] })]
+      const result = applyCleanup(projects, { kind: 'timeEntries', start: '0000-01-01', end: '9999-12-31', expectedRecordIds: ['not-there'] }, '2026-03-01T00:00:00.000Z')
+      assert.equal(result.ok, false)
+      assert.match(result.error || '', /数据已变化/)
+    }],
+    ['legacy cleanup logs are stripped without touching tombstones or summaries', () => {
+      const project = demo()[0]
+      project.planflowMeta = {
+        ...defaultPlanMeta(),
+        cleanupLogs: [{ id: 'legacy', at: '2026-01-01T00:00:00.000Z' }],
+        tombstones: [{ id: 'keep-project', kind: 'project', deletedAt: '2026-01-01T00:00:00.000Z' }],
+        hourlySummaries: [{ id: 'keep-hours' }],
+        checkinSummaries: [{ id: 'keep-checkin' }],
+      }
+      const stripped = stripLegacyCleanupLogs([project])
+      assert.equal(stripped.changed, true)
+      const meta = stripped.projects[0].planflowMeta
+      assert.equal('cleanupLogs' in meta, false)
+      assert.equal(meta.tombstones.length, 1)
+      assert.equal(meta.hourlySummaries.length, 1)
+      assert.equal(meta.checkinSummaries.length, 1)
+      assert.equal(stripLegacyCleanupLogs(stripped.projects).changed, false)
+    }],
+    ['storage descriptions classify empty and invalid copies', () => {
+      const valid = JSON.stringify([demo()[0]])
+      assert.equal(describeStorageEntry('empty-string', '').empty, true)
+      assert.equal(describeStorageEntry('empty-array', '[]').empty, true)
+      assert.equal(describeStorageEntry('empty-object', '{}').empty, true)
+      assert.equal(describeStorageEntry('empty-projects', '{"projects":[]}').empty, true)
+      assert.equal(describeStorageEntry('no-business-data', '[{"foo":1}]').empty, true)
+      assert.equal(describeStorageEntry('invalid', '{bad').valid, false)
+      assert.match(describeStorageEntry('invalid', '{bad').summary, /无法解析/)
+      const validDescription = describeStorageEntry('valid', valid)
+      assert.equal(validDescription.empty, false)
+      assert.equal(validDescription.valid, true)
+      assert.equal(validDescription.projectCount, 1)
+    }],
+    ['stored projects parser handles arrays, wrappers and empty copies', () => {
+      const valid = JSON.stringify([demo()[0]])
+      assert.equal(parseStoredProjects(valid).projects.length, 1)
+      assert.equal(parseStoredProjects(JSON.stringify({ projects: [demo()[0]] })).projects.length, 1)
+      assert.match(parseStoredProjects('[]').error, /空副本/)
+      assert.match(parseStoredProjects('{bad').error, /有效 JSON/)
+      assert.match(parseStoredProjects(JSON.stringify({ foo: 1 })).error, /项目数组/)
+    }],
+    ['checkin cleanup writes a monthly summary and keeps historical counts', () => {
+      const task = { id: 'checkin-1', title: '每日打卡', description: '', startDate: '', endDate: '', createdAt: '2026-01-01T00:00:00.000Z' }
+      const records = [
+        { id: 'r1', taskId: task.id, date: '2026-01-03', checkedAt: '2026-01-03T08:00:00.000Z' },
+        { id: 'r2', taskId: task.id, date: '2026-01-03', checkedAt: '2026-01-03T09:00:00.000Z' },
+        { id: 'r3', taskId: task.id, date: '2026-01-04', checkedAt: '2026-01-04T08:00:00.000Z' },
+        { id: 'r4', taskId: task.id, date: '2026-02-01', checkedAt: '2026-02-01T08:00:00.000Z' },
+      ]
+      const projects = [metaProject({ ...defaultPlanMeta(), checkinTasks: [task], checkinRecords: records })]
+      const request = { kind: 'checkinRecords', start: '2026-01-01', end: '2026-01-31' }
+      const result = applyCleanup(projects, request, '2026-02-02T00:00:00.000Z')
+      assert.equal(result.ok, true, result.error)
+      assert.equal(result.deletedCount, 3)
+      assert.equal(result.checkinBefore, 4)
+      assert.equal(result.checkinAfter, 4)
+      const nextMeta = getPlanMeta(result.next)
+      assert.equal(nextMeta.checkinRecords.length, 1)
+      assert.equal(nextMeta.checkinSummaries.length, 1)
+      assert.equal(nextMeta.checkinSummaries[0].checkedDays, 2)
+      assert.equal(nextMeta.checkinSummaries[0].checkedCount, 3)
+      assert.deepEqual(nextMeta.checkinSummaries[0].dates, ['2026-01-03', '2026-01-04'])
+      const again = applyCleanup(result.next, request, '2026-02-03T00:00:00.000Z')
+      assert.equal(again.ok, true)
+      assert.equal(again.deletedCount, 0)
+    }],
+    ['project and history tombstones prevent remote resurrection', () => {
+      const base = demo()
+      const remote = demo()
+      remote[0].title = '远端修改'
+      const local = [{ ...demo()[1] }, metaProject({ ...defaultPlanMeta(), tombstones: [{ id: base[0].id, kind: 'project', deletedAt: '2026-12-01T00:00:00.000Z' }] })]
+      const merged = mergeProjectDocuments(base, local, remote)
+      assert.equal(merged.merged.some(item => item.id === base[0].id), false)
+      const both = mergeKeepingBoth(base, local, remote, (() => { let index = 0; return () => `copy-${index++}` })())
+      assert.equal(both.some(item => item.id === base[0].id), false)
+      assert.equal(both.some(item => item.title.includes('远端修改')), false)
+
+      const entry = { id: 'history-entry', taskId: 't1', projectId: 'p1', stageId: 's1', startedAt: '2026-01-01T00:00:00.000Z', endedAt: '2026-01-01T01:00:00.000Z', seconds: 3600 }
+      const mBase = { ...defaultPlanMeta(), timeEntries: [entry] }
+      const mRemote = { ...defaultPlanMeta(), timeEntries: [{ ...entry, seconds: 7200 }] }
+      const mLocal = { ...defaultPlanMeta(), timeEntries: [], tombstones: [{ id: entry.id, kind: 'timeEntry', deletedAt: '2026-12-01T00:00:00.000Z' }] }
+      const mergedHistory = mergeProjectDocuments([metaProject(mBase)], [metaProject(mLocal)], [metaProject(mRemote)])
+      assert.equal(getPlanMeta(mergedHistory.merged).timeEntries.length, 0)
+      assert.equal(getPlanMeta(mergedHistory.merged).tombstones.length, 1)
+    }],
+    ['tombstones merge by latest time and prune by retention', () => {
+      const older = { id: 'p1', kind: 'project', deletedAt: '2026-11-01T00:00:00.000Z' }
+      const newer = { ...older, deletedAt: '2026-11-02T00:00:00.000Z' }
+      const merged = mergeTombstones([older], [newer])
+      assert.equal(merged.length, 1)
+      assert.equal(merged[0].deletedAt, newer.deletedAt)
+      const pruned = pruneTombstones([
+        { id: 'old', kind: 'project', deletedAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'recent', kind: 'project', deletedAt: '2026-11-01T00:00:00.000Z' },
+      ], Date.parse('2026-12-03T00:00:00.000Z'))
+      assert.deepEqual(pruned.map(item => item.id), ['recent'])
+    }],
   ]
 
   let failed = 0
   for (const [name, run] of tests) {
     try {
-      run()
+      await run()
       console.log(`PASS ${name}`)
     } catch (error) {
       failed += 1

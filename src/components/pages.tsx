@@ -1,0 +1,297 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  Activity, Archive, ArrowLeft, ArrowRight, BookOpen, CalendarCheck, CalendarDays, Check, CheckCircle2,
+  ChevronRight, Clock3, Cloud, Code2, Database, Download, Eye, FlaskConical, FolderKanban, GraduationCap, HardDrive, Layers, LogIn, LogOut, Pencil, Plane, Plus, RefreshCw, Settings, Trash2,
+} from 'lucide-react'
+import type { Project, Review, Stage, Status, Task } from '../types'
+import { localDateString } from '../date'
+import { demoProjects } from '../data'
+import {
+  allTasks, doneCount, effectiveQuadrant, emptyTask, progress, projectStatusLabel, quadrantLabels,
+} from '../lib/plan'
+import type { QuadrantKey } from '../lib/plan'
+import { weekStartOf as weekStart } from '../lib/reviews'
+import {
+  analyzeLocalStorage, analyzeProjects, formatBytes, formatInt, readStorageEstimate, sizeLevelLabel,
+} from '../lib/storageStats'
+import type { CloudInfo, LocalStorageStats, StorageEstimateResult } from '../lib/storageStats'
+import { getStorage } from '../storage'
+import { EmptyState, Modal, Progress } from './common'
+import { TaskLine } from './task'
+import { StageBlock } from './project'
+
+export type TemplateVisual = 'exam' | 'travel' | 'course' | 'thesis' | 'learning' | 'custom'
+
+export interface PresetTemplate {
+  key: string
+  title: string
+  description: string
+  color: string
+  visual: TemplateVisual
+  stages: { title: string; tasks: string[] }[]
+}
+
+export const presetTemplates: PresetTemplate[] = [
+  { key: 'exam', title: '考研备考模板', description: '从择校到冲刺的完整备考结构', color: '#6f6bd8', visual: 'exam', stages: [
+    { title: '择校与资料准备', tasks: ['确定目标院校和专业', '收集考试大纲和真题', '制定复习时间表'] },
+    { title: '基础复习', tasks: ['完成第一轮知识点学习', '整理错题和笔记'] },
+    { title: '强化刷题', tasks: ['分题型专项训练', '每周完成一套真题'] },
+    { title: '冲刺模拟', tasks: ['全真模拟考试', '复盘薄弱环节', '调整作息和心态'] },
+  ] },
+  { key: 'travel', title: '旅行准备模板', description: '把一次旅行拆成可执行的准备清单', color: '#2f9e8f', visual: 'travel', stages: [
+    { title: '目的地与预算', tasks: ['确定目的地和日期', '制定预算'] },
+    { title: '行程规划', tasks: ['列出必去地点', '安排每日路线'] },
+    { title: '预订与证件', tasks: ['预订交通和住宿', '检查证件和保险'] },
+    { title: '出行准备', tasks: ['整理行李清单', '下载离线地图', '告知家人行程'] },
+  ] },
+  { key: 'course', title: '课程项目模板', description: '适合课程作业和小组项目', color: '#c87935', visual: 'course', stages: [
+    { title: '选题与调研', tasks: ['确定选题', '收集资料和参考文献'] },
+    { title: '方案设计', tasks: ['完成方案初稿', '小组评审并修改'] },
+    { title: '实施与验证', tasks: ['按计划实施', '记录过程和结果'] },
+    { title: '提交与答辩', tasks: ['整理报告', '准备演示材料'] },
+  ] },
+]
+
+export interface BuiltInTemplate { key: string; title: string; description: string; visual: TemplateVisual; project: Project }
+
+function presetProject(preset: PresetTemplate): Project {
+  return {
+    id: `builtin-${preset.key}`, title: preset.title, description: preset.description, category: '模板', color: preset.color, priority: 'medium', status: 'active', startDate: localDateString(), endDate: '', isTemplate: true,
+    stages: preset.stages.map((stage, stageIndex) => ({ id: `builtin-${preset.key}-s${stageIndex}`, title: stage.title, description: '', startDate: localDateString(), endDate: '', tasks: stage.tasks.map((title, taskIndex) => ({ ...emptyTask(), id: `builtin-${preset.key}-t${stageIndex}-${taskIndex}`, title })) })),
+  }
+}
+
+export const builtInTemplates: BuiltInTemplate[] = [
+  ...presetTemplates.map(preset => ({ key: preset.key, title: preset.title, description: preset.description, visual: preset.visual, project: presetProject(preset) })),
+  ...demoProjects.map(project => ({ key: project.id, title: project.id === 'demo-thesis' ? '毕业设计模板' : '技能学习模板', visual: project.id === 'demo-thesis' ? 'thesis' as const : 'learning' as const, description: project.id === 'demo-thesis' ? '来自内置毕业设计示例的完整阶段与任务' : '来自内置前端学习示例的完整阶段与任务', project: JSON.parse(JSON.stringify(project)) as Project })),
+]
+
+function TemplateThumb({visual,color}:{visual:TemplateVisual;color:string}) {
+  const Icon = visual === 'exam' ? GraduationCap : visual === 'travel' ? Plane : visual === 'course' ? BookOpen : visual === 'thesis' ? FlaskConical : visual === 'learning' ? Code2 : Layers
+  return <div className="project-symbol template-thumb" style={{background:`${color}18`,color}}><Icon size={19}/></div>
+}
+
+type TaskRef = { p: Project; s: Stage; t: Task }
+type ReviewForm = { done: string; unfinished: string; reasons: string; next: string; projectId: string }
+
+export function TodayPage({today,todayTasks,upcoming,onOpen,onDone}:{today:string;todayTasks:TaskRef[];upcoming:TaskRef[];onOpen:(ref:TaskRef)=>void;onDone:(ref:TaskRef)=>void}) {
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">TODAY</div><h1>今日任务</h1><p>先处理到期和逾期任务，再推进下一步。</p></div></div>
+    <div className="home-lower">
+      <section className="panel today-panel"><div className="panel-heading"><div><h3>今天与逾期</h3><p>按截止日期显示</p></div><span className="small-count">{todayTasks.length} 项</span></div>{todayTasks.length?todayTasks.map(ref=><TaskLine key={ref.t.id} {...ref} today={today} onOpen={()=>onOpen(ref)} onDone={()=>onDone(ref)}/>):<EmptyState icon={<CheckCircle2/>} title="今天没有紧急任务" desc="可以利用这段时间推进重要项目。"/>}</section>
+      <section className="panel next-panel"><div className="panel-heading"><div><h3>接下来要做</h3><p>按截止日期排列</p></div><CalendarDays size={18} className="muted-icon"/></div>{upcoming.length?upcoming.map(ref=><TaskLine key={ref.t.id} {...ref} today={today} onOpen={()=>onOpen(ref)}/>):<EmptyState icon={<CalendarDays/>} title="计划很清爽" desc="给项目添加截止日期，安排下一步。"/>}</section>
+    </div>
+  </>
+}
+
+export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout}:{userEmail:string|null;onNavigate:(page:'today'|'schedule'|'templates'|'stats'|'reviews'|'settings')=>void;onLogin:()=>void;onLogout:()=>void}) {
+  const links:[('today'|'schedule'|'templates'|'stats'|'reviews'|'settings'),ReactNode,string,string][] = [
+    ['today',<CalendarCheck size={18}/>,'今日任务','查看今天到期和逾期任务'],
+    ['schedule',<Clock3 size={18}/>,'每日计划','按小时安排一天的任务'],
+    ['templates',<Layers size={18}/>,'项目模板','从模板快速创建项目'],
+    ['stats',<Activity size={18}/>,'复盘统计','完成率、耗时和本周复盘'],
+    ['reviews',<BookOpen size={18}/>,'复盘历史','筛选、编辑和删除历史复盘'],
+    ['settings',<Settings size={18}/>,'设置与数据','账号、同步、导入和导出'],
+  ]
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">MY SPACE</div><h1>我的</h1><p>手机端次要入口集中在这里，避免底部导航过于拥挤。</p></div></div>
+    <section className="panel mobile-account-panel"><div className="mobile-account-avatar">{(userEmail?.[0] || 'P').toUpperCase()}</div><div><b>{userEmail || '本地体验模式'}</b><small>{userEmail ? '云端同步已开启' : '数据保存在当前浏览器'}</small></div>{userEmail ? <button type="button" className="secondary-btn small" onClick={onLogout}><LogOut size={14}/> 退出登录</button> : <button type="button" className="primary-btn small" onClick={onLogin}><LogIn size={14}/> 登录 / 注册</button>}</section>
+    <section className="panel mobile-more-list">{links.map(([page,icon,title,desc])=><button type="button" key={page} data-page={page} onClick={()=>onNavigate(page)}><span className="mobile-more-icon">{icon}</span><span><b>{title}</b><small>{desc}</small></span><ChevronRight size={16}/></button>)}</section>
+    <section className="panel mobile-more-note"><b>关于移动端</b><p>底部导航只保留最常用的四个工作区与“我的”；任务详情为全屏抽屉，弹窗为底部弹层，并已适配底部安全区域。</p></section>
+  </>
+}
+
+export function CalendarPage({projects,today,view,cursor,selected,onViewChange,onCursorChange,onSelectedChange,onOpen}:{projects:Project[];today:string;view:'month'|'week'|'day';cursor:string;selected:string;onViewChange:(view:'month'|'week'|'day')=>void;onCursorChange:(date:string)=>void;onSelectedChange:(date:string)=>void;onOpen:(p:Project,s:Stage,t:Task)=>void}) {
+  const [mode,setMode]=useState<'calendar'|'quadrant'>('calendar')
+  const allItems=projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({p,s,t}))))
+  const quadrantGroups=allItems.reduce<Record<QuadrantKey,{p:Project;s:Stage;t:Task}[]>>((result,item)=>{result[effectiveQuadrant(item.t,today)].push(item);return result},{q1:[],q2:[],q3:[],q4:[]})
+  const items=allItems.filter(item=>item.t.dueDate).sort((a,b)=>a.t.dueDate.localeCompare(b.t.dueDate))
+  const month=new Date(`${cursor}T00:00:00`)
+  const shift=(amount:number)=>{
+    const next=new Date(month)
+    if(view==='month') next.setMonth(next.getMonth()+amount)
+    else if(view==='week') next.setDate(next.getDate()+amount*7)
+    else next.setDate(next.getDate()+amount)
+    const nextDate=localDateString(next)
+    onCursorChange(nextDate)
+    if(view!=='month') onSelectedChange(nextDate)
+  }
+  const weekStartDate=(()=>{const start=new Date(month);start.setDate(start.getDate()-((start.getDay()+6)%7));return start})()
+  const weekDays=Array.from({length:7},(_,index)=>{const day=new Date(weekStartDate);day.setDate(weekStartDate.getDate()+index);return day})
+  const monthDays=Array.from({length:new Date(month.getFullYear(),month.getMonth()+1,0).getDate()},(_,index)=>new Date(month.getFullYear(),month.getMonth(),index+1))
+  const monthOffset=(new Date(month.getFullYear(),month.getMonth(),1).getDay()+6)%7
+  const selectedItems=items.filter(item=>item.t.dueDate===selected)
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">PLAN YOUR TIME</div><h1>{mode==='calendar'?'日历':'四象限'}</h1><p>{mode==='calendar'?'按月、周、日查看任务截止安排，点击日期查看当天任务。':'按重要程度和紧急程度查看任务；点击任务可查看详情并编辑。'}</p></div><div className="calendar-heading-actions"><div className="segmented calendar-tabs"><button type="button" className={mode==='calendar'?'active':''} onClick={()=>setMode('calendar')}>日历</button><button type="button" className={mode==='quadrant'?'active':''} onClick={()=>setMode('quadrant')}>四象限</button></div>{mode==='calendar'&&<div className="segmented">{(['month','week','day'] as const).map(value=><button key={value} type="button" className={view===value?'active':''} onClick={()=>onViewChange(value)}>{value==='month'?'月':value==='week'?'周':'日'}</button>)}</div>}</div></div>
+    {mode==='quadrant'?<section className="panel quadrant-panel"><div className="panel-heading"><div><h3>任务四象限</h3><p>未显式设置时：中/高优先级视为重要；高优先级或 3 天内到期视为紧急。</p></div><span className="small-count">{allItems.length} 个任务</span></div><div className="quadrant-grid">{([['q1','q2'],['q3','q4']] as QuadrantKey[][]).flat().map(key=>{const tasks=quadrantGroups[key];return <section className={`quadrant-card ${key}`} key={key}><div className="quadrant-head"><b>{quadrantLabels[key].title}</b><span>{tasks.length}</span><small>{quadrantLabels[key].hint}</small></div>{tasks.length===0?<p className="muted-paragraph">这个象限暂时没有任务。</p>:<div className="quadrant-tasks">{tasks.map(({p,s,t})=>{const explicit=Boolean(t.importance||t.urgency);return <button type="button" className={`quadrant-task ${t.status}`} key={t.id} onClick={()=>onOpen(p,s,t)}><span className="quadrant-task-title"><i style={{background:p.color||'#6d75df'}}/>{t.title}</span><small>{p.title} · {s.title}{t.dueDate?` · ${t.dueDate} 截止`:''}</small><span className="quadrant-task-meta"><em>{t.priority==='high'?'高优先级':t.priority==='medium'?'中优先级':'低优先级'}</em><em className={explicit?'explicit':''}>{explicit?'手动设置':'默认归类'}</em></span></button>})}</div>}</section>})}</div></section>:<section className="panel calendar-panel">
+      <div className="calendar-head"><button type="button" className="icon-btn" onClick={()=>shift(-1)} aria-label="上一时间段"><ArrowLeft size={17}/></button><h2>{view==='month'?`${month.getFullYear()}年${month.getMonth()+1}月`:view==='week'?`${localDateString(weekDays[0])} – ${localDateString(weekDays[6])}`:selected}</h2><button type="button" className="icon-btn" onClick={()=>shift(1)} aria-label="下一时间段"><ArrowRight size={17}/></button><button type="button" className="text-btn" onClick={()=>{onCursorChange(today);onSelectedChange(today)}}>今天</button></div>
+      {view==='month'&&<div className="calendar-grid">{['一','二','三','四','五','六','日'].map(day=><div className="calendar-weekday" key={day}>周{day}</div>)}{Array.from({length:monthOffset},(_,index)=><div className="calendar-cell blank" key={`blank-${index}`}/>)}{monthDays.map(day=>{const date=localDateString(day);const dayItems=items.filter(item=>item.t.dueDate===date);return <div className={`calendar-cell ${date===today?'today':''} ${date===selected?'selected':''}`} role="button" tabIndex={0} key={date} onClick={()=>{onSelectedChange(date);onViewChange('day')}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelectedChange(date);onViewChange('day')}}}><span className="calendar-day">{day.getDate()}</span>{dayItems.slice(0,2).map(item=><span key={item.t.id} className={`calendar-event ${item.t.status}`} style={{background:`${item.p.color||'#6d75df'}18`,borderLeft:`3px solid ${item.p.color||'#6d75df'}`,color:'#4b5065'}} title={item.t.title}>{item.t.title}</span>)}{dayItems.length>2&&<button type="button" className="calendar-more" onClick={e=>{e.stopPropagation();onSelectedChange(date);onViewChange('day')}}>+{dayItems.length-2} 项</button>}</div>})}</div>}
+      {view==='week'&&<div className="calendar-grid week-grid">{weekDays.map(day=>{const date=localDateString(day);const dayItems=items.filter(item=>item.t.dueDate===date);return <div className={`calendar-cell ${date===today?'today':''}`} key={date}><span className="calendar-day">{day.getMonth()+1}/{day.getDate()}</span>{dayItems.map(item=><button key={item.t.id} className={`calendar-event ${item.t.status}`} style={{background:`${item.p.color||'#6d75df'}18`,borderLeft:`3px solid ${item.p.color||'#6d75df'}`,color:'#4b5065'}} onClick={()=>onOpen(item.p,item.s,item.t)}>{item.t.title}</button>)}</div>})}</div>}
+      {view==='day'&&<div className="day-agenda"><h3>{selected} 的任务</h3>{selectedItems.length===0?<p className="muted-paragraph">当天没有截止任务。</p>:selectedItems.map(item=><TaskLine key={item.t.id} {...item} today={today} onOpen={()=>onOpen(item.p,item.s,item.t)}/>)}</div>}
+    </section>}
+    {mode==='calendar'&&<section className="panel agenda-panel"><div className="panel-heading"><div><h3>有截止日期的任务</h3><p>按时间顺序排列</p></div></div>{items.slice(0,12).map(item=><TaskLine key={item.t.id} {...item} today={today} onOpen={()=>onOpen(item.p,item.s,item.t)}/>)}</section>}
+  </>
+}
+
+export function StatsPage({projects,totals,today,reviewForm,setReviewForm,onSaveReview,onOpenHistory}:{projects:Project[];totals:{tasks:number;done:number};today:string;reviewForm:ReviewForm;setReviewForm:(form:ReviewForm)=>void;onSaveReview:()=>void;onOpenHistory:()=>void}) {
+  const pct=totals.tasks?Math.round(totals.done/totals.tasks*100):0
+  const all=projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({p,s,t}))))
+  const weekStartDate=weekStart(today)
+  const weeklyDone=all.filter(item=>item.t.status==='done'&&item.t.completedAt&&item.t.completedAt>=weekStartDate).length
+  const overdue=all.filter(item=>item.t.status!=='done'&&item.t.dueDate&&item.t.dueDate<today).length
+  const plannedHours=all.reduce((sum,item)=>sum+item.t.estimatedHours,0)
+  const actualHours=all.reduce((sum,item)=>sum+(item.t.actualHours??0),0)
+  const recent=all.filter(item=>item.t.completedAt).sort((a,b)=>(b.t.completedAt||'').localeCompare(a.t.completedAt||'')).slice(0,6)
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">YOUR PROGRESS</div><h1>复盘统计</h1><p>回顾当前规划进度，填写本周复盘。</p></div><div className="page-actions"><button type="button" className="secondary-btn" onClick={onOpenHistory}>查看历史复盘</button></div></div>
+    <div className="stats-grid"><div className="panel stat-large"><span>所有项目任务完成率</span><b>{pct}%</b><Progress value={pct}/><small>已完成 {totals.done} 项 / 共 {totals.tasks} 项</small></div><div className="panel stat-large"><span>本周完成任务</span><b>{weeklyDone}</b><small>自 {weekStartDate} 起完成的任务</small></div><div className="panel stat-large"><span>逾期任务</span><b className={overdue>0?'danger-number':''}>{overdue}</b><small>需要尽快处理</small></div><div className="panel stat-large"><span>计划 / 实际耗时</span><b>{plannedHours} / {actualHours}<small> h</small></b><small>预计 {plannedHours} 小时 · 实际 {actualHours} 小时</small></div></div>
+    <section className="panel stats-projects"><div className="panel-heading"><div><h3>项目进度</h3><p>每个项目的当前完成情况</p></div></div>{projects.map(project=><div className="stat-project-row" key={project.id}><div><b>{project.title}</b><small>{doneCount(project)} / {allTasks(project).length} 个任务 · {projectStatusLabel[project.status]}</small></div><Progress value={progress(project)} color={project.color}/><strong>{progress(project)}%</strong></div>)}</section>
+    {recent.length>0&&<section className="panel"><div className="panel-heading"><div><h3>最近完成任务</h3><p>按完成日期排列</p></div></div><div className="recent-list">{recent.map(item=><div key={item.t.id}><CheckCircle2 size={15}/><span><b>{item.t.title}</b><small>{item.p.title} · {item.t.completedAt}</small></span></div>)}</div></section>}
+    <section className="panel review-panel"><div className="panel-heading"><div><h3>写本周复盘</h3><p>每次保存都会生成独立记录 · 复盘随项目数据同步</p></div><span className="muted-label">本周从 {weekStartDate} 开始</span></div><div className="review-form"><label>关联项目（可选）<select value={reviewForm.projectId} onChange={e=>setReviewForm({...reviewForm,projectId:e.target.value})}><option value="">不关联具体项目</option>{projects.map(project=><option key={project.id} value={project.id}>{project.title}</option>)}</select></label><label>本周完成了什么<textarea rows={2} value={reviewForm.done} onChange={e=>setReviewForm({...reviewForm,done:e.target.value})} placeholder="列出已经完成的关键任务"/></label><label>哪些任务没有完成<textarea rows={2} value={reviewForm.unfinished} onChange={e=>setReviewForm({...reviewForm,unfinished:e.target.value})} placeholder="列出未完成的任务"/></label><label>未完成的原因<textarea rows={2} value={reviewForm.reasons} onChange={e=>setReviewForm({...reviewForm,reasons:e.target.value})} placeholder="分析阻碍和原因"/></label><label>下周准备完成什么<textarea rows={2} value={reviewForm.next} onChange={e=>setReviewForm({...reviewForm,next:e.target.value})} placeholder="制定下周重点"/></label><div className="review-form-actions"><button className="primary-btn" onClick={onSaveReview}><Check size={15}/> 保存本周复盘</button><button className="secondary-btn" onClick={onOpenHistory}>查看历史</button></div></div></section>
+  </>
+}
+
+function weekStartFromInput(value:string) {
+  const [year,week]=value.split('-W').map(Number)
+  const jan4=new Date(year,0,4)
+  const monday=new Date(year,0,4-((jan4.getDay()+6)%7)+(week-1)*7)
+  return localDateString(monday)
+}
+
+export function ReviewHistoryPage({reviews,projects,onBack,onUpdateReview,onDeleteReview}:{reviews:Review[];projects:Project[];onBack:()=>void;onUpdateReview:(id:string,form:ReviewForm)=>void;onDeleteReview:(id:string)=>void}) {
+  const [reviewFilter,setReviewFilter]=useState('')
+  const [weekFilter,setWeekFilter]=useState('')
+  const [projectFilter,setProjectFilter]=useState('')
+  const [editing,setEditing]=useState<Review|null>(null)
+  const [form,setForm]=useState<ReviewForm>({done:'',unfinished:'',reasons:'',next:'',projectId:''})
+  const projectOptions=[...new Map(reviews.filter(review=>review.projectId).map(review=>[review.projectId,review.projectTitle||projects.find(project=>project.id===review.projectId)?.title||'项目已删除'])).entries()]
+  const visibleReviews=(reviewFilter||weekFilter||projectFilter)?reviews.filter(review=>{
+    if(projectFilter==='__none__'&&review.projectId)return false
+    if(projectFilter&&projectFilter!=='__none__'&&review.projectId!==projectFilter)return false
+    if(weekFilter&&review.weekStart!==weekStartFromInput(weekFilter))return false
+    if(!reviewFilter)return true
+    const [year,month]=reviewFilter.split('-').map(Number)
+    const first=`${reviewFilter}-01`
+    const last=new Date(year,month,0)
+    const weekEnd=new Date(`${review.weekStart}T00:00:00`)
+    weekEnd.setDate(weekEnd.getDate()+6)
+    return review.weekStart<=`${year}-${String(month).padStart(2,'0')}-${String(last.getDate()).padStart(2,'0')}`&&localDateString(weekEnd)>=first
+  }):reviews
+  const openEdit=(review:Review)=>{setEditing(review);setForm({done:review.done,unfinished:review.unfinished,reasons:review.reasons,next:review.next,projectId:review.projectId||''})}
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">REVIEW HISTORY</div><h1>复盘历史</h1><p>独立查看、筛选和编辑历史复盘记录。</p></div><div className="page-actions"><button type="button" className="secondary-btn" onClick={onBack}>去写本周复盘</button></div></div>
+    <section className="panel review-history-panel"><div className="review-history-head"><h3>全部复盘 <span className="small-count">{reviews.length}</span></h3><div className="review-filters"><label className="review-filter">按项目<select value={projectFilter} onChange={e=>setProjectFilter(e.target.value)}><option value="">全部项目</option><option value="__none__">未关联项目</option>{projectOptions.map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></label><label className="review-filter">按月份<input type="month" value={reviewFilter} onChange={e=>setReviewFilter(e.target.value)}/></label><label className="review-filter">按周<input type="week" value={weekFilter} onChange={e=>setWeekFilter(e.target.value)}/></label>{(reviewFilter||weekFilter||projectFilter)&&<button className="text-btn" onClick={()=>{setReviewFilter('');setWeekFilter('');setProjectFilter('')}}>清除筛选</button>}</div></div>{visibleReviews.length===0?<EmptyState icon={<Archive/>} title="没有匹配的复盘" desc="修改筛选条件，或先去填写一条复盘。"/>:<div className="review-history-list">{visibleReviews.map(review=><article key={review.id}><div className="review-history-title"><b>{review.weekStart} 起的一周{review.copiedFrom&&<span className="copied-badge">冲突副本</span>}{review.projectId&&<span className="review-project-badge">{projects.find(project=>project.id===review.projectId)?.title||review.projectTitle||'项目已删除'}</span>}</b><div className="review-actions"><button type="button" className="icon-btn tiny" onClick={()=>openEdit(review)} title="编辑复盘" aria-label="编辑复盘"><Pencil size={13}/></button><button type="button" className="icon-btn tiny" onClick={()=>onDeleteReview(review.id)} title="删除复盘" aria-label="删除复盘"><Trash2 size={13}/></button></div></div>{review.done&&<p><strong>完成：</strong>{review.done}</p>}{review.unfinished&&<p><strong>未完成：</strong>{review.unfinished}</p>}{review.reasons&&<p><strong>原因：</strong>{review.reasons}</p>}{review.next&&<p><strong>下周：</strong>{review.next}</p>}{review.updatedAt&&<small className="review-updated">更新于 {new Date(review.updatedAt).toLocaleString('zh-CN')}</small>}</article>)}</div>}</section>
+    {editing&&<Modal title={`编辑复盘 · ${editing.weekStart}`} onClose={()=>setEditing(null)}><div className="form-stack"><div className="review-form"><label>关联项目（可选）<select value={form.projectId} onChange={e=>setForm({...form,projectId:e.target.value})}><option value="">不关联具体项目</option>{projects.map(project=><option key={project.id} value={project.id}>{project.title}</option>)}{form.projectId&&!projects.some(project=>project.id===form.projectId)&&<option value={form.projectId}>{editing?.projectTitle||'项目已删除'}</option>}</select></label><label>本周完成了什么<textarea rows={2} value={form.done} onChange={e=>setForm({...form,done:e.target.value})}/></label><label>哪些任务没有完成<textarea rows={2} value={form.unfinished} onChange={e=>setForm({...form,unfinished:e.target.value})}/></label><label>未完成的原因<textarea rows={2} value={form.reasons} onChange={e=>setForm({...form,reasons:e.target.value})}/></label><label>下周准备完成什么<textarea rows={2} value={form.next} onChange={e=>setForm({...form,next:e.target.value})}/></label></div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>setEditing(null)}>取消</button><button type="button" className="primary-btn" onClick={()=>{onUpdateReview(editing.id,form);setEditing(null)}}><Check size={15}/> 保存修改</button></div></div></Modal>}
+  </>
+}
+
+function formatStorageTime(value: string | null): string {
+  if (!value) return '不可用'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
+}
+
+export function SettingsPage({userEmail,projects,cloudInfo,onOpenDataManagement,onLogin,onExport,onImport,onReset}:{userEmail:string|null;projects:Project[];cloudInfo:CloudInfo;onOpenDataManagement:()=>void;onLogin:()=>void;onExport:()=>void;onImport:(e:React.ChangeEvent<HTMLInputElement>)=>void;onReset:()=>void}) {
+  const dataStats = useMemo(() => analyzeProjects(projects), [projects])
+  const [localStats, setLocalStats] = useState<LocalStorageStats | null>(null)
+  const [estimate, setEstimate] = useState<StorageEstimateResult>({ status: 'loading', usage: null, quota: null })
+  const refreshStorage = () => {
+    setLocalStats(analyzeLocalStorage(getStorage()))
+    setEstimate({ status: 'loading', usage: null, quota: null })
+    void readStorageEstimate().then(setEstimate)
+  }
+  useEffect(() => {
+    setLocalStats(analyzeLocalStorage(getStorage()))
+    void readStorageEstimate().then(setEstimate)
+  }, [])
+  const cards = [
+    { key: 'projects', label: '项目总数', value: dataStats.projects },
+    { key: 'stages', label: '阶段', value: dataStats.stages },
+    { key: 'tasks', label: '任务', value: dataStats.tasks },
+    { key: 'subtasks', label: '执行清单项', value: dataStats.subtasks },
+    { key: 'timeEntries', label: '计时记录', value: dataStats.timeEntries },
+    { key: 'focusSessions', label: '专注记录', value: dataStats.focusSessions },
+    { key: 'checkinTasks', label: '打卡任务', value: dataStats.checkinTasks },
+    { key: 'checkinRecords', label: '打卡记录', value: dataStats.checkinRecords },
+    { key: 'reviews', label: '复盘', value: dataStats.reviews },
+    { key: 'templates', label: '模板', value: dataStats.templates },
+    { key: 'archived', label: '归档项目', value: dataStats.archived },
+  ]
+  const levelHint = dataStats.level === 'danger'
+    ? '高风险：已接近 Realtime 约 1 MB 上限，建议尽快归档或清理历史'
+    : dataStats.level === 'warning'
+      ? '警告：已超过 512 KB，请关注全量同步与本地副本体积'
+      : dataStats.level === 'notice'
+        ? '提醒：已超过 256 KB，仍在安全范围'
+        : '正常：低于 256 KB'
+  const percent = Math.min(100, dataStats.bytes / (1024 * 1024) * 100)
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">SETTINGS</div><h1>设置与数据</h1><p>管理账号、云端同步和数据备份。</p></div></div>
+    <section className="panel settings-panel"><div className="panel-heading"><div><h3>数据与账号</h3><p>管理数据备份和云端同步</p></div></div><div className="setting-row"><div className="setting-icon"><Cloud size={18}/></div><div><b>云端同步</b><small>{userEmail?`当前账号：${userEmail}`:'当前使用本地模式。配置 Supabase 并登录后可开启多端同步。'}</small></div>{userEmail?<span className="status-pill done">已连接</span>:<button type="button" className="secondary-btn small" onClick={onLogin}>登录账号</button>}</div><div className="setting-row"><div className="setting-icon"><Download size={18}/></div><div><b>导出数据备份</b><small>将项目、阶段、任务和执行记录导出为 JSON 文件。</small></div><button type="button" className="secondary-btn small" onClick={onExport}>导出 JSON</button></div><div className="setting-row"><div className="setting-icon"><Archive size={18}/></div><div><b>导入数据备份</b><small>从之前导出的 PlanFlow JSON 文件恢复数据。</small></div><label className="secondary-btn small file-button">选择文件<input type="file" accept="application/json,.json" onChange={onImport}/></label></div><div className="setting-row"><div className="setting-icon"><RefreshCw size={18}/></div><div><b>恢复示例数据</b><small>重新载入内置毕业设计和学习计划示例。当前修改将被覆盖。</small></div><button type="button" className="secondary-btn small" onClick={onReset}>恢复示例</button></div></section>
+    <section className="panel settings-panel storage-panel" data-storage="panel">
+      <div className="panel-heading"><div><h3><Database size={17}/> 数据与存储</h3><p>只读统计，不会修改、清理或上传任何数据。</p></div><button type="button" className="secondary-btn small" onClick={refreshStorage}><RefreshCw size={14}/> 刷新统计</button></div>
+
+      <div className="setting-row storage-manage-row"><div className="setting-icon"><Database size={18}/></div><div><b>管理数据</b><small>归档、历史记录、数据副本和清理记录集中在独立页面。</small></div><button type="button" className="primary-btn small" onClick={onOpenDataManagement}>管理数据</button></div>
+
+      <div className={`storage-size-banner ${dataStats.level}`} data-storage="size">
+        <div className="storage-size-main"><span>JSONB 文档大小</span><b>{dataStats.ok?`${formatBytes(dataStats.bytes)} · ${formatInt(dataStats.bytes)} 字节`:'不可用'}</b><small>{dataStats.ok?levelHint:`JSON 序列化失败：${dataStats.error||'未知错误'}。原始数据未被修改。`}</small></div>
+        <div className="storage-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}><i style={{width:`${percent}%`}}/></div>
+        <span className={`storage-level ${dataStats.level}`} data-storage="level">{sizeLevelLabel(dataStats.level)}</span>
+      </div>
+      <p className="storage-thresholds">阈值：256 KB 提醒 · 512 KB 警告 · 900 KB 高风险（接近 Realtime 约 1 MB 上限）</p>
+      <p className="storage-note">统计范围：全部非系统项目（含模板与归档）；系统 meta 记录单独计入计时、专注、打卡和复盘。</p>
+
+      <div className="storage-cards">{cards.map(card=><div className="storage-card" key={card.key} data-stat={card.key}><span>{card.label}</span><b>{formatInt(card.value)}</b></div>)}</div>
+
+      <div className="storage-top-grid">
+        <div className="storage-subpanel"><h4>最大项目 Top 5</h4>{dataStats.largestProjects.length===0?<p className="storage-empty">没有项目数据。</p>:<div className="storage-list">{dataStats.largestProjects.map(item=><div className="storage-list-row" key={item.id}><b>{item.title}</b><small>{item.stages} 阶段 · {item.tasks} 任务{item.template?' · 模板':''}{item.archived?' · 归档':''}</small><span>{formatBytes(item.bytes)}</span></div>)}</div>}</div>
+        <div className="storage-subpanel"><h4>最大任务 Top 5</h4>{dataStats.largestTasks.length===0?<p className="storage-empty">没有任务数据。</p>:<div className="storage-list">{dataStats.largestTasks.map(item=><div className="storage-list-row" key={item.id}><b>{item.title}</b><small>{item.projectTitle} · {item.stageTitle}</small><span>{formatBytes(item.bytes)}</span></div>)}</div>}</div>
+      </div>
+
+      <div className="storage-subpanel" data-storage="local">
+        <div className="storage-subhead"><h4><HardDrive size={15}/> localStorage 逐项估算</h4>{localStats&&<span>{localStats.keyCount} 个 key · 合计 {formatBytes(localStats.totalBytes)}</span>}</div>
+        {!localStats?<p className="storage-empty">统计中…</p>:!localStats.available?<p className="storage-unavailable">localStorage 不可用：{localStats.reason||'浏览器拒绝访问'}</p>:localStats.keys.length===0?<p className="storage-empty">当前没有可枚举的 localStorage key。</p>:<div className="storage-table-wrap"><table className="storage-key-table"><thead><tr><th>Key</th><th>类型</th><th>估算大小</th><th>标记</th></tr></thead><tbody>{[...localStats.keys].sort((a,b)=>b.bytes-a.bytes).map(item=><tr key={item.key}><td><code>{item.key}</code></td><td>{item.label}</td><td>{formatBytes(item.bytes)}</td><td>{item.duplicateGroup?<span className="storage-tag duplicate">疑似重复</span>:item.backup?<span className="storage-tag backup">备份</span>:item.fullCopy?<span className="storage-tag copy">全量副本</span>:<span className="storage-tag normal">普通</span>}</td></tr>)}</tbody></table></div>}
+        {localStats?.available&&localStats.duplicateGroups.length>0&&<div className="storage-duplicates"><b>疑似重复内容</b>{localStats.duplicateGroups.map(group=><p key={group.fingerprint}><code>{group.keys.join('、')}</code> · {formatBytes(group.bytes)}</p>)}</div>}
+        <p className="storage-note">按当前可枚举 key 的 UTF-8 字节逐项估算；浏览器配额计量方式不同，这里不是配额占用。</p>
+      </div>
+
+      <div className="storage-subpanel" data-storage="estimate">
+        <h4>浏览器整体存储估算</h4>
+        {estimate.status==='loading'?<p className="storage-empty">读取中…</p>:estimate.status==='unsupported'||estimate.status==='error'?<p className="storage-unavailable">不可用：{estimate.reason||'浏览器未提供估算值'}</p>:estimate.usage===null||estimate.quota===null?<p className="storage-unavailable">不可用：浏览器未返回数值。</p>:<div className="storage-estimate"><div><span>已用</span><b>{formatBytes(estimate.usage)}</b></div><div><span>配额</span><b>{formatBytes(estimate.quota)}</b></div><div><span>占用比例</span><b>{estimate.quota>0?`${((estimate.usage/estimate.quota)*100).toFixed(1)}%`:'—'}</b></div></div>}
+        <p className="storage-note">来源：navigator.storage.estimate()。这是浏览器估算值，包含同源所有存储类型（IndexedDB、Cache 等），不等于 localStorage 精确占用。</p>
+      </div>
+
+      <div className="storage-subpanel" data-storage="cloud">
+        <h4>云端同步状态</h4>
+        <div className="storage-cloud-grid">
+          <div><span>账号</span><b>{userEmail||'本地模式'}</b></div>
+          <div><span>云端版本</span><b data-cloud="version">{cloudInfo.session&&cloudInfo.version!==null?cloudInfo.version:'不可用'}</b></div>
+          <div><span>最近同步时间</span><b data-cloud="updated">{cloudInfo.session?formatStorageTime(cloudInfo.updatedAt):'不可用'}</b></div>
+          <div><span>待同步</span><b data-cloud="pending">{cloudInfo.session?(cloudInfo.pending?'是':'否'):'不可用'}</b></div>
+          <div><span>状态</span><b>{cloudInfo.session?cloudInfo.statusLabel:'不可用'}</b></div>
+        </div>
+        <p className="storage-note">最近同步时间取最近一次云端确认快照的 updated_at；首次同步完成前版本和时间为“不可用”。</p>
+        {!cloudInfo.session&&<p className="storage-note">不可用原因：{cloudInfo.unavailableReason||'未登录云端账号'}。</p>}
+      </div>
+    </section>
+  </>
+}
+
+export function TemplatesPage({templates,builtIns,onNewTemplate,onApply,onEditTemplate,onEditCopy,onDelete,onBack}:{templates:Project[];builtIns:BuiltInTemplate[];onNewTemplate:()=>void;onApply:(project:Project)=>void;onEditTemplate:(template:Project)=>void;onEditCopy:(project:Project)=>void;onDelete:(id:string)=>void;onBack:()=>void}) {
+  const [preview,setPreview] = useState<{project:Project;builtIn:boolean}|null>(null)
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">START FASTER</div><h1>模板中心</h1><p>预览结构后直接应用，或复制一份结构并继续编辑；修改模板不会影响已创建项目。</p></div><div className="page-actions"><button type="button" className="secondary-btn" onClick={onBack}><FolderKanban size={15}/> 返回项目</button><button type="button" className="primary-btn" onClick={onNewTemplate}><Plus size={15}/> 新建模板</button></div></div>
+    <section className="template-section"><div className="section-heading"><div><h2>内置模板</h2><p>先预览，再应用或编辑副本</p></div></div><div className="project-grid">{builtIns.map(item=><article className="project-card template-card" key={item.key}><div className="project-card-top"><TemplateThumb visual={item.visual} color={item.project.color}/><span className="project-status">{item.project.stages.length} 阶段</span></div><div className="project-card-title">{item.title}</div><p>{item.description}</p><div className="template-meta">{item.project.stages.slice(0,4).map(stage=><span key={stage.id}>{stage.title} · {stage.tasks.length} 任务</span>)}</div><div className="template-actions"><button type="button" className="secondary-btn small" onClick={()=>setPreview({project:item.project,builtIn:true})}><Eye size={14}/> 预览</button><button type="button" className="secondary-btn small" onClick={()=>onEditCopy(item.project)}><Pencil size={14}/> 编辑副本</button><button type="button" className="primary-btn small" onClick={()=>onApply(item.project)}><Plus size={14}/> 直接应用</button></div></article>)}</div></section>
+    <section className="template-section"><div className="section-heading"><div><h2>我的模板</h2><p>可预览、编辑结构和删除</p></div><span className="small-count">{templates.length} 个</span></div>{templates.length===0?<EmptyState icon={<Layers/>} title="还没有自己的模板" desc="新建空白模板，或在项目页点击「保存为模板」。"/>:<div className="project-grid">{templates.map(template=><article className="project-card template-card" key={template.id}><div className="project-card-top"><TemplateThumb visual="custom" color={template.color}/><span className="project-status">{template.stages.length} 阶段</span></div><div className="project-card-title">{template.title}</div><p>{template.description||'可复用的项目结构'}</p><div className="template-meta">{template.stages.slice(0,4).map(stage=><span key={stage.id}>{stage.title} · {stage.tasks.length} 任务</span>)}</div><div className="template-actions"><button type="button" className="secondary-btn small" onClick={()=>setPreview({project:template,builtIn:false})}><Eye size={14}/> 预览</button><button type="button" className="secondary-btn small" onClick={()=>onEditTemplate(template)}><Pencil size={14}/> 编辑</button><button type="button" className="primary-btn small" onClick={()=>onApply(template)}><Plus size={14}/> 使用模板</button><button type="button" className="danger-text" onClick={()=>onDelete(template.id)}><Trash2 size={14}/> 删除</button></div></article>)}</div>}</section>
+    {preview&&<Modal title={preview.builtIn?'预览内置模板':'预览模板'} onClose={()=>setPreview(null)}><div className="template-preview"><h3>{preview.project.title}</h3><p>{preview.project.description||'可复用的项目结构'}</p><div className="template-preview-stages">{preview.project.stages.map(stage=><section key={stage.id}><b>{stage.title}</b><span>{stage.tasks.length} 个任务</span>{stage.tasks.slice(0,8).map(task=><small key={task.id}>· {task.title}</small>)}{stage.tasks.length>8&&<small>… 还有 {stage.tasks.length-8} 个任务</small>}</section>)}</div><div className="template-preview-note">直接应用只读取模板并生成新的项目 ID；之后修改模板不会影响这个项目。</div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>setPreview(null)}>关闭</button><button type="button" className="secondary-btn" onClick={()=>{if(preview.builtIn)onEditCopy(preview.project);else onEditTemplate(preview.project);setPreview(null)}}><Pencil size={14}/> {preview.builtIn?'编辑副本':'编辑模板'}</button><button type="button" className="primary-btn" onClick={()=>{onApply(preview.project);setPreview(null)}}><Plus size={14}/> 使用模板</button></div></div></Modal>}
+  </>
+}
+
+export function TemplateEditorPage({template,draftMode,expandedStages,onBack,onSaveDraft,onEditInfo,onApply,onAddStage,onToggleStage,onEditStage,onDeleteStage,onMoveStage,onReorderStage,onReorderTask,onMoveTask,onToggleStageDone,onAddTask,onOpenTask,onEditTask,onDeleteTask,onTaskStatus}:{template:Project;expandedStages:string[];onBack:()=>void;onEditInfo:()=>void;onApply:()=>void;onAddStage:()=>void;onToggleStage:(stageId:string)=>void;onEditStage:(stage:Stage)=>void;onDeleteStage:(stageId:string)=>void;onMoveStage:(stageId:string,direction:-1|1)=>void;onReorderStage:(draggedId:string,targetId:string,after:boolean)=>void;onReorderTask:(stageId:string,draggedId:string,targetId:string,after:boolean)=>void;onMoveTask:(stageId:string,taskId:string,direction:-1|1)=>void;onToggleStageDone:(stage:Stage)=>void;onAddTask:(stageId:string)=>void;onOpenTask:(stageId:string,taskId:string)=>void;onEditTask:(stage:Stage,task:Task)=>void;onDeleteTask:(stage:Stage,task:Task)=>void;onTaskStatus:(stage:Stage,task:Task,status:Status)=>void;draftMode:boolean;onSaveDraft:()=>void}) {
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">TEMPLATE EDITOR</div><h1>{template.title}</h1><p>{draftMode?'内置模板编辑副本：只有点击“保存到我的模板”且内容发生变化，才会创建模板。':'编辑模板结构；这里不会修改任何已创建项目。'}</p></div><div className="page-actions"><button type="button" className="secondary-btn" onClick={onBack}>{draftMode?'放弃副本':'返回模板中心'}</button><button type="button" className="secondary-btn" onClick={onEditInfo}><Pencil size={14}/> 编辑信息</button>{draftMode?<button type="button" className="primary-btn" onClick={onSaveDraft}><Check size={14}/> 保存到我的模板</button>:<button type="button" className="primary-btn" onClick={onApply}><Plus size={14}/> 使用模板</button>}</div></div>
+    <div className="template-editor-meta"><span className="template-color-dot" style={{background:template.color}}/><span>{template.stages.length} 个阶段</span><span>{template.stages.reduce((sum,stage)=>sum+stage.tasks.length,0)} 个任务</span></div>
+    <div className="section-heading stage-heading"><div><h2>模板结构</h2><p>添加阶段和任务，修改会保存到模板本身</p></div><button type="button" className="primary-btn small" onClick={onAddStage}><Plus size={14}/> 添加阶段</button></div>
+    {template.stages.length===0?<EmptyState icon={<Layers/>} title="模板还没有阶段" desc="添加阶段和任务后再应用到项目。" action={<button className="primary-btn" onClick={onAddStage}>添加阶段</button>}/>:<div className="stage-list">{template.stages.map((stage,index)=><StageBlock key={stage.id} stage={stage} index={index} project={template} expanded={expandedStages.includes(stage.id)} onToggle={()=>onToggleStage(stage.id)} onAddTask={()=>onAddTask(stage.id)} onEditStage={()=>onEditStage(stage)} onDeleteStage={()=>onDeleteStage(stage.id)} onMoveStage={direction=>onMoveStage(stage.id,direction)} onReorderStage={(draggedId,targetId,after)=>onReorderStage(draggedId,targetId,after)} onReorderTask={(draggedId,targetId,after)=>onReorderTask(stage.id,draggedId,targetId,after)} onMoveTask={(taskId,direction)=>onMoveTask(stage.id,taskId,direction)} onToggleDone={()=>onToggleStageDone(stage)} onOpenTask={task=>onOpenTask(stage.id,task.id)} onEditTask={task=>onEditTask(stage,task)} onDeleteTask={task=>onDeleteTask(stage,task)} onStatus={(task,status)=>onTaskStatus(stage,task,status)}/>)}</div>}
+  </>
+}

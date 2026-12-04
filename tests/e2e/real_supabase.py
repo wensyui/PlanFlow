@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from phase1_fixes import (  # noqa: E402
     ROOT,
+    expand_first_stage,
     free_port,
     new_page,
     open_project,
@@ -99,7 +100,7 @@ def unique_title(prefix):
 
 
 def import_projects(page, projects, tmp_dir):
-    page.get_by_role("button", name="复盘统计").first.click()
+    page.get_by_role("button", name="设置与数据").first.click()
     page.wait_for_selector(".settings-panel", timeout=10000)
     source = Path(tmp_dir) / f"planflow-real-{int(time.time() * 1000)}.json"
     source.write_text(json.dumps(projects, ensure_ascii=False), encoding="utf-8")
@@ -111,9 +112,9 @@ def import_projects(page, projects, tmp_dir):
 
 
 def project_titles(page):
-    page.get_by_role("button", name="我的项目").first.click()
-    page.wait_for_timeout(500)
-    return page.locator(".switch-chip").all_inner_texts()
+    page.locator('.sidebar .nav-item[data-nav="项目"]').first.click()
+    page.wait_for_selector(".project-list-toolbar", timeout=10000)
+    return page.locator(".project-list-grid .project-card-title").all_inner_texts()
 
 
 def edit_title(page, title):
@@ -315,14 +316,277 @@ def test_empty_cloud_array_real(browser, app_url, tmp_dir):
         page.reload(wait_until="domcontentloaded")
         wait_app(page)
         wait_synced(page)
-        page.get_by_role("button", name="我的项目").first.click()
-        page.wait_for_timeout(500)
-        assert page.locator(".switch-chip").count() == 0, "empty cloud array must stay empty"
-        assert page.get_by_text("还没有项目").count() >= 1
+        page.locator('.sidebar .nav-item[data-nav="项目"]').first.click()
+        page.wait_for_selector(".project-list-toolbar", timeout=10000)
+        assert page.locator(".project-list-grid .project-card").count() == 0, "empty cloud array must stay empty"
+        assert page.get_by_text("没有匹配的项目").count() >= 1
         assert not errors, errors
         print("PASS real empty cloud array is honored")
     finally:
         context.close()
+
+
+
+def stored_plan_meta(page):
+    data = page.evaluate("JSON.parse(localStorage.getItem('planflow-v1-projects') || '[]')")
+    for project in data:
+        if project.get("id") == "__planflow_meta__":
+            return project.get("planflowMeta") or {}
+    return {}
+
+
+def open_checkin(page):
+    page.get_by_role("button", name="常驻打卡").first.click()
+    page.wait_for_selector("text=DAILY CHECK-IN", timeout=10000)
+
+
+def test_review_meta_sync_real(browser, app_url, tmp_dir):
+    marker = unique_title("云端复盘")
+    errors_1, errors_2 = [], []
+    ctx_1, page_1 = new_page(browser, errors_1, [])
+    ctx_2, page_2 = new_page(browser, errors_2, [])
+    try:
+        page_1.goto(app_url, wait_until="domcontentloaded")
+        wait_app(page_1)
+        login(page_1, EMAIL_A, PASSWORD_A)
+        wait_synced(page_1)
+        page_2.goto(app_url, wait_until="domcontentloaded")
+        wait_app(page_2)
+        login(page_2, EMAIL_A, PASSWORD_A)
+        wait_synced(page_2)
+        page_1.get_by_role("button", name="复盘统计").first.click()
+        page_2.get_by_role("button", name="复盘统计").first.click()
+        page_1.wait_for_selector(".review-form", timeout=10000)
+        page_2.wait_for_selector(".review-form", timeout=10000)
+
+        page_1.locator(".review-form textarea").first.fill(marker)
+        page_1.get_by_role("button", name="保存本周复盘").click()
+        wait_synced(page_1, timeout=25000)
+        page_2.get_by_role("button", name="复盘历史").first.click()
+        page_2.wait_for_selector(f".review-history-list:has-text('{marker}')", timeout=25000)
+        page_2.reload(wait_until="domcontentloaded")
+        wait_app(page_2)
+        wait_synced(page_2)
+        page_2.get_by_role("button", name="复盘历史").first.click()
+        page_2.wait_for_selector(f".review-history-list:has-text('{marker}')", timeout=15000)
+        assert not errors_1 and not errors_2, (errors_1, errors_2)
+        print("PASS real review history syncs through the reserved meta record and Realtime")
+    finally:
+        ctx_1.close()
+        ctx_2.close()
+
+
+
+def test_checkin_meta_sync_real(browser, app_url, tmp_dir):
+    marker = unique_title("云端打卡")
+    errors_1, errors_2 = [], []
+    ctx_1, page_1 = new_page(browser, errors_1, [])
+    ctx_2, page_2 = new_page(browser, errors_2, [])
+    try:
+        page_1.goto(app_url, wait_until="domcontentloaded")
+        wait_app(page_1)
+        login(page_1, EMAIL_A, PASSWORD_A)
+        wait_synced(page_1)
+        page_2.goto(app_url, wait_until="domcontentloaded")
+        wait_app(page_2)
+        login(page_2, EMAIL_A, PASSWORD_A)
+        wait_synced(page_2)
+        open_checkin(page_1)
+        page_1.locator(".page-actions").get_by_role("button", name="新建常驻任务").click()
+        page_1.wait_for_selector(".checkin-form", timeout=10000)
+        page_1.locator(".checkin-form input").first.fill(marker)
+        page_1.get_by_role("button", name="创建任务").click()
+        wait_synced(page_1, timeout=25000)
+
+        page_2.reload(wait_until="domcontentloaded")
+        wait_app(page_2)
+        wait_synced(page_2)
+        open_checkin(page_2)
+        page_2.wait_for_selector(f".checkin-card:has-text('{marker}')", timeout=25000)
+        card_2 = page_2.locator(".checkin-card", has_text=marker)
+        card_2.locator(".primary-btn").click()
+        wait_synced(page_2, timeout=25000)
+        page_1.reload(wait_until="domcontentloaded")
+        wait_app(page_1)
+        wait_synced(page_1)
+        open_checkin(page_1)
+        page_1.locator(".checkin-card", has_text=marker).locator(".primary-btn").click()
+        wait_synced(page_1, timeout=25000)
+
+        page_2.reload(wait_until="domcontentloaded")
+        wait_app(page_2)
+        wait_synced(page_2)
+        open_checkin(page_2)
+        page_2.wait_for_selector(f".checkin-card:has-text('{marker}')", timeout=25000)
+        assert page_2.locator(".checkin-card", has_text=marker).locator(".checkin-count-number").inner_text() == "2"
+
+        open_checkin(page_2)
+        page_2.locator(".checkin-card", has_text=marker).get_by_role("button", name="记录").click()
+        page_2.wait_for_selector(".checkin-detail", timeout=10000)
+        page_2.locator(".checkin-detail").get_by_role("button", name="编辑任务").click()
+        page_2.wait_for_selector(".checkin-form", timeout=10000)
+        page_2.locator(".checkin-form input").first.fill(marker + "-改")
+        page_2.get_by_role("button", name="保存修改").click()
+        wait_synced(page_2, timeout=25000)
+        page_1.reload(wait_until="domcontentloaded")
+        wait_app(page_1)
+        wait_synced(page_1)
+        open_checkin(page_1)
+        page_1.wait_for_selector(f".checkin-card:has-text('{marker}-改')", timeout=25000)
+
+        page_1.locator(".checkin-card", has_text=marker + "-改").get_by_role("button", name="记录").click()
+        page_1.wait_for_selector(".checkin-detail", timeout=10000)
+        page_1.locator(".checkin-detail").get_by_role("button", name="删除任务").click()
+        page_1.locator(".modal").get_by_role("button", name="删除常驻任务").click()
+        wait_synced(page_1, timeout=25000)
+        page_2.reload(wait_until="domcontentloaded")
+        wait_app(page_2)
+        wait_synced(page_2)
+        open_checkin(page_2)
+        page_2.wait_for_timeout(600)
+        assert page_2.locator(f".checkin-card:has-text('{marker}-改')").count() == 0
+        assert not errors_1 and not errors_2, (errors_1, errors_2)
+        print("PASS real check-in tasks and multiple records sync, edit and delete through meta")
+    finally:
+        ctx_1.close()
+        ctx_2.close()
+
+
+def real_two_task_project(pid, title):
+    project = valid_project(pid, title, "云端任务一")
+    second = json.loads(json.dumps(project["stages"][0]["tasks"][0]))
+    second["id"] = pid + "-t2"
+    second["title"] = "云端任务二"
+    project["stages"][0]["tasks"].append(second)
+    return project
+
+
+def open_task_by_index(page, index):
+    open_project(page)
+    if page.locator(".stage-task .task-status-icon").count() == 0:
+        page.locator(".stage-toggle").first.click()
+    page.wait_for_selector(".stage-task .task-status-icon", timeout=10000)
+    page.locator(".stage-task-main").nth(index).click()
+    page.wait_for_selector(".task-drawer", timeout=10000)
+
+
+def add_subtask_real(page, title, parent=None):
+    if parent:
+        page.get_by_role("button", name=f"为 {parent} 添加子项").click()
+        form = page.locator(".nested-child", has=page.locator(f'input[aria-label="为 {parent} 添加子项标题"]'))
+        form.locator("input").fill(title)
+        form.get_by_role("button", name="添加").click()
+    else:
+        form = page.locator(".add-subtask-form").first
+        form.locator("input[name=subtask]").fill(title)
+        form.get_by_role("button", name="添加").click()
+    page.wait_for_timeout(200)
+
+
+def test_timer_nested_note_cloud_real(browser, app_url, tmp_dir):
+    marker = unique_title("云端计时清单")
+    project = real_two_task_project("real-timer", marker)
+    errors_1, errors_2 = [], []
+    ctx_1, page_1 = new_page(browser, errors_1, [])
+    ctx_2, page_2 = new_page(browser, errors_2, [])
+    try:
+        page_1.goto(app_url, wait_until="domcontentloaded")
+        wait_app(page_1)
+        login(page_1, EMAIL_A, PASSWORD_A)
+        wait_synced(page_1)
+        import_projects(page_1, [project], tmp_dir)
+        wait_synced(page_1)
+
+        page_2.goto(app_url, wait_until="domcontentloaded")
+        wait_app(page_2)
+        login(page_2, EMAIL_A, PASSWORD_A)
+        wait_synced(page_2)
+
+        open_task_by_index(page_1, 0)
+        page_1.get_by_role("button", name="开始计时").click()
+        page_1.wait_for_selector(".focus-center", timeout=10000)
+        page_1.locator(".modal [data-modal-close]").click()
+        wait_synced(page_1, timeout=25000)
+
+        page_2.reload(wait_until="domcontentloaded")
+        wait_app(page_2)
+        wait_synced(page_2)
+        page_2.wait_for_selector(".focus-btn.active", timeout=20000)
+        open_project(page_2)
+        if page_2.locator(".stage-task .task-status-icon").count() == 0:
+            page_2.locator(".stage-toggle").first.click()
+        page_2.locator(".stage-task-main").nth(1).click()
+        page_2.wait_for_selector(".task-drawer", timeout=10000)
+        page_2.get_by_role("button", name="开始计时").click()
+        page_2.wait_for_selector(".toast:has-text('已有计时器')", timeout=5000)
+        page_2.locator('.task-drawer button[aria-label="关闭任务详情"]').click()
+        page_2.locator(".focus-btn").click()
+        page_2.wait_for_selector(".focus-center", timeout=10000)
+        page_2.wait_for_timeout(2100)
+        page_2.get_by_role("button", name="结束并保存").click()
+        wait_synced(page_2, timeout=25000)
+
+        page_1.reload(wait_until="domcontentloaded")
+        wait_app(page_1)
+        wait_synced(page_1)
+        open_task_by_index(page_1, 0)
+        actual_tag = page_1.locator(".task-drawer .tag-muted", has_text="实际").inner_text()
+        assert "实际 0h" not in actual_tag and "实际 0.000h" not in actual_tag, actual_tag
+
+        add_subtask_real(page_1, "云端一级")
+        add_subtask_real(page_1, "云端二级", "云端一级")
+        add_subtask_real(page_1, "云端三级", "云端二级")
+        page_1.locator("#note-input").fill("云端执行记录")
+        page_1.get_by_role("button", name="添加记录").click()
+        page_1.get_by_role("button", name="编辑执行记录").click()
+        page_1.locator('textarea[aria-label="执行记录内容"]').fill("云端执行记录-改")
+        page_1.get_by_role("button", name="保存修改").click()
+        wait_synced(page_1, timeout=25000)
+
+        page_2.reload(wait_until="domcontentloaded")
+        wait_app(page_2)
+        wait_synced(page_2)
+        open_task_by_index(page_2, 0)
+        page_2.wait_for_selector(".subtask-row:has-text('云端三级')", timeout=15000)
+        assert "云端执行记录-改" in page_2.locator(".note-item").first.inner_text()
+
+        page_1.locator('.task-drawer button[aria-label="关闭任务详情"]').click()
+        source = page_1.locator(".stage-task").nth(1)
+        target = page_1.locator(".stage-task").first
+        source.locator(".task-drag").drag_to(target, target_position={"x": 120, "y": 5})
+        wait_synced(page_1, timeout=25000)
+
+        page_2.reload(wait_until="domcontentloaded")
+        wait_app(page_2)
+        wait_synced(page_2)
+        open_project(page_2)
+        if page_2.locator(".stage-task .task-status-icon").count() == 0:
+            page_2.locator(".stage-toggle").first.click()
+        first_title = page_2.locator(".stage-task-main b").first.inner_text()
+        assert first_title == "云端任务二", first_title
+
+        page_1.get_by_role("button", name="归档项目", exact=True).click()
+        page_1.locator(".modal").get_by_role("button", name="归档项目", exact=True).click()
+        wait_synced(page_1, timeout=25000)
+        page_2.reload(wait_until="domcontentloaded")
+        wait_app(page_2)
+        wait_synced(page_2)
+        assert marker not in project_titles(page_2)
+        page_2.get_by_label("归档筛选").select_option("archived")
+        assert marker in page_2.locator(".project-list-grid").inner_text()
+
+        page_1.get_by_role("button", name="恢复归档", exact=True).click()
+        page_1.locator(".modal").get_by_role("button", name="恢复归档", exact=True).click()
+        wait_synced(page_1, timeout=25000)
+        page_2.reload(wait_until="domcontentloaded")
+        wait_app(page_2)
+        wait_synced(page_2)
+        assert marker in project_titles(page_2)
+        assert not errors_1 and not errors_2, (errors_1, errors_2)
+        print("PASS real multi-tab timer consistency plus nested checklist/note sync")
+    finally:
+        ctx_1.close()
+        ctx_2.close()
 
 
 def main():
@@ -349,8 +613,11 @@ def main():
                 "offline": test_offline_draft_recovers_after_reload_real,
                 "reopen": test_reopen_session_only,
                 "empty": test_empty_cloud_array_real,
+                "reviews": test_review_meta_sync_real,
+                "checkin": test_checkin_meta_sync_real,
+                "timer": test_timer_nested_note_cloud_real,
             }
-            selected = sys.argv[1:] or ["isolation", "realtime", "conflict", "offline", "empty"]
+            selected = sys.argv[1:] or ["isolation", "realtime", "conflict", "offline", "empty", "reviews", "checkin", "timer"]
             try:
                 for name in selected:
                     tests[name](browser, app_url, tmp_dir)

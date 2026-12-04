@@ -1,20 +1,123 @@
 export type Status = 'todo' | 'doing' | 'done' | 'paused'
 export type Priority = 'high' | 'medium' | 'low'
 export type ProjectStatus = 'todo' | 'active' | 'paused' | 'done' | 'archived'
-export interface Subtask { id: string; title: string; done: boolean }
+export type QuadrantLevel = 'high' | 'low'
+export interface Subtask { id: string; title: string; done: boolean; description?: string; children?: Subtask[] }
 export interface Task {
   id: string; title: string; description: string; status: Status; priority: Priority;
   startDate: string; dueDate: string; estimatedHours: number; completionCriteria: string;
-  steps: string[]; cautions: string[]; subtasks: Subtask[]; notes: { id: string; date: string; content: string }[];
+  steps: string[]; cautions: string[]; subtasks: Subtask[]; notes: { id: string; date: string; content: string; updatedAt?: string }[];
   resources: { id: string; title: string; url: string }[];
-  actualHours?: number; tags?: string[]; completedAt?: string
+  actualHours?: number; manualActualHours?: number; tags?: string[]; completedAt?: string;
+  importance?: QuadrantLevel; urgency?: QuadrantLevel;
+  plannedStart?: string; plannedEnd?: string
 }
 export interface Stage { id: string; title: string; description: string; startDate: string; endDate: string; tasks: Task[] }
 export interface Project {
   id: string; title: string; description: string; category: string; color: string; priority: Priority;
   status: ProjectStatus; startDate: string; endDate: string; stages: Stage[];
-  isDemo?: boolean; pinned?: boolean; notes?: string; isTemplate?: boolean
+  isDemo?: boolean; pinned?: boolean; notes?: string; isTemplate?: boolean;
+  isSystem?: boolean; planflowMeta?: PlanMeta
 }
 export interface Review {
-  id: string; weekStart: string; done: string; unfinished: string; reasons: string; next: string; createdAt: string
+  id: string; weekStart: string; done: string; unfinished: string; reasons: string; next: string; createdAt: string;
+  updatedAt?: string; copiedFrom?: string; projectId?: string; projectTitle?: string
+}
+
+export const PLAN_META_PROJECT_ID = '__planflow_meta__'
+
+export interface TimeEntry {
+  id: string; taskId: string; projectId: string; stageId: string;
+  startedAt: string; endedAt: string; seconds: number; copiedFrom?: string;
+  taskTitle?: string; projectTitle?: string; stageTitle?: string;
+  source?: 'timer-conflict'; actualHoursApplied?: boolean
+}
+
+export type PomodoroMode = 'focus' | 'short' | 'long'
+
+export interface FocusSession {
+  id: string; taskId?: string; projectId?: string; stageId?: string; mode: PomodoroMode;
+  startedAt: string; endedAt: string; minutes: number; completed: boolean; copiedFrom?: string;
+  taskTitle?: string; projectTitle?: string; stageTitle?: string
+}
+
+export interface ActiveTimer {
+  taskId: string; projectId: string; stageId: string; startedAt: string;
+  accumulatedSeconds: number; runningSince: string | null; deviceId: string
+}
+
+export interface ActivePomodoro {
+  mode: PomodoroMode; taskId?: string; startedAt: string; endsAt: string | null;
+  remainingSeconds: number | null; deviceId: string
+}
+
+export interface PomodoroSettings {
+  focusMinutes: number; shortBreakMinutes: number; longBreakMinutes: number
+}
+
+export type TombstoneKind = 'project' | 'timeEntry' | 'focusSession' | 'checkinRecord' | 'checkinTask' | 'review'
+
+export interface Tombstone {
+  id: string
+  kind: TombstoneKind
+  deletedAt: string
+}
+
+export interface HourlySummary {
+  id: string
+  month: string
+  projectId: string
+  stageId: string
+  taskId: string
+  projectTitle: string
+  stageTitle: string
+  taskTitle: string
+  seconds: number
+  entryCount: number
+  entryIds: string[]
+  entrySeconds: Record<string, number>
+  absorbedIntoTask: boolean
+  firstStartedAt: string
+  lastEndedAt: string
+  generatedAt: string
+}
+
+export interface CheckinSummary {
+  id: string
+  month: string
+  taskId: string
+  taskTitle: string
+  checkedDays: number
+  checkedCount: number
+  dates: string[]
+  recordIds: string[]
+  firstDate: string
+  lastDate: string
+  generatedAt: string
+}
+
+export interface CheckinTask {
+  id: string; title: string; description: string; startDate: string; endDate: string;
+  createdAt: string; updatedAt?: string; copiedFrom?: string
+}
+
+export interface CheckinRecord {
+  id: string; taskId: string; date: string; checkedAt: string; copiedFrom?: string;
+  timezoneOffsetMinutes?: number; timeZone?: string
+}
+
+export interface PlanMeta {
+  schemaVersion: 1
+  reviews: Review[]
+  timeEntries: TimeEntry[]
+  focusSessions: FocusSession[]
+  activeTimer: ActiveTimer | null
+  activePomodoro: ActivePomodoro | null
+  pomodoroSettings: PomodoroSettings
+  checkinTasks: CheckinTask[]
+  checkinRecords: CheckinRecord[]
+  tombstones?: Tombstone[]
+  hourlySummaries?: HourlySummary[]
+  checkinSummaries?: CheckinSummary[]
+  legacyReviewsMigrated?: boolean
 }

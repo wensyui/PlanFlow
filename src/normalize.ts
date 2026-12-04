@@ -1,5 +1,5 @@
-import type { Priority, Project, Stage, Status, Subtask, Task } from './types'
-import { isDateString } from './date'
+import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinSummary, CheckinTask, FocusSession, HourlySummary, PlanMeta, PomodoroSettings, Priority, Project, QuadrantLevel, Stage, Status, Subtask, Task, TimeEntry, Review, Tombstone } from './types'
+import { isDateString, isDateTimeLocal } from './date'
 
 export interface NormalizeReport {
   changed: boolean
@@ -19,6 +19,7 @@ interface NoteItem {
   id: string
   date: string
   content: string
+  updatedAt?: string
 }
 
 interface ResourceItem {
@@ -35,14 +36,15 @@ interface Ctx {
 }
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-const PROJECT_KEYS = new Set(['id', 'title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate', 'stages', 'isDemo', 'pinned', 'notes', 'isTemplate'])
+const PROJECT_KEYS = new Set(['id', 'title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate', 'stages', 'isDemo', 'pinned', 'notes', 'isTemplate', 'isSystem', 'planflowMeta'])
 const STAGE_KEYS = new Set(['id', 'title', 'description', 'startDate', 'endDate', 'tasks'])
-const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'tags', 'completedAt'])
-const SUBTASK_KEYS = new Set(['id', 'title', 'done'])
-const NOTE_KEYS = new Set(['id', 'date', 'content'])
+const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'tags', 'completedAt', 'manualActualHours', 'importance', 'urgency', 'plannedStart', 'plannedEnd'])
+const SUBTASK_KEYS = new Set(['id', 'title', 'done', 'description', 'children'])
+const NOTE_KEYS = new Set(['id', 'date', 'content', 'updatedAt'])
 const RESOURCE_KEYS = new Set(['id', 'title', 'url'])
 
 const PRIORITIES: Priority[] = ['high', 'medium', 'low']
+const QUADRANT_LEVELS: QuadrantLevel[] = ['high', 'low']
 const TASK_STATUSES: Status[] = ['todo', 'doing', 'done', 'paused']
 const PROJECT_STATUSES: Project['status'][] = ['todo', 'active', 'paused', 'done', 'archived']
 
@@ -126,6 +128,278 @@ function asDate(value: unknown, ctx: Ctx, label: string, key: string): string {
   return ''
 }
 
+function asDateTime(value: unknown, ctx: Ctx, label: string, key: string): string {
+  if (value === '' || value === undefined || value === null) return ''
+  if (isDateTimeLocal(value)) return value
+  repair(ctx, `${label} 的 ${key} 不是有效的本地日期时间，已留空`)
+  return ''
+}
+
+function asOptionalDate(value: unknown, ctx: Ctx, label: string, key: string): string {
+  if (value === '' || value === undefined || value === null) return ''
+  if (isDateString(value)) return value
+  repair(ctx, `${label} 的 ${key} 不是有效日期，已留空`)
+  return ''
+}
+
+function asIsoText(value: unknown, fallback = ''): string {
+  return typeof value === 'string' && !Number.isNaN(new Date(value).getTime()) ? value : fallback
+}
+
+function asCount(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback
+}
+
+function normalizeReview(raw: unknown, index: number, ctx: Ctx): Review | null {
+  if (!isPlainObject(raw)) { repair(ctx, `复盘记录 ${index + 1} 不是对象，已忽略`); return null }
+  const createdAt = asIsoText(raw.createdAt, '')
+  return {
+    id: uniqueId(raw.id, `auto-review-${index}`, ctx, `复盘记录 ${index + 1}`),
+    weekStart: isDateString(raw.weekStart) ? raw.weekStart : '',
+    done: typeof raw.done === 'string' ? raw.done : '',
+    unfinished: typeof raw.unfinished === 'string' ? raw.unfinished : '',
+    reasons: typeof raw.reasons === 'string' ? raw.reasons : '',
+    next: typeof raw.next === 'string' ? raw.next : '',
+    createdAt: createdAt || new Date(0).toISOString(),
+    ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+    ...(typeof raw.copiedFrom === 'string' ? { copiedFrom: raw.copiedFrom } : {}),
+    ...(typeof raw.projectId === 'string' ? { projectId: raw.projectId } : {}),
+    ...(typeof raw.projectTitle === 'string' ? { projectTitle: raw.projectTitle } : {}),
+  }
+}
+
+function normalizeTimeEntry(raw: unknown, index: number, ctx: Ctx): TimeEntry | null {
+  if (!isPlainObject(raw)) { repair(ctx, `计时记录 ${index + 1} 不是对象，已忽略`); return null }
+  if (typeof raw.taskId !== 'string' || typeof raw.projectId !== 'string' || typeof raw.stageId !== 'string') { repair(ctx, `计时记录 ${index + 1} 缺少任务引用，已忽略`); return null }
+  return {
+    id: uniqueId(raw.id, `auto-time-${index}`, ctx, `计时记录 ${index + 1}`),
+    taskId: raw.taskId, projectId: raw.projectId, stageId: raw.stageId,
+    startedAt: asIsoText(raw.startedAt, new Date(0).toISOString()),
+    endedAt: asIsoText(raw.endedAt, new Date(0).toISOString()),
+    seconds: asCount(raw.seconds),
+    ...(typeof raw.copiedFrom === 'string' ? { copiedFrom: raw.copiedFrom } : {}),
+    ...(typeof raw.taskTitle === 'string' ? { taskTitle: raw.taskTitle } : {}),
+    ...(typeof raw.projectTitle === 'string' ? { projectTitle: raw.projectTitle } : {}),
+    ...(typeof raw.stageTitle === 'string' ? { stageTitle: raw.stageTitle } : {}),
+    ...(raw.source === 'timer-conflict' ? { source: 'timer-conflict' as const } : {}),
+    ...(typeof raw.actualHoursApplied === 'boolean' ? { actualHoursApplied: raw.actualHoursApplied } : {}),
+  }
+}
+
+function normalizeFocusSession(raw: unknown, index: number, ctx: Ctx): FocusSession | null {
+  if (!isPlainObject(raw)) { repair(ctx, `专注记录 ${index + 1} 不是对象，已忽略`); return null }
+  const mode = raw.mode === 'focus' || raw.mode === 'short' || raw.mode === 'long' ? raw.mode : 'focus'
+  return {
+    id: uniqueId(raw.id, `auto-focus-${index}`, ctx, `专注记录 ${index + 1}`),
+    mode,
+    startedAt: asIsoText(raw.startedAt, new Date(0).toISOString()),
+    endedAt: asIsoText(raw.endedAt, new Date(0).toISOString()),
+    minutes: asCount(raw.minutes),
+    completed: raw.completed === true,
+    ...(typeof raw.taskId === 'string' ? { taskId: raw.taskId } : {}),
+    ...(typeof raw.taskTitle === 'string' ? { taskTitle: raw.taskTitle } : {}),
+    ...(typeof raw.projectTitle === 'string' ? { projectTitle: raw.projectTitle } : {}),
+    ...(typeof raw.stageTitle === 'string' ? { stageTitle: raw.stageTitle } : {}),
+    ...(typeof raw.projectId === 'string' ? { projectId: raw.projectId } : {}),
+    ...(typeof raw.stageId === 'string' ? { stageId: raw.stageId } : {}),
+    ...(typeof raw.copiedFrom === 'string' ? { copiedFrom: raw.copiedFrom } : {}),
+  }
+}
+
+function normalizeActiveTimer(raw: unknown): ActiveTimer | null {
+  if (!isPlainObject(raw)) return null
+  if (typeof raw.taskId !== 'string' || typeof raw.projectId !== 'string' || typeof raw.stageId !== 'string' || typeof raw.startedAt !== 'string') return null
+  return {
+    taskId: raw.taskId, projectId: raw.projectId, stageId: raw.stageId, startedAt: raw.startedAt,
+    accumulatedSeconds: asCount(raw.accumulatedSeconds), runningSince: typeof raw.runningSince === 'string' ? raw.runningSince : null,
+    deviceId: typeof raw.deviceId === 'string' ? raw.deviceId : '',
+  }
+}
+
+function normalizeActivePomodoro(raw: unknown): ActivePomodoro | null {
+  if (!isPlainObject(raw)) return null
+  const mode = raw.mode === 'focus' || raw.mode === 'short' || raw.mode === 'long' ? raw.mode : 'focus'
+  if (typeof raw.startedAt !== 'string') return null
+  return {
+    mode, startedAt: raw.startedAt,
+    endsAt: typeof raw.endsAt === 'string' ? raw.endsAt : null,
+    remainingSeconds: typeof raw.remainingSeconds === 'number' && Number.isFinite(raw.remainingSeconds) ? raw.remainingSeconds : null,
+    deviceId: typeof raw.deviceId === 'string' ? raw.deviceId : '',
+    ...(typeof raw.taskId === 'string' ? { taskId: raw.taskId } : {}),
+  }
+}
+
+function normalizePomodoroSettings(raw: unknown): PomodoroSettings {
+  const source = isPlainObject(raw) ? raw : {}
+  const clamp = (value: unknown, fallback: number) => typeof value === 'number' && Number.isFinite(value) ? Math.min(180, Math.max(1, Math.round(value))) : fallback
+  return { focusMinutes: clamp(source.focusMinutes, 25), shortBreakMinutes: clamp(source.shortBreakMinutes, 5), longBreakMinutes: clamp(source.longBreakMinutes, 15) }
+}
+
+function normalizeCheckinTask(raw: unknown, index: number, ctx: Ctx): CheckinTask | null {
+  if (!isPlainObject(raw)) { repair(ctx, `常驻任务 ${index + 1} 不是对象，已忽略`); return null }
+  const label = `常驻任务 ${index + 1}`
+  const startDate = asOptionalDate(raw.startDate, ctx, label, 'startDate')
+  const endDate = asOptionalDate(raw.endDate, ctx, label, 'endDate')
+  if (startDate && endDate && endDate < startDate) repair(ctx, `${label} 的结束日期早于开始日期，已保留原值等待修正`)
+  return {
+    id: uniqueId(raw.id, `auto-checkin-${index}`, ctx, label),
+    title: asString(raw.title, `常驻任务 ${index + 1}`, ctx, label, 'title'),
+    description: asString(raw.description, '', ctx, label, 'description'),
+    startDate,
+    endDate,
+    createdAt: asIsoText(raw.createdAt, new Date(0).toISOString()),
+    ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+    ...(typeof raw.copiedFrom === 'string' ? { copiedFrom: raw.copiedFrom } : {}),
+  }
+}
+
+function normalizeCheckinRecord(raw: unknown, index: number, ctx: Ctx): CheckinRecord | null {
+  if (!isPlainObject(raw)) { repair(ctx, `打卡记录 ${index + 1} 不是对象，已忽略`); return null }
+  const label = `打卡记录 ${index + 1}`
+  if (typeof raw.taskId !== 'string') { repair(ctx, `${label} 缺少常驻任务引用，已忽略`); return null }
+  const date = asOptionalDate(raw.date, ctx, label, 'date')
+  const checkedAt = asIsoText(raw.checkedAt, '')
+  if (!date || !checkedAt) { repair(ctx, `${label} 缺少有效日期或时间，已忽略`); return null }
+  return {
+    id: uniqueId(raw.id, `auto-checkin-record-${index}`, ctx, label),
+    taskId: raw.taskId,
+    date,
+    checkedAt,
+    ...(typeof raw.copiedFrom === 'string' ? { copiedFrom: raw.copiedFrom } : {}),
+    ...(typeof raw.timezoneOffsetMinutes === 'number' && Number.isFinite(raw.timezoneOffsetMinutes) ? { timezoneOffsetMinutes: raw.timezoneOffsetMinutes } : {}),
+    ...(typeof raw.timeZone === 'string' ? { timeZone: raw.timeZone } : {}),
+  }
+}
+
+function normalizeTombstone(raw: unknown, index: number, ctx: Ctx): Tombstone | null {
+  if (!isPlainObject(raw)) { repair(ctx, `删除标记 ${index + 1} 不是对象，已忽略`); return null }
+  const kinds = ['project', 'timeEntry', 'focusSession', 'checkinRecord', 'checkinTask', 'review'] as const
+  const kind = typeof raw.kind === 'string' && (kinds as readonly string[]).includes(raw.kind) ? raw.kind as Tombstone['kind'] : null
+  const id = typeof raw.id === 'string' && raw.id ? raw.id : ''
+  const deletedAt = asIsoText(raw.deletedAt, '')
+  if (!kind || !id || !deletedAt) { repair(ctx, `删除标记 ${index + 1} 缺少有效类型、ID 或时间，已忽略`); return null }
+  return { id, kind, deletedAt }
+}
+
+function normalizeHourlySummary(raw: unknown, index: number, ctx: Ctx): HourlySummary | null {
+  if (!isPlainObject(raw)) { repair(ctx, `工时汇总 ${index + 1} 不是对象，已忽略`); return null }
+  const id = typeof raw.id === 'string' && raw.id ? raw.id : ''
+  const month = typeof raw.month === 'string' && /^\d{4}-\d{2}$/.test(raw.month) ? raw.month : ''
+  const projectId = typeof raw.projectId === 'string' ? raw.projectId : ''
+  const stageId = typeof raw.stageId === 'string' ? raw.stageId : ''
+  const taskId = typeof raw.taskId === 'string' ? raw.taskId : ''
+  if (!id || !month || (!projectId && !taskId)) { repair(ctx, `工时汇总 ${index + 1} 缺少核心字段，已忽略`); return null }
+  const entryIds = Array.isArray(raw.entryIds) ? [...new Set(raw.entryIds.filter((item): item is string => typeof item === 'string' && Boolean(item)))] : []
+  const rawEntrySeconds = isPlainObject(raw.entrySeconds) ? raw.entrySeconds : {}
+  const entrySeconds: Record<string, number> = {}
+  for (const entryId of entryIds) {
+    const seconds = rawEntrySeconds[entryId]
+    entrySeconds[entryId] = typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0 ? seconds : 0
+  }
+  return {
+    id,
+    month,
+    projectId,
+    stageId,
+    taskId,
+    projectTitle: typeof raw.projectTitle === 'string' ? raw.projectTitle : '已删除项目',
+    stageTitle: typeof raw.stageTitle === 'string' ? raw.stageTitle : '已删除阶段',
+    taskTitle: typeof raw.taskTitle === 'string' ? raw.taskTitle : '已删除任务',
+    seconds: asCount(raw.seconds),
+    entryCount: entryIds.length,
+    entryIds,
+    entrySeconds,
+    absorbedIntoTask: raw.absorbedIntoTask === true,
+    firstStartedAt: asIsoText(raw.firstStartedAt, ''),
+    lastEndedAt: asIsoText(raw.lastEndedAt, ''),
+    generatedAt: asIsoText(raw.generatedAt, new Date(0).toISOString()),
+  }
+}
+
+function normalizeCheckinSummary(raw: unknown, index: number, ctx: Ctx): CheckinSummary | null {
+  if (!isPlainObject(raw)) { repair(ctx, `打卡汇总 ${index + 1} 不是对象，已忽略`); return null }
+  const id = typeof raw.id === 'string' && raw.id ? raw.id : ''
+  const month = typeof raw.month === 'string' && /^\d{4}-\d{2}$/.test(raw.month) ? raw.month : ''
+  const taskId = typeof raw.taskId === 'string' ? raw.taskId : ''
+  if (!id || !month || !taskId) { repair(ctx, `打卡汇总 ${index + 1} 缺少核心字段，已忽略`); return null }
+  const dates = Array.isArray(raw.dates) ? [...new Set(raw.dates.filter((item): item is string => isDateString(item)))] : []
+  const recordIds = Array.isArray(raw.recordIds) ? [...new Set(raw.recordIds.filter((item): item is string => typeof item === 'string' && Boolean(item)))] : []
+  return {
+    id,
+    month,
+    taskId,
+    taskTitle: typeof raw.taskTitle === 'string' ? raw.taskTitle : '已删除常驻任务',
+    checkedDays: dates.length,
+    checkedCount: recordIds.length,
+    dates,
+    recordIds,
+    firstDate: isDateString(raw.firstDate) ? raw.firstDate : '',
+    lastDate: isDateString(raw.lastDate) ? raw.lastDate : '',
+    generatedAt: asIsoText(raw.generatedAt, new Date(0).toISOString()),
+  }
+}
+
+function dedupeById<T extends { id: string }>(items: T[], ctx: Ctx, label: string): T[] {
+  const seen = new Set<string>()
+  const result: T[] = []
+  for (const item of items) {
+    if (seen.has(item.id)) { repair(ctx, `${label} 存在重复 ID ${item.id}，已保留第一条`); continue }
+    seen.add(item.id)
+    result.push(item)
+  }
+  return result
+}
+
+function dedupeTombstones(items: Tombstone[], ctx: Ctx): Tombstone[] {
+  const seen = new Set<string>()
+  const result: Tombstone[] = []
+  for (const item of items) {
+    const key = `${item.kind}:${item.id}`
+    if (seen.has(key)) { repair(ctx, `删除标记 ${key} 重复，已保留第一条`); continue }
+    seen.add(key)
+    result.push(item)
+  }
+  return result
+}
+
+function normalizePlanMeta(raw: unknown, ctx: Ctx): PlanMeta | null {
+  if (!isPlainObject(raw)) { repair(ctx, '内置计划数据格式非法，已忽略'); return null }
+  const reviews = Array.isArray(raw.reviews) ? raw.reviews.map((item, index) => normalizeReview(item, index, ctx)).filter((item): item is Review => item !== null) : []
+  const timeEntries = Array.isArray(raw.timeEntries) ? raw.timeEntries.map((item, index) => normalizeTimeEntry(item, index, ctx)).filter((item): item is TimeEntry => item !== null) : []
+  const focusSessions = Array.isArray(raw.focusSessions) ? raw.focusSessions.map((item, index) => normalizeFocusSession(item, index, ctx)).filter((item): item is FocusSession => item !== null) : []
+  const checkinTasks = Array.isArray(raw.checkinTasks) ? raw.checkinTasks.map((item, index) => normalizeCheckinTask(item, index, ctx)).filter((item): item is CheckinTask => item !== null) : []
+  const checkinRecords = Array.isArray(raw.checkinRecords) ? raw.checkinRecords.map((item, index) => normalizeCheckinRecord(item, index, ctx)).filter((item): item is CheckinRecord => item !== null) : []
+  const tombstones = dedupeTombstones(
+    Array.isArray(raw.tombstones) ? raw.tombstones.map((item, index) => normalizeTombstone(item, index, ctx)).filter((item): item is Tombstone => item !== null) : [],
+    ctx,
+  )
+  const hourlySummaries = dedupeById(
+    Array.isArray(raw.hourlySummaries) ? raw.hourlySummaries.map((item, index) => normalizeHourlySummary(item, index, ctx)).filter((item): item is HourlySummary => item !== null) : [],
+    ctx,
+    '工时汇总',
+  )
+  const checkinSummaries = dedupeById(
+    Array.isArray(raw.checkinSummaries) ? raw.checkinSummaries.map((item, index) => normalizeCheckinSummary(item, index, ctx)).filter((item): item is CheckinSummary => item !== null) : [],
+    ctx,
+    '打卡汇总',
+  )
+  return {
+    schemaVersion: 1,
+    reviews,
+    timeEntries,
+    focusSessions,
+    activeTimer: normalizeActiveTimer(raw.activeTimer),
+    activePomodoro: normalizeActivePomodoro(raw.activePomodoro),
+    pomodoroSettings: normalizePomodoroSettings(raw.pomodoroSettings),
+    checkinTasks,
+    checkinRecords,
+    tombstones,
+    hourlySummaries,
+    checkinSummaries,
+    ...(raw.legacyReviewsMigrated === true ? { legacyReviewsMigrated: true } : {}),
+  }
+}
+
 function asBoolean(value: unknown, ctx: Ctx, label: string, key: string): boolean {
   if (typeof value === 'boolean') return value
   repair(ctx, `${label} 的 ${key} 非布尔值，已使用 false`)
@@ -198,6 +472,7 @@ function normalizeNote(raw: unknown, index: number, ctx: Ctx, label: string): No
     id: uniqueId(source.id, `auto-note-${index}`, ctx, `${label} 的记录 ${index + 1}`),
     date: asDate(source.date, ctx, `${label} 的记录 ${index + 1}`, 'date'),
     content: asString(source.content, '', ctx, `${label} 的记录 ${index + 1}`, 'content'),
+    ...(typeof source.updatedAt === 'string' ? { updatedAt: source.updatedAt } : {}),
   } as NoteItem
 }
 
@@ -220,22 +495,35 @@ function normalizeResource(raw: unknown, index: number, ctx: Ctx, label: string)
   } as ResourceItem
 }
 
-function normalizeSubtask(raw: unknown, index: number, ctx: Ctx, label: string): Subtask | null {
+function normalizeSubtask(raw: unknown, index: number, ctx: Ctx, label: string, depth = 0): Subtask | null {
   let source: Obj
+  const itemLabel = `${label} 的子任务 ${index + 1}`
   if (typeof raw === 'string') {
-    repair(ctx, `${label} 的子任务 ${index + 1} 是文本，已转换为子任务对象`)
+    repair(ctx, `${itemLabel} 是文本，已转换为子任务对象`)
     source = { title: raw }
   } else if (isPlainObject(raw)) {
     source = raw
   } else {
-    repair(ctx, `${label} 的子任务 ${index + 1} 不是对象，已忽略`)
+    repair(ctx, `${itemLabel} 不是对象，已忽略`)
     return null
+  }
+  let children: Subtask[] = []
+  if (Array.isArray(source.children)) {
+    if (depth >= 6) {
+      repair(ctx, `${itemLabel} 的层级超过 6 级，已忽略更深子项`)
+    } else {
+      children = source.children.map((item, childIndex) => normalizeSubtask(item, childIndex, ctx, itemLabel, depth + 1)).filter((item): item is Subtask => item !== null)
+    }
+  } else if (source.children !== undefined) {
+    repair(ctx, `${itemLabel} 的 children 不是列表，已忽略`)
   }
   return {
     ...extrasOf(source, SUBTASK_KEYS),
-    id: uniqueId(source.id, `auto-sub-${index}`, ctx, `${label} 的子任务 ${index + 1}`),
-    title: asString(source.title, `子任务 ${index + 1}`, ctx, `${label} 的子任务 ${index + 1}`, 'title'),
-    done: asBoolean(source.done, ctx, `${label} 的子任务 ${index + 1}`, 'done'),
+    id: uniqueId(source.id, `auto-sub-${depth}-${index}`, ctx, itemLabel),
+    title: asString(source.title, `子任务 ${index + 1}`, ctx, itemLabel, 'title'),
+    done: asBoolean(source.done, ctx, itemLabel, 'done'),
+    ...(source.description !== undefined ? { description: asString(source.description, '', ctx, itemLabel, 'description') } : {}),
+    ...(children.length > 0 ? { children } : {}),
   } as Subtask
 }
 
@@ -278,8 +566,13 @@ function normalizeTask(raw: Obj, index: number, stageIndex: number, ctx: Ctx, la
     notes: noteList,
     resources: resourceList,
     ...(raw.actualHours !== undefined ? { actualHours: asNumber(raw.actualHours, ctx, label, 'actualHours') } : {}),
+    ...(raw.manualActualHours !== undefined ? { manualActualHours: asNumber(raw.manualActualHours, ctx, label, 'manualActualHours') } : {}),
     ...(raw.tags !== undefined ? { tags: asOptionalTags(raw.tags, ctx, label) } : {}),
     ...(raw.completedAt !== undefined ? { completedAt: asDate(raw.completedAt, ctx, label, 'completedAt') } : {}),
+    ...(raw.importance !== undefined ? { importance: asEnum(raw.importance, QUADRANT_LEVELS, 'low', ctx, label, 'importance') } : {}),
+    ...(raw.urgency !== undefined ? { urgency: asEnum(raw.urgency, QUADRANT_LEVELS, 'low', ctx, label, 'urgency') } : {}),
+    ...(raw.plannedStart !== undefined ? { plannedStart: asDateTime(raw.plannedStart, ctx, label, 'plannedStart') } : {}),
+    ...(raw.plannedEnd !== undefined ? { plannedEnd: asDateTime(raw.plannedEnd, ctx, label, 'plannedEnd') } : {}),
   } as Task
 }
 
@@ -348,6 +641,12 @@ function normalizeProject(raw: Obj, index: number, ctx: Ctx): Project {
   else if (raw.pinned !== undefined) repair(ctx, `${label} 的 pinned 非布尔值，已忽略`)
   if (typeof raw.isTemplate === 'boolean') project.isTemplate = raw.isTemplate
   else if (raw.isTemplate !== undefined) repair(ctx, `${label} 的 isTemplate 非布尔值，已忽略`)
+  if (typeof raw.isSystem === 'boolean') project.isSystem = raw.isSystem
+  else if (raw.isSystem !== undefined) repair(ctx, `${label} 的 isSystem 非布尔值，已忽略`)
+  if (raw.planflowMeta !== undefined) {
+    const meta = normalizePlanMeta(raw.planflowMeta, ctx)
+    if (meta) project.planflowMeta = meta
+  }
   if (raw.notes !== undefined) project.notes = asString(raw.notes, '', ctx, label, 'notes')
   return project as unknown as Project
 }

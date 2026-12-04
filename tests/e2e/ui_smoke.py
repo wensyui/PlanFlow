@@ -58,9 +58,18 @@ def test_project_workflow(page):
     page.locator(".stage-card:has-text('验收阶段') .add-task-row").click()
     page.wait_for_selector("text=添加任务", timeout=5000)
     page.locator("input[name=title]").fill("验收任务")
-    page.locator("input[name=tags]").fill("验收，冒烟")
-    page.locator("input[name=actualHours]").fill("1.5")
-    page.locator("textarea[name=resources]").fill("验收资料 | https://example.com")
+    page.locator(".tag-editor input[aria-label='搜索或新建标签']").fill("验收")
+    page.locator(".tag-editor").get_by_role("button", name="添加", exact=True).click()
+    page.locator(".tag-editor input[aria-label='搜索或新建标签']").fill("冒烟")
+    page.keyboard.press("Enter")
+    page.get_by_role("button", name="添加步骤", exact=True).click()
+    page.locator(".list-editor-row input").last.fill("第一步")
+    page.get_by_role("button", name="添加步骤", exact=True).click()
+    page.locator(".list-editor-row input").last.fill("第二步")
+    page.get_by_role("button", name="添加资料", exact=True).click()
+    page.locator(".resource-editor-row input").nth(0).fill("验收资料")
+    page.locator(".resource-editor-row input").nth(1).fill("https://example.com")
+    page.locator("input[name=manualActualHours]").fill("1.5")
     page.get_by_role("button", name="保存任务").click()
     page.wait_for_selector(".stage-card:has-text('验收任务')", timeout=5000)
     task_line = page.locator(".stage-task", has_text="验收任务")
@@ -90,8 +99,8 @@ def test_project_workflow(page):
     page.wait_for_timeout(300)
     assert done_column.locator(".kanban-card", has_text="验收任务").count() == 1
     page.get_by_role("button", name="时间轴").click()
-    page.wait_for_selector(".timeline-panel", timeout=5000)
-    page.get_by_role("button", name="列表").click()
+    page.wait_for_selector(".gantt-panel", timeout=5000)
+    page.get_by_role("button", name="列表", exact=True).click()
 
     # Save as template and create from it.
     page.get_by_role("button", name="存为模板").first.click()
@@ -114,12 +123,13 @@ def test_calendar_and_stats(page):
     page.wait_for_selector(".review-form", timeout=5000)
     page.locator(".review-form textarea").first.fill("完成 UI 冒烟")
     page.get_by_role("button", name="保存本周复盘").click()
-    page.wait_for_selector(".review-history", timeout=5000)
+    page.get_by_role("button", name="复盘历史").first.click()
+    page.wait_for_selector(".review-history-list", timeout=5000)
     assert page.get_by_text("完成 UI 冒烟").count() >= 1
     page.reload(wait_until="domcontentloaded")
     wait_app(page)
-    page.get_by_role("button", name="复盘统计").first.click()
-    page.wait_for_selector(".review-history", timeout=5000)
+    page.get_by_role("button", name="复盘历史").first.click()
+    page.wait_for_selector(".review-history-list", timeout=5000)
     assert page.get_by_text("完成 UI 冒烟").count() >= 1
     assert page.locator(".toast").count() == 0
 
@@ -136,8 +146,10 @@ def test_reminders_and_mobile(browser, url):
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_selector(".mobile-bottom-nav", timeout=5000)
         assert page.locator(".mobile-bottom-nav button").count() == 5
-        page.locator(".mobile-bottom-nav button", has_text="模板").click()
-        page.wait_for_selector("text=项目模板", timeout=5000)
+        page.locator(".mobile-bottom-nav button", has_text="我的").click()
+        page.wait_for_selector(".mobile-more-list", timeout=5000)
+        page.locator('.mobile-more-list button[data-page="templates"]').click()
+        page.wait_for_selector("text=模板中心", timeout=5000)
         assert not errors, errors
     finally:
         context.close()

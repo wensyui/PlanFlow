@@ -14,13 +14,15 @@ interface Props {
 
 interface State {
   error: unknown
+  confirmReset: boolean
+  notice: string
 }
 
 export default class ErrorBoundary extends Component<Props, State> {
-  state: State = { error: null }
+  state: State = { error: null, confirmReset: false, notice: '' }
 
   static getDerivedStateFromError(error: unknown): State {
-    return { error }
+    return { error, confirmReset: false, notice: '' }
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo): void {
@@ -40,10 +42,13 @@ export default class ErrorBoundary extends Component<Props, State> {
   handleReset = (): void => {
     const raw = readRawProjects()
     if (raw && !saveRawBackup(raw, CORRUPT_BACKUP_PREFIX)) {
-      window.alert('原始数据备份失败，已取消恢复。请先手动复制或导出数据。')
+      this.setState({ notice: '原始数据备份失败，已取消恢复。请先手动复制或导出数据。' })
       return
     }
-    if (!window.confirm('将清除本地数据并恢复示例数据。此操作不可撤销，确定继续？')) return
+    this.setState({ confirmReset: true, notice: '' })
+  }
+
+  confirmReset = (): void => {
     clearStoredProjects()
     window.location.reload()
   }
@@ -66,6 +71,8 @@ export default class ErrorBoundary extends Component<Props, State> {
             <button className="secondary-btn" type="button" onClick={this.handleExport} disabled={!hasRaw}>导出本地原始数据</button>
             <button className="secondary-btn" type="button" onClick={this.handleReset}>备份并恢复示例数据</button>
           </div>
+          {this.state.notice && <p className="conflict-warning">{this.state.notice}</p>}
+          {this.state.confirmReset && <div className="conflict-warning"><p>将清除本地数据并恢复示例数据。此操作不可撤销，确定继续？</p><div className="modal-actions"><button className="secondary-btn" type="button" onClick={()=>this.setState({confirmReset:false})}>取消</button><button className="danger-btn" type="button" onClick={this.confirmReset}>确认恢复</button></div></div>}
           <p className="error-hint">如果正在使用云端账号，恢复示例数据只影响当前浏览器，不会删除云端数据。</p>
         </div>
       </div>

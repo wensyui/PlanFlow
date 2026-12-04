@@ -1,0 +1,26 @@
+import { ArrowRight, CalendarDays, CheckCircle2, Clock3, FolderKanban, Plus, Sparkles, Target } from 'lucide-react'
+import type { Project, Stage, Task } from '../types'
+import { allTasks, greetingForHour } from '../lib/plan'
+import { EmptyState, Metric } from './common'
+import { ProjectCard } from './project'
+import { TaskLine } from './task'
+
+type TaskRef = { p: Project; s: Stage; t: Task }
+
+export function HomePage({today,liveProjects,sortedLiveProjects,totals,todayTasks,upcoming,onNewProject,onOpenProject,onSeeAll,onOpenTask,onDoneTask,onDuplicate,onPin,onEditProject,onDeleteProject,onArchiveProject,onSeeToday}:{today:string;liveProjects:Project[];sortedLiveProjects:Project[];totals:{tasks:number;done:number};todayTasks:TaskRef[];upcoming:TaskRef[];onNewProject:()=>void;onOpenProject:(id:string)=>void;onSeeAll:()=>void;onOpenTask:(ref:TaskRef)=>void;onDoneTask:(ref:TaskRef)=>void;onDuplicate:(project:Project)=>void;onPin:(id:string)=>void;onEditProject:(project:Project)=>void;onDeleteProject:(project:Project)=>void;onArchiveProject:(project:Project)=>void;onSeeToday:()=>void}) {
+  const dateLabel = new Date(`${today}T00:00:00`).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'}).toUpperCase()
+  const focus = sortedLiveProjects[0]
+  const doing = liveProjects.flatMap(allTasks).filter(task=>task.status==='doing').length
+  const todo = liveProjects.flatMap(allTasks).filter(task=>task.status==='todo').length
+  return <>
+    <div className="welcome-row"><div><div className="eyebrow">{dateLabel}</div><h1>{greetingForHour(new Date().getHours())}，今天也向目标推进一点。</h1><p>把注意力放在下一步，进度自然会发生。</p></div><button className="primary-btn" onClick={onNewProject}><Plus size={17}/> 新建项目</button></div>
+    <div className="metric-grid"><Metric icon={<FolderKanban/>} label="项目总数" value={liveProjects.length.toString()} hint={`${liveProjects.filter(project=>project.status==='active').length} 个进行中`} tone="violet"/><Metric icon={<CheckCircle2/>} label="已完成任务" value={totals.done.toString()} hint={`共 ${totals.tasks} 项任务`} tone="green"/><Metric icon={<Target/>} label="整体完成率" value={`${totals.tasks?Math.round(totals.done/totals.tasks*100):0}%`} hint="所有项目汇总" tone="blue"/><Metric icon={<Clock3/>} label="进行中的任务" value={doing.toString()} hint={`另有 ${todo} 项待开始`} tone="amber"/></div>
+    {focus&&<section className="focus-panel panel"><div className="focus-main"><span className="muted-label">当前关注</span><b>{focus.title}</b><small>{focus.stages.find(stage=>stage.tasks.some(task=>task.status==='doing'))?.title||focus.stages[0]?.title||'准备开始'}</small></div><div className="focus-next"><span className="muted-label">下一项待办</span><b>{allTasks(focus).find(task=>task.status!=='done')?.title||'全部任务已完成'}</b></div><button className="secondary-btn small" onClick={()=>onOpenProject(focus.id)}>进入项目 <ArrowRight size={14}/></button></section>}
+    <div className="section-heading"><div><h2>我的项目</h2><p>持续关注的重要目标</p></div><button className="text-btn" onClick={onSeeAll}>查看全部 <ArrowRight size={15}/></button></div>
+    <div className="project-grid">{sortedLiveProjects.map(project=><ProjectCard key={project.id} project={project} onClick={()=>onOpenProject(project.id)} onDuplicate={()=>onDuplicate(project)} onPin={()=>onPin(project.id)} onEdit={()=>onEditProject(project)} onDelete={()=>onDeleteProject(project)} onArchive={()=>onArchiveProject(project)}/>)}</div>
+    <div className="home-lower">
+      <section className="panel today-panel"><div className="panel-heading"><div><h3>需要关注</h3><p>逾期或今天到期的任务</p></div><div className="panel-heading-actions"><span className="small-count">{todayTasks.length} 项</span><button type="button" className="text-btn" onClick={onSeeToday}>今日任务 <ArrowRight size={14}/></button></div></div>{todayTasks.length?todayTasks.map(ref=><TaskLine key={ref.t.id} {...ref} today={today} onOpen={()=>onOpenTask(ref)} onDone={()=>onDoneTask(ref)}/>):<EmptyState icon={<CheckCircle2/>} title="今天没有紧急任务" desc="可以利用这段时间推进重要项目。"/>}</section>
+      <section className="panel next-panel"><div className="panel-heading"><div><h3>接下来要做</h3><p>按截止日期排列</p></div><CalendarDays size={18} className="muted-icon"/></div>{upcoming.length?upcoming.map(ref=><TaskLine key={ref.t.id} {...ref} today={today} onOpen={()=>onOpenTask(ref)}/>):<EmptyState icon={<Sparkles/>} title="计划很清爽" desc="给项目添加截止日期，安排下一步。"/>}</section>
+    </div>
+  </>
+}

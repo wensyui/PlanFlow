@@ -356,7 +356,9 @@ def login(page, email: str):
 
 
 def open_project(page):
-    page.get_by_role("button", name="我的项目").first.click()
+    page.locator('.sidebar .nav-item[data-nav="项目"]').first.click()
+    page.wait_for_selector(".project-list-grid .project-card", timeout=8000)
+    page.locator(".project-list-grid .project-card").first.click()
     page.wait_for_selector(".stage-toggle", timeout=8000)
 
 
@@ -520,11 +522,10 @@ def test_b4_signout_with_unsynced_changes(browser, cloud_url):
         STATE["post_delay"] = 5.0
         page.locator(".stage-task .task-status-icon").first.click()
         page.wait_for_timeout(150)
-        messages = []
-        page.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.dismiss()))
         page.get_by_role("button", name="退出登录").first.click()
-        page.wait_for_timeout(500)
-        assert messages and "未同步" in messages[0], messages
+        page.wait_for_selector(".modal:has-text('未同步到云端')", timeout=5000)
+        page.get_by_role("button", name="取消", exact=True).click()
+        page.wait_for_timeout(300)
         assert page.get_by_role("button", name="退出登录").count() == 1, "dismiss must keep session"
         assert not errors, errors
     finally:
@@ -544,9 +545,10 @@ def test_b4_signout_with_unsynced_changes(browser, cloud_url):
         STATE["post_delay"] = 5.0
         page.locator(".stage-task .task-status-icon").first.click()
         page.wait_for_timeout(150)
-        page.on("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="退出登录").first.click()
+        page.wait_for_selector(".modal:has-text('未同步到云端')", timeout=5000)
         with page.expect_download(timeout=10000) as download_info:
-            page.get_by_role("button", name="退出登录").first.click()
+            page.get_by_role("button", name="导出并退出").click()
         download = download_info.value
         assert download.suggested_filename.startswith("planflow-before-signout-")
         page.wait_for_selector("text=登录 / 注册", timeout=10000)
@@ -574,7 +576,7 @@ def test_b5_local_import_save_failure_does_not_apply(browser, local_url, tmp_dir
         page.goto(local_url, wait_until="domcontentloaded")
         wait_app(page)
         page.evaluate("window.__failMainSave = true")
-        page.get_by_role("button", name="复盘统计").first.click()
+        page.get_by_role("button", name="设置与数据").first.click()
         page.wait_for_selector(".settings-panel", timeout=5000)
         source = tmp_dir / "import.json"
         import_file(source)
@@ -602,7 +604,7 @@ def test_b5_cloud_import_reports_syncing(browser, cloud_url, tmp_dir):
         wait_app(page)
         login(page, "ub5@test.com")
         page.wait_for_selector(".sync-status:has-text('已同步')", timeout=10000)
-        page.get_by_role("button", name="复盘统计").first.click()
+        page.get_by_role("button", name="设置与数据").first.click()
         page.wait_for_selector(".settings-panel", timeout=5000)
         source = tmp_dir / "import-cloud.json"
         import_file(source)
@@ -632,7 +634,7 @@ def test_b5_import_blocked_when_cloud_has_error(browser, cloud_url, tmp_dir):
         STATE["post_fail"] = 1
         change_first_task(page)
         page.wait_for_selector(".sync-status:has-text('同步失败')", timeout=8000)
-        page.get_by_role("button", name="复盘统计").first.click()
+        page.get_by_role("button", name="设置与数据").first.click()
         page.wait_for_selector(".settings-panel", timeout=5000)
         source = tmp_dir / "import-blocked.json"
         import_file(source)
@@ -789,7 +791,7 @@ def test_local_persistence_and_import_cancel(browser, local_url, tmp_dir):
         task = next(t for stage in thesis["stages"] for t in stage["tasks"] if t["title"] == "整理复现环境说明")
         assert task["status"] == "doing" and all(sub["done"] for sub in task["subtasks"])
 
-        page.get_by_role("button", name="复盘统计").first.click()
+        page.get_by_role("button", name="设置与数据").first.click()
         page.wait_for_selector(".settings-panel", timeout=5000)
         before = page.evaluate("localStorage.getItem('planflow-v1-projects')")
         source = tmp_dir / "import-cancel.json"
