@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'planflow-v1-projects'
+export const PROJECTS_STORAGE_KEY = STORAGE_KEY
 
 export const PREIMPORT_BACKUP_PREFIX = 'planflow-v1-backup-preimport-'
 export const CORRUPT_BACKUP_PREFIX = 'planflow-v1-backup-corrupt-'

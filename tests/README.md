@@ -1,6 +1,6 @@
 # PlanFlow 测试
 
-本目录包含第一阶段修复的回归测试，不引入 npm 依赖。
+本目录包含本地回归测试，不引入 npm 依赖。
 
 ## 单元测试
 
@@ -45,6 +45,8 @@ python tests/e2e/phase11_followup.py
 python tests/e2e/phase12_round3.py
 python tests/e2e/phase13_round4.py
 python tests/e2e/phase14_desktop_restore.py
+python tests/e2e/phase15_first_phase.py
+python tests/e2e/phase16_pwa.py
 python tests/e2e/ui_smoke.py
 ```
 
@@ -114,6 +116,10 @@ Phase 14 覆盖桌面隔离与第五轮微调：1280/1440 模板卡片恢复阶�
 打卡保持两列正方形（桌面 46px / 手机 48px 数字，桌面标题 14px / 手机 13px）、复盘搜索独占一行且项目/月份/周三项同排居中、清除按钮居中，
 并实际点击预览、记录详情和清除筛选。
 
+Phase 15 覆盖第一阶段产品修复：模板递归重置与嵌套 ID、项目复制嵌套 ID、提醒覆盖无截止日期高优先级、今日/即将到期取消 5 条截断、桌面日历拖动与移动端日期改期、平板全局搜索、移动统计 2×2、番茄钟按秒计入/删除回减/跨标签幂等、备份提醒、复盘自动汇总与导出、本地多标签冲突。
+
+Phase 16 覆盖生产预览 PWA：192/512 PNG 与 apple-touch-icon、manifest、首次在线后立即离线刷新、真实 Service Worker 更新提示与激活。
+
 生成第三轮截图：
 
 ```bash
@@ -131,4 +137,4 @@ python tests/e2e/layout_audit.py after
 
 截图与指标输出到 `docs/mobile-ui-shots/`。
 
-测试使用本地 Mock，不连接真实 Supabase，也不会读写真实用户数据。
+除需要单独授权的 `real_supabase.py` 外，测试使用本地 Mock，不连接真实 Supabase，也不会读写真实用户数据。

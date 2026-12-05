@@ -143,7 +143,7 @@ def test_mobile_viewports_and_two_column_cards(browser, url):
             wait_app(page)
             page.wait_for_selector(".stats-grid", timeout=5000)
             assert no_overflow(page), f"stats {width}"
-            assert column_count(page, ".stats-grid") == (2 if width < 360 else 4), (width, "stats")
+            assert column_count(page, ".stats-grid") == 2, (width, "stats")
             assert page.locator(".mobile-bottom-nav").count() == 0
 
             page.goto(f"{url}/#more", wait_until="domcontentloaded")

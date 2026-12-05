@@ -86,8 +86,14 @@ export function clearMetaTaskRefs(meta: PlanMeta, taskIds: Set<string>): PlanMet
   if (taskIds.size === 0) return meta
   const activeTimer = meta.activeTimer && taskIds.has(meta.activeTimer.taskId) ? null : meta.activeTimer
   const activePomodoro = meta.activePomodoro?.taskId && taskIds.has(meta.activePomodoro.taskId) ? null : meta.activePomodoro
-  if (activeTimer === meta.activeTimer && activePomodoro === meta.activePomodoro) return meta
-  return { ...meta, activeTimer, activePomodoro }
+  let focusChanged = false
+  const focusSessions = meta.focusSessions.map(session => {
+    if (!session.taskId || !taskIds.has(session.taskId)) return session
+    focusChanged = true
+    return { ...session, taskId: undefined, projectId: undefined, stageId: undefined }
+  })
+  if (activeTimer === meta.activeTimer && activePomodoro === meta.activePomodoro && !focusChanged) return meta
+  return { ...meta, activeTimer, activePomodoro, focusSessions }
 }
 
 

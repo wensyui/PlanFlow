@@ -336,12 +336,24 @@ export function duplicateProject(
     stage.id = uniqueId(makeId, used)
     for (const task of stage.tasks) {
       task.id = uniqueId(makeId, used)
-      for (const subtask of task.subtasks) subtask.id = uniqueId(makeId, used)
+      regenerateSubtaskIds(task.subtasks, makeId, used)
       for (const note of task.notes) note.id = uniqueId(makeId, used)
       for (const resource of task.resources) resource.id = uniqueId(makeId, used)
+      const focusSeconds = Math.max(0, task.focusSeconds ?? 0)
+      if (focusSeconds > 0) {
+        task.actualHours = Math.max(0, Math.round(((task.actualHours ?? 0) - focusSeconds / 3600) * 1000) / 1000)
+        delete task.focusSeconds
+      }
     }
   }
   return clone
+}
+
+function regenerateSubtaskIds(nodes: Project['stages'][number]['tasks'][number]['subtasks'], makeId: IdFactory, used: Set<string>): void {
+  for (const node of nodes) {
+    node.id = uniqueId(makeId, used)
+    if (node.children?.length) regenerateSubtaskIds(node.children, makeId, used)
+  }
 }
 
 /**

@@ -206,11 +206,11 @@ def test_mobile_round3_ui(browser, url):
         page.wait_for_selector(".modal", timeout=5000)
         page.locator(".modal [data-modal-close]").click()
 
-        # Stats: four-up, formatted hours.
+        # Stats: 2x2 on mobile, formatted hours.
         page.goto(f"{url}/#stats", wait_until="domcontentloaded")
         wait_app(page)
         page.wait_for_selector(".stats-grid")
-        assert column_count(page, ".stats-grid") == 4
+        assert column_count(page, ".stats-grid") == 2
         stats_text = page.locator(".stats-grid").inner_text()
         assert "0.009000000000000001" not in stats_text, stats_text
         assert "20 / 0.01" in stats_text, stats_text

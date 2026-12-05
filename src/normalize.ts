@@ -39,7 +39,7 @@ interface Ctx {
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const PROJECT_KEYS = new Set(['id', 'title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate', 'stages', 'isDemo', 'pinned', 'notes', 'isTemplate', 'isSystem', 'planflowMeta'])
 const STAGE_KEYS = new Set(['id', 'title', 'description', 'startDate', 'endDate', 'tasks'])
-const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'tags', 'completedAt', 'manualActualHours', 'importance', 'urgency', 'plannedStart', 'plannedEnd'])
+const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'manualActualHours', 'focusSeconds', 'tags', 'completedAt', 'importance', 'urgency', 'plannedStart', 'plannedEnd'])
 const SUBTASK_KEYS = new Set(['id', 'title', 'done', 'description', 'children'])
 const NOTE_KEYS = new Set(['id', 'date', 'content', 'updatedAt'])
 const RESOURCE_KEYS = new Set(['id', 'title', 'url'])
@@ -197,6 +197,8 @@ function normalizeFocusSession(raw: unknown, index: number, ctx: Ctx): FocusSess
     endedAt: asIsoText(raw.endedAt, new Date(0).toISOString()),
     minutes: asCount(raw.minutes),
     completed: raw.completed === true,
+    ...(raw.seconds !== undefined ? { seconds: asCount(raw.seconds) } : {}),
+    ...(raw.creditedSeconds !== undefined ? { creditedSeconds: asCount(raw.creditedSeconds) } : {}),
     ...(typeof raw.taskId === 'string' ? { taskId: raw.taskId } : {}),
     ...(typeof raw.taskTitle === 'string' ? { taskTitle: raw.taskTitle } : {}),
     ...(typeof raw.projectTitle === 'string' ? { projectTitle: raw.projectTitle } : {}),
@@ -575,6 +577,7 @@ function normalizeTask(raw: Obj, index: number, stageIndex: number, ctx: Ctx, la
     resources: resourceList,
     ...(raw.actualHours !== undefined ? { actualHours: asNumber(raw.actualHours, ctx, label, 'actualHours') } : {}),
     ...(raw.manualActualHours !== undefined ? { manualActualHours: asNumber(raw.manualActualHours, ctx, label, 'manualActualHours') } : {}),
+    ...(raw.focusSeconds !== undefined ? { focusSeconds: asCount(raw.focusSeconds) } : {}),
     ...(raw.tags !== undefined ? { tags: asOptionalTags(raw.tags, ctx, label) } : {}),
     ...(raw.completedAt !== undefined ? { completedAt: asDate(raw.completedAt, ctx, label, 'completedAt') } : {}),
     ...(raw.importance !== undefined ? { importance: asEnum(raw.importance, QUADRANT_LEVELS, 'low', ctx, label, 'importance') } : {}),

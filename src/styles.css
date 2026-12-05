@@ -451,11 +451,13 @@ body{font-size:13px}
 
 @media(min-width:768px) and (max-width:1023px){
   .topbar{padding:0 18px}
+  .breadcrumb{display:none}
   .project-title-row{align-items:flex-start;flex-direction:column;gap:14px}
   .title-actions{width:100%;flex-wrap:wrap}
   .project-switch-label{flex:1;min-width:220px}
   .project-switch-label select{max-width:none;width:100%}
-  .global-search{display:none}
+  .global-search{display:flex;flex:1;min-width:140px;max-width:none}
+  .top-actions .sync-label{display:none}
   .topbar-create{width:38px;padding:0;justify-content:center}
   .topbar-create span{display:none}
   .top-actions{gap:8px}
@@ -2017,8 +2019,8 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
   .mobile-more-icon { width: 36px; height: 36px; border-radius: 10px; }
 
 
-  /* Stats: four compact tiles from 360px, 2x2 on 320px */
-  .stats-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 6px; }
+  /* Stats: two columns on every mobile width; desktop unchanged. */
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 6px; }
   .stat-large { padding: 9px 7px; gap: 3px; border-radius: 10px; }
   .stat-large > span { font-size: 10.5px; line-height: 1.3; min-height: 27px; }
   .stat-large > b { font-size: clamp(15px, 4.6vw, 20px); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2284,3 +2286,36 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
     top: 6px;
   }
 }
+
+/* Calendar reschedule */
+.calendar-event[draggable="true"] { cursor: grab; }
+.calendar-event[draggable="true"]:active { cursor: grabbing; }
+.calendar-cell.drag-over { background: #f0f1ff; outline: 2px dashed #6d75df; outline-offset: -2px; }
+
+/* Task-level focus history */
+.focus-task-list { display: grid; gap: 6px; }
+.focus-task-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 7px; border: 1px solid var(--line); background: #fbfcfe; border-radius: 7px; padding: 6px 8px; font-size: 10.5px; color: var(--muted); }
+.focus-task-row b { color: var(--ink); font-size: 11px; white-space: nowrap; }
+.focus-task-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 767px) { .focus-task-row { grid-template-columns: auto auto minmax(0, 1fr) auto; font-size: 10px; } }
+.calendar-day-task { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.calendar-day-task .task-line { flex: 1; min-width: 0; }
+.calendar-reschedule-btn { flex: none; white-space: nowrap; }
+
+/* PWA update prompt */
+.update-banner { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 10px; background: #25273a; color: #fff; border-radius: 10px; padding: 9px 12px; box-shadow: 0 10px 28px #20233b40; font-size: 12px; max-width: calc(100vw - 24px); }
+.update-banner .primary-btn { min-height: 30px; padding: 0 10px; font-size: 11px; }
+.update-banner .text-btn { color: #c9cce0; font-size: 11px; }
+@media (max-width: 767px) { .update-banner { bottom: calc(78px + env(safe-area-inset-bottom)); } }
+@media (max-width: 767px) {
+  .review-form-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .review-form-actions .primary-btn { grid-column: 1 / -1; }
+}
+
+/* Backup reminder */
+.backup-reminder { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; margin-bottom: 14px; border-color: #f0dfb7; background: #fffaf0; }
+.backup-reminder > div:first-child { display: grid; gap: 2px; min-width: 0; }
+.backup-reminder b { font-size: 12.5px; color: #8a6424; }
+.backup-reminder small { font-size: 10.5px; color: #9a7b45; }
+.backup-reminder-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+@media (max-width: 767px) { .backup-reminder { align-items: flex-start; flex-direction: column; gap: 8px; } .backup-reminder-actions { width: 100%; justify-content: flex-end; } }

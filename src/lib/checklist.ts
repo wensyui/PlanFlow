@@ -28,6 +28,15 @@ function setTreeDone(node: Subtask, done: boolean): void {
   for (const child of node.children ?? []) setTreeDone(child, done)
 }
 
+/** Return a new tree with every node, including nested children, marked undone. */
+export function resetSubtaskCompletion(list: Subtask[]): Subtask[] {
+  return list.map(node => ({
+    ...node,
+    done: false,
+    ...(node.children?.length ? { children: resetSubtaskCompletion(node.children) } : {}),
+  }))
+}
+
 /** Parent completion always follows its children. Leaf completion stays manual. */
 export function recomputeSubtaskDone(list: Subtask[]): Subtask[] {
   for (const node of list) {

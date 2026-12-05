@@ -73,6 +73,59 @@ def repaired_project(pid: str, title: str) -> dict:
     return project
 
 
+def sync_task(tid: str, title: str, subtasks: list | None = None) -> dict:
+    return {
+        "id": tid,
+        "title": title,
+        "description": "",
+        "status": "todo",
+        "priority": "medium",
+        "startDate": "2026-12-01",
+        "dueDate": "2026-12-31",
+        "estimatedHours": 1,
+        "completionCriteria": "",
+        "steps": [],
+        "cautions": [],
+        "subtasks": subtasks or [],
+        "notes": [],
+        "resources": [],
+    }
+
+
+def sync_fixture() -> list:
+    """Two projects / three stages / five tasks with subtasks, for data-loss checks."""
+    base = valid_project("sync-base", "同步基线项目")
+    base["stages"][0]["tasks"] = [
+        sync_task("sync-base-t1", "第一任务"),
+        sync_task("sync-base-t2", "第二任务"),
+    ]
+    base["stages"].append({
+        "id": "sync-base-s2",
+        "title": "阶段二",
+        "description": "",
+        "startDate": "2026-12-01",
+        "endDate": "2026-12-31",
+        "tasks": [
+            sync_task("sync-base-t3", "第三任务", [
+                {"id": "sync-base-sub1", "title": "子任务一", "done": False},
+                {"id": "sync-base-sub2", "title": "子任务二", "done": False},
+            ]),
+            sync_task("sync-base-t4", "第四任务"),
+        ],
+    })
+    extra = valid_project("sync-extra", "同步附属项目")
+    extra["stages"][0]["tasks"] = [sync_task("sync-extra-t1", "附属任务")]
+    return [base, extra]
+
+
+def count_projects(projects: list) -> tuple:
+    return (
+        len(projects),
+        sum(len(project.get("stages", [])) for project in projects),
+        sum(len(stage.get("tasks", [])) for project in projects for stage in project.get("stages", [])),
+    )
+
+
 STATE = {
     "get_delay": 0.0,
     "post_delay": 0.0,
@@ -706,6 +759,79 @@ def test_account_switch(browser, cloud_url):
         context.close()
 
 
+def test_multiple_local_sources_open_picker_and_recover(browser, cloud_url):
+    reset_state()
+    STATE["data"]["umulti"] = [valid_project("multi-cloud", "云端源项目")]
+    errors, console_errors = [], []
+    context, page = new_page(browser, errors, console_errors)
+    try:
+        page.goto(cloud_url, wait_until="domcontentloaded")
+        wait_app(page)
+        login(page, "umulti@test.com")
+        page.wait_for_selector(".sync-status:has-text('已同步')", timeout=10000)
+        tab_id = page.evaluate("sessionStorage.getItem('planflow-v2-tab-id')")
+        assert tab_id
+        draft = {
+            "schemaVersion": 1, "userId": "umulti", "baseVersion": 1, "localRev": 1,
+            "savedAt": "2026-12-05T00:00:00.000Z", "writerTabId": "other-tab", "stamp": "shared-a",
+            "projects": [valid_project("multi-shared", "共享草稿项目")],
+        }
+        emergency = {
+            "schemaVersion": 1, "userId": "umulti", "baseVersion": 1, "localRev": 2,
+            "savedAt": "2026-12-05T00:00:01.000Z", "writerTabId": tab_id, "stamp": "emergency-b",
+            "projects": [valid_project("multi-emergency", "本标签页草稿项目")],
+        }
+        page.evaluate(
+            """({ draft, emergency, tabId }) => {
+              localStorage.setItem('planflow-v2-cloud-draft:umulti', JSON.stringify(draft));
+              localStorage.setItem('planflow-v2-cloud-draft-emergency:umulti:' + tabId, JSON.stringify(emergency));
+            }""",
+            {"draft": draft, "emergency": emergency, "tabId": tab_id},
+        )
+        for _ in range(2):
+            page.reload(wait_until="domcontentloaded")
+            wait_app(page)
+            page.wait_for_selector(".modal:has-text('发现多份未同步数据')", timeout=10000)
+            assert "同步待处理" in page.locator(".sync-status").inner_text()
+            page.get_by_role("button", name="稍后处理").click()
+            page.wait_for_selector(".modal:has-text('发现多份未同步数据')", state="detached")
+            page.locator(".sync-status").click()
+            page.wait_for_selector(".modal:has-text('发现多份未同步数据')", timeout=5000)
+
+        page.get_by_role("button", name="使用此数据").first.click()
+        page.wait_for_selector(".modal:has-text('检测到同步冲突')", timeout=10000)
+        page.get_by_role("button", name="使用云端数据").click()
+        page.get_by_role("button", name="确认使用云端数据（丢弃本地修改）").click()
+        page.wait_for_selector(".sync-status:has-text('已同步')", timeout=10000)
+        page.wait_for_selector("text=云端源项目", timeout=10000)
+        assert not page.locator(".modal:has-text('发现多份未同步数据')").count()
+        assert not errors, errors
+        print("PASS multiple local sources open picker, reopen from sync status, and recover to cloud")
+    finally:
+        context.close()
+
+
+def test_offline_reload_uses_ack_snapshot(browser, cloud_url):
+    reset_state()
+    STATE["data"]["uoff"] = [valid_project("off", "离线快照项目")]
+    errors, console_errors = [], []
+    context, page = new_page(browser, errors, console_errors)
+    try:
+        page.goto(cloud_url, wait_until="domcontentloaded")
+        wait_app(page)
+        login(page, "uoff@test.com")
+        page.wait_for_selector(".sync-status:has-text('已同步')", timeout=10000)
+        assert page.evaluate("Object.keys(localStorage).some(key => key.startsWith('planflow-v2-cloud-ack:'))")
+        page.route("**/rest/v1/user_projects*", lambda route: route.abort())
+        page.reload(wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector("text=离线快照项目", timeout=10000)
+        assert not errors, errors
+        print("PASS offline reload shows the last acknowledged cloud snapshot")
+    finally:
+        context.close()
+
+
 def test_retry_limit_and_single_flight(browser, cloud_url):
     reset_state()
     STATE["data"]["uret"] = [valid_project("ret", "重试项目")]
@@ -981,6 +1107,145 @@ def test_r1_restored_session_skips_conflict(browser, cloud_url):
         context.close()
 
 
+def test_no_false_conflict_after_normal_sync(browser, cloud_url):
+    """Regression for '每次刷新都提示同步冲突' with 7 required scenarios."""
+    reset_state()
+    uid = "ufalse"
+    STATE["data"][uid] = sync_fixture()
+    STATE["versions"][uid] = 1
+    errors, console_errors = [], []
+    context, page = new_page(browser, errors, console_errors)
+
+    def open_new_page():
+        fresh = context.new_page()
+        fresh.on("pageerror", lambda error: errors.append(str(error)))
+        fresh.goto(cloud_url, wait_until="domcontentloaded")
+        wait_app(fresh)
+        return fresh
+
+    def expect_synced_without_conflict(label):
+        page.wait_for_selector(".sync-status:has-text('已同步')", timeout=20000)
+        assert page.get_by_text("检测到同步冲突").count() == 0, label
+
+    def draft_projects():
+        raw = page.evaluate(f"localStorage.getItem('planflow-v2-cloud-draft:{uid}')")
+        return json.loads(raw)["projects"] if raw else None
+
+    def ack_projects():
+        raw = page.evaluate(f"localStorage.getItem('planflow-v2-cloud-ack:{uid}')")
+        return json.loads(raw)["projects"] if raw else None
+
+    def open_named_project(title):
+        page.locator('.sidebar .nav-item[data-nav="项目"]').first.click()
+        page.wait_for_selector(".project-list-grid .project-card", timeout=8000)
+        page.locator(".project-list-grid .project-card", has_text=title).first.click()
+        page.wait_for_selector(".stage-toggle", timeout=8000)
+        assert title in page.locator(".project-title-row h1").inner_text()
+
+    def user_projects(projects):
+        return [item for item in projects if item.get("id") != "__planflow_meta__"]
+
+    try:
+        page.goto(cloud_url, wait_until="domcontentloaded")
+        wait_app(page)
+        login(page, "ufalse@test.com")
+        expect_synced_without_conflict("initial sync must not conflict")
+        assert page.evaluate(f"localStorage.getItem('planflow-v2-cloud-draft:{uid}')") is None, \
+            "acknowledged data must not stay marked as a pending draft"
+
+        # 1. Five consecutive refreshes after a normal sync.
+        for index in range(5):
+            page.reload(wait_until="domcontentloaded")
+            wait_app(page)
+            expect_synced_without_conflict(f"refresh {index + 1} must not conflict")
+
+        # 2. Close the page and reopen in the same browser context.
+        page.close()
+        page = open_new_page()
+        expect_synced_without_conflict("reopen must not conflict")
+        assert count_projects(user_projects(ack_projects())) == (2, 3, 5)
+
+        # 3. A genuinely unsynced local edit survives a refresh and is not marked synced.
+        open_named_project("同步基线项目")
+        expand_first_stage(page)
+        STATE["post_fail"] = 99
+        page.locator(".stage-task .task-status-icon").first.click()
+        page.wait_for_selector(".sync-status:has-text('同步失败')", timeout=20000)
+        page.reload(wait_until="domcontentloaded")
+        wait_app(page)
+        assert "已同步" not in page.locator(".sync-status").inner_text(), \
+            "unsynced local edits must not be reported as synced after reload"
+        local_task = next(
+            task
+            for project in user_projects(draft_projects())
+            for stage in project["stages"]
+            for task in stage["tasks"]
+            if task["id"] == "sync-base-t1"
+        )
+        assert local_task["status"] == "done", "local edit must persist across reload"
+        assert STATE["data"][uid][0]["stages"][0]["tasks"][0]["status"] == "todo", \
+            "cloud must not receive the blocked local edit"
+        STATE["post_fail"] = 0
+        page.locator(".sync-status").click()
+        expect_synced_without_conflict("local edit should sync once uploads recover")
+        assert STATE["data"][uid][0]["stages"][0]["tasks"][0]["status"] == "done"
+        assert page.evaluate(f"localStorage.getItem('planflow-v2-cloud-draft:{uid}')") is None, \
+            "the synced draft must be cleared after upload"
+
+        # 4. A cloud-only change is recognised and applied without a false conflict.
+        STATE["data"][uid][0]["title"] = "云端独立修改"
+        STATE["versions"][uid] += 1
+        page.reload(wait_until="domcontentloaded")
+        wait_app(page)
+        expect_synced_without_conflict("cloud-only change must not conflict")
+        open_named_project("云端独立修改")
+
+        # 5. Edits on both sides still produce a real conflict.
+        expand_first_stage(page)
+        STATE["post_fail"] = 99
+        page.locator(".stage-task .task-status-icon").nth(1).click()
+        page.wait_for_selector(".sync-status:has-text('同步失败')", timeout=20000)
+        STATE["data"][uid][0]["title"] = "双端冲突项目"
+        STATE["data"][uid][0]["stages"][1]["tasks"][0]["title"] = "云端任务三"
+        STATE["versions"][uid] += 1
+        page.reload(wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector("text=检测到同步冲突", timeout=15000)
+        assert STATE["data"][uid][0]["title"] == "双端冲突项目", \
+            "conflict must not silently overwrite the cloud"
+        STATE["post_fail"] = 0
+        page.get_by_role("button", name="使用云端数据", exact=True).click()
+        page.get_by_role("button", name="确认使用云端数据（丢弃本地修改）").click()
+        expect_synced_without_conflict("resolving to cloud must settle sync")
+        assert not page.locator(".modal:has-text('检测到同步冲突')").count()
+        draft_keys = page.evaluate(
+            "Object.keys(localStorage).filter(key => key.startsWith('planflow-v2-cloud-draft'))"
+        )
+        assert draft_keys == [], f"discarded drafts must be removed, got {draft_keys}"
+        resolved = user_projects(ack_projects())
+        assert resolved[0]["title"] == "双端冲突项目"
+        assert resolved[0]["stages"][1]["tasks"][0]["title"] == "云端任务三"
+
+        # 6. Refreshing after resolution never repeats the conflict.
+        for index in range(3):
+            page.reload(wait_until="domcontentloaded")
+            wait_app(page)
+            expect_synced_without_conflict(f"post-resolution refresh {index + 1} must not conflict")
+
+        # 7. Projects, stages, tasks and subtasks are intact on both sides.
+        local_counts = count_projects(user_projects(ack_projects()))
+        cloud_counts = count_projects(STATE["data"][uid])
+        assert local_counts == cloud_counts == (2, 3, 5), (local_counts, cloud_counts)
+        assert STATE["data"][uid][0]["stages"][1]["tasks"][0]["subtasks"][1]["title"] == "子任务二"
+        extra = next(project for project in ack_projects() if project["id"] == "sync-extra")
+        assert extra["title"] == "同步附属项目"
+        assert not errors, errors
+        print("PASS no false conflicts across refresh/reopen; real conflicts still detected and resolved once")
+    finally:
+        STATE["post_fail"] = 0
+        context.close()
+
+
 def main():
     mock_port = free_port()
     server = QuietServer(("127.0.0.1", mock_port), MockHandler)
@@ -1015,6 +1280,8 @@ def main():
                 test_b5_import_blocked_when_cloud_has_error(browser, cloud_url, tmp_dir)
                 test_load_race_conflict(browser, cloud_url)
                 test_account_switch(browser, cloud_url)
+                test_multiple_local_sources_open_picker_and_recover(browser, cloud_url)
+                test_offline_reload_uses_ack_snapshot(browser, cloud_url)
                 test_retry_limit_and_single_flight(browser, cloud_url)
                 test_local_persistence_and_import_cancel(browser, local_url, tmp_dir)
                 test_strictmode_single_write_and_corrupt_recovery(browser, local_url)
@@ -1024,6 +1291,7 @@ def main():
                 test_r1_no_cloud_record(browser, cloud_url)
                 test_r1_pristine_demo_normal_login(browser, cloud_url)
                 test_r1_restored_session_skips_conflict(browser, cloud_url)
+                test_no_false_conflict_after_normal_sync(browser, cloud_url)
             finally:
                 browser.close()
         print("ALL PHASE 1 E2E TESTS PASSED")

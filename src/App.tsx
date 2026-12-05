@@ -15,7 +15,7 @@ import { isDateString, isDateTimeLocal, localDateString } from './date'
 import { normalizeProjects, type NormalizeReport } from './normalize'
 import { applyTaskStatus } from './taskStatus'
 import {
-  CONFLICT_BACKUP_PREFIX, CORRUPT_BACKUP_PREFIX, PREIMPORT_BACKUP_PREFIX,
+  CONFLICT_BACKUP_PREFIX, CORRUPT_BACKUP_PREFIX, PREIMPORT_BACKUP_PREFIX, PROJECTS_STORAGE_KEY,
   downloadJson, downloadText, getStorage, readRawProjects, saveProjects, saveRawBackup
 } from './storage'
 import { stableStringify, valuesEqual } from './stableJson'
@@ -43,7 +43,7 @@ import {
   allTasks, doneCount, emptyTask, fmt,
   dateRangeError, projectStats, projectStatusLabel, taskTimeError, templateContentEqual, uid,
 } from './lib/plan'
-import { loadStoredReviews, sanitizeReviews, weekStartOf } from './lib/reviews'
+import { loadStoredReviews, sanitizeReviews, weekStartOf, weeklyReviewSummary } from './lib/reviews'
 import { checkinDayInfo, isCheckinActive } from './lib/checkin'
 import { addSubtaskNode, allSubtasksDone, countSubtasks, findSubtaskNode, moveSubtaskNode, removeSubtaskNode, subtaskSearchText, toggleSubtaskTree, updateSubtaskTitle } from './lib/checklist'
 import { resolveActiveTimers } from './lib/timer'
@@ -60,6 +60,11 @@ import { clearLegacyLocalCleanupLog, stripLegacyCleanupLogs } from './lib/legacy
 import { parseStoredProjects, type RestoreOutcome } from './lib/restoreCopy'
 import { PAGE_TITLES, PAGE_PARENTS, isSecondaryPage, pageFromHash, readInitialPage, type AppPage } from './lib/navigation'
 import { createActivePomodoro, nextPhase, normalizePomodoroSettings, phaseLabel, phaseMinutes } from './lib/pomodoro'
+import { activeFocusSeconds, applyFocusSession, removeFocusSession } from './lib/focusCredit'
+import { applyServiceWorkerUpdate } from './sw-register'
+import { buildProjectFromTemplate } from './lib/template'
+import { isDirectAccountSwitch, isInteractiveInitialLogin } from './lib/account'
+import { BACKUP_REMINDER_DAYS, backupDaysSince, dismissBackupReminder, markBackupExported, markFirstSeenDate, readBackupReminderDismissed, readFirstSeenDate, readLastBackupDate, shouldShowBackupReminder } from './lib/backupReminder'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const SUPABASE_KEY = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY) as string | undefined
@@ -119,6 +124,11 @@ interface TabConflict {
   localProjects: Project[]
 }
 
+interface LocalTabConflict {
+  incoming: Project[]
+  incomingRaw: string
+}
+
 interface ConfirmState {
   title: string
   message: string
@@ -136,6 +146,16 @@ interface TimerBroadcast {
   entryId?: string
   taskId?: string
   seconds?: number
+}
+
+interface PomodoroBroadcast {
+  sender: string
+  kind: 'phase-completed' | 'state'
+  fromStartedAt?: string
+  fromMode?: PomodoroMode
+  session?: FocusSession | null
+  next?: ActivePomodoro
+  active?: ActivePomodoro | null
 }
 
 interface PendingLoad {
@@ -198,6 +218,8 @@ function App() {
   const [templateDraft, setTemplateDraft] = useState<{ source: Project; draft: Project } | null>(null)
   const [collapsed, setCollapsed] = useState(false)
   const [toast, setToast] = useState('')
+  const [swUpdateReady, setSwUpdateReady] = useState(false)
+  const [backupReminder, setBackupReminder] = useState<{ days: number | null } | null>(null)
   const [userEmail, setUserEmail] = useState<string | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
   const [authEmail, setAuthEmail] = useState('')
@@ -213,6 +235,7 @@ function App() {
   const [tabConflict, setTabConflict] = useState<TabConflict | null>(null)
   const [tabConflictOpen, setTabConflictOpen] = useState(false)
   const [tabConflictConfirm, setTabConflictConfirm] = useState(false)
+  const [localTabConflict, setLocalTabConflict] = useState<LocalTabConflict | null>(null)
   const [localSourceConflict, setLocalSourceConflict] = useState<LocalSourceConflict | null>(null)
   const [localSourceOpen, setLocalSourceOpen] = useState(false)
   const [offline, setOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false)
@@ -246,6 +269,7 @@ function App() {
   const draftStampRef = useRef<string | null>(null)
   const tabIdRef = useRef(getTabId())
   const timerChannelRef = useRef<BroadcastChannel | null>(null)
+  const pomodoroChannelRef = useRef<BroadcastChannel | null>(null)
   const templateDraftLoadedRef = useRef<string | null>(null)
   const authSeqRef = useRef(0)
   const savePausedRef = useRef(false)
@@ -259,6 +283,7 @@ function App() {
   const startupHandledRef = useRef(false)
   const localErrorNotifiedRef = useRef(false)
   const localWriteBlockedRef = useRef(false)
+  const localTabConflictRef = useRef(false)
   const legacyCloudCleanupPendingRef = useRef(false)
 
   // Page navigation is mirrored into the URL hash and browser history so the
@@ -338,6 +363,18 @@ function App() {
   }, [])
 
   useEffect(() => {
+    const last = readLastBackupDate()
+    const dismissed = readBackupReminderDismissed()
+    let firstSeen = readFirstSeenDate()
+    if (!firstSeen) {
+      firstSeen = today
+      markFirstSeenDate(today)
+    }
+    const show = shouldShowBackupReminder(last, today, dismissed, BACKUP_REMINDER_DAYS, firstSeen)
+    setBackupReminder(show ? { days: backupDaysSince(last || firstSeen, today) } : null)
+  }, [today])
+
+  useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' })
     const frame = window.requestAnimationFrame(() => {
       const heading = document.querySelector<HTMLElement>('.welcome-row h1, .page-heading h1, .project-title-row h1')
@@ -357,6 +394,17 @@ function App() {
     return () => {
       channel.close()
       if (timerChannelRef.current === channel) timerChannelRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return
+    const channel = new BroadcastChannel('planflow-pomodoro-v1')
+    channel.onmessage = event => handlePomodoroBroadcast(event.data as PomodoroBroadcast)
+    pomodoroChannelRef.current = channel
+    return () => {
+      channel.close()
+      if (pomodoroChannelRef.current === channel) pomodoroChannelRef.current = null
     }
   }, [])
 
@@ -424,8 +472,12 @@ function App() {
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
+      if (!event.key) return
       const userId = userRef.current.id
-      if (!userId || !event.key) return
+      if (!userId) {
+        if (event.key === PROJECTS_STORAGE_KEY) handleLocalStorageEvent(event.newValue)
+        return
+      }
       if (event.key === CLOUD_DRAFT_PREFIX + userId) {
         handleDraftStorageEvent(event.newValue)
       } else if (event.key === CLOUD_ACK_PREFIX + userId) {
@@ -434,6 +486,17 @@ function App() {
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  useEffect(() => {
+    const showUpdate = () => setSwUpdateReady(true)
+    window.addEventListener('planflow:sw-update', showUpdate)
+    if ('serviceWorker' in navigator) {
+      void navigator.serviceWorker.getRegistration().then(registration => {
+        if (registration?.waiting) setSwUpdateReady(true)
+      }).catch(() => undefined)
+    }
+    return () => window.removeEventListener('planflow:sw-update', showUpdate)
   }, [])
 
   useEffect(() => {
@@ -506,6 +569,11 @@ function App() {
       return
     }
 
+    if (localTabConflictRef.current) {
+      setLocalStatus('idle')
+      return
+    }
+
     if (localWriteBlockedRef.current) {
       setLocalStatus('error')
       if (!localErrorNotifiedRef.current) {
@@ -542,9 +610,12 @@ function App() {
       const email = session?.user?.email ?? null
       const previousId = userRef.current.id
       if (id === previousId) { setUserEmail(email); return }
-      const interactive = event === 'SIGNED_IN' && previousId === null
+      const switchedAccount = isDirectAccountSwitch(previousId, id)
+      const interactive = isInteractiveInitialLogin(previousId, id, event)
       epochRef.current += 1
       resetSyncState()
+      localTabConflictRef.current = false
+      setLocalTabConflict(null)
       allowLocalConflictRef.current = interactive
       if (!id || (previousId !== null && previousId !== id)) revRef.current = 0
       userRef.current = { id, email }
@@ -552,6 +623,12 @@ function App() {
       if (!id) {
         applyDemoOnLogout()
         return
+      }
+      if (switchedAccount) {
+        // A direct account switch must never leave the previous account's
+        // projects in memory while the new account has no cloud document.
+        applyDemoOnLogout()
+        setSelectedTask(null)
       }
       cloudLoadStatusRef.current = 'loading'
       setCloudLoadStatus('loading')
@@ -716,14 +793,36 @@ function App() {
 
   function clearSyncedDraft(acked: Project[]) {
     const userId = userRef.current.id
-    const draft = draftRef.current
-    if (!userId || !draft || !valuesEqual(draft.projects, acked)) return
-    if (clearDraft(userId, draft.stamp)) {
+    if (!userId) return
+    const draft = draftRef.current ?? readDraft(userId).draft
+    if (draft && valuesEqual(draft.projects, acked) && clearDraft(userId, draft.stamp)) {
       draftRef.current = null
       draftStampRef.current = null
       setDraftPending(false)
       setLocalStatus('saved')
     }
+    const emergency = readEmergencyDraft(userId, tabIdRef.current).draft
+    if (emergency && valuesEqual(emergency.projects, acked)) {
+      try {
+        getStorage()?.removeItem(`${CLOUD_EMERGENCY_PREFIX}${userId}:${tabIdRef.current}`)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function discardLocalCloudDrafts() {
+    const userId = userRef.current.id
+    if (!userId) return
+    clearDraft(userId)
+    try {
+      getStorage()?.removeItem(`${CLOUD_EMERGENCY_PREFIX}${userId}:${tabIdRef.current}`)
+    } catch {
+      // ignore
+    }
+    draftRef.current = null
+    draftStampRef.current = null
+    setDraftPending(false)
   }
 
   function updateDraftBase(baseVersion: number) {
@@ -832,6 +931,7 @@ function App() {
     setRemoteUpdateAvailable(false)
     persistAck(version, updatedAt, next)
     clearSyncedDraft(next)
+    setDraftPending(false)
     setCloudStatus('saved')
     setLocalStatus('saved')
     setProjects(next)
@@ -1083,7 +1183,11 @@ function App() {
     if (!supabase || !userRef.current.id) { retryLocalSave(); return }
     if (conflict) { setConflictOpen(true); return }
     if (tabConflict) { setTabConflictOpen(true); return }
-    if (localSourceConflict) return
+    if (localSourceConflict) { setLocalSourceOpen(true); return }
+    if (cloudLoadStatusRef.current === 'conflict') {
+      if (userRef.current.id) void loadCloud(userRef.current.id, epochRef.current, allowLocalConflictRef.current)
+      return
+    }
     if (remoteUpdateAvailable) { void resumeSync('manual'); return }
     if (cloudRepairPendingRef.current && cloudLoadStatusRef.current === 'ready') { uploadRepairedCloud(); return }
     manualRetryCloud()
@@ -1197,10 +1301,18 @@ function App() {
       .maybeSingle()
     if (epoch !== epochRef.current) return
     if (error) {
-      if (candidate) restoreLocalSource(candidate, ack)
+      if (candidate) {
+        restoreLocalSource(candidate, ack)
+      } else if (ack) {
+        // Offline reload: show the last acknowledged cloud snapshot instead of
+        // stale main-key data or the demo project.
+        applyCloudSnapshot(applyTombstonesToProjects(ack.projects), ack.version, ack.updatedAt)
+      }
       cloudLoadStatusRef.current = 'error'
       setCloudLoadStatus('error')
-      notify(`云端数据加载失败：${error.message}`)
+      notify(candidate || ack
+        ? `云端数据加载失败，已显示本地恢复数据：${error.message}`
+        : `云端数据加载失败：${error.message}`)
       return
     }
     if (!data) {
@@ -1345,6 +1457,7 @@ function App() {
       setCloudLoadStatus('loading')
       pendingLoadRef.current = { userId, epoch, allowLocalConflict, ack, sources }
       setLocalSourceConflict({ sources, ack })
+      setLocalSourceOpen(true)
       return
     }
     await continueCloudLoad(userId, epoch, sources[0] ?? null, ack)
@@ -1430,6 +1543,24 @@ function App() {
       })
     } finally {
       resyncRef.current = false
+    }
+  }
+
+  function handleLocalStorageEvent(newValue: string | null) {
+    if (!newValue || localWriteBlockedRef.current) return
+    if (newValue === localSnapshotRef.current) return
+    try {
+      const parsed = JSON.parse(newValue) as unknown
+      if (!Array.isArray(parsed)) return
+      const { projects: incoming } = normalizeProjects(parsed)
+      if (parsed.length > 0 && incoming.length === 0) return
+      if (valuesEqual(incoming, projectsRef.current)) return
+      const contentOnly = (list: Project[]) => list.filter(project => project.id !== PLAN_META_PROJECT_ID)
+      if (valuesEqual(contentOnly(incoming), contentOnly(projectsRef.current))) return
+      localTabConflictRef.current = true
+      setLocalTabConflict({ incoming, incomingRaw: newValue })
+    } catch {
+      // Ignore an unparsable write; this tab keeps its current valid data.
     }
   }
 
@@ -1768,15 +1899,7 @@ function App() {
     updateProjects(prev => [copy, ...prev]); notify('已保存为模板')
   }
   function buildFromTemplate(template: Project, overrides: Partial<Project> = {}): Project {
-    const copy = duplicateProject(template, uid, '')
-    copy.title = template.title.replace(/模板$/, '') || '新项目'
-    copy.isTemplate = false; copy.isDemo = false; copy.pinned = false; copy.status = 'active'
-    copy.stages = copy.stages.map(stage => ({ ...stage, tasks: stage.tasks.map(task => {
-      const next = { ...task, status: 'todo' as Status, subtasks: task.subtasks.map(subtask => ({ ...subtask, done: false })), notes: [] as Task['notes'] }
-      delete next.completedAt; delete next.plannedStart; delete next.plannedEnd; delete next.actualHours
-      return next
-    }) }))
-    return { ...copy, ...overrides }
+    return buildProjectFromTemplate(template, uid, overrides)
   }
 
   function instantiateTemplate(template: Project) {
@@ -1858,8 +1981,9 @@ function App() {
         const remove = (p: Project) => ({ ...p, stages: p.stages.filter(s => s.id !== stageId) })
         if (templateDraft?.draft.id === projectId) patchProject(projectId, remove)
         else updateProjects(prev => {
-          const next = pruneTaskMeta(prev.map(p => p.id === projectId ? remove(p) : p), new Set(stage.tasks.map(task => task.id)))
-          return snapshotHistory(next, stage.tasks.map(task => ({ taskId: task.id, taskTitle: task.title, projectTitle: project?.title || '', stageTitle: stage.title })))
+          const removed = prev.map(p => p.id === projectId ? remove(p) : p)
+          const refs = stage.tasks.map(task => ({ taskId: task.id, taskTitle: task.title, projectTitle: project?.title || '', stageTitle: stage.title }))
+          return pruneTaskMeta(snapshotHistory(removed, refs), new Set(stage.tasks.map(task => task.id)))
         })
         broadcastTimer('timer', { activeTimer: getPlanMeta(projectsRef.current).activeTimer })
         notify('阶段已删除')
@@ -1877,7 +2001,7 @@ function App() {
     })
     const manualHours = Math.max(0, Number(fd.get('manualActualHours') || 0))
     const timed = old ? timedHours(planMeta.timeEntries, old.id) : 0
-    const t: Task = { ...(old || emptyTask()), title: String(fd.get('title') || '').trim(), description: String(fd.get('description') || ''), priority: fd.get('priority') as Priority, status: (fd.get('status') as Status) || 'todo', startDate: String(fd.get('startDate') || ''), dueDate: String(fd.get('dueDate') || ''), plannedStart: String(fd.get('plannedStart') || ''), plannedEnd: String(fd.get('plannedEnd') || ''), estimatedHours: Number(fd.get('hours') || 0), manualActualHours: manualHours, actualHours: totalActualHours(manualHours, timed), tags, resources, completionCriteria: String(fd.get('criteria') || ''), steps: parseLines('steps'), cautions: parseLines('cautions') }
+    const t: Task = { ...(old || emptyTask()), title: String(fd.get('title') || '').trim(), description: String(fd.get('description') || ''), priority: fd.get('priority') as Priority, status: (fd.get('status') as Status) || 'todo', startDate: String(fd.get('startDate') || ''), dueDate: String(fd.get('dueDate') || ''), plannedStart: String(fd.get('plannedStart') || ''), plannedEnd: String(fd.get('plannedEnd') || ''), estimatedHours: Number(fd.get('hours') || 0), manualActualHours: manualHours, actualHours: totalActualHours(manualHours, timed, old?.focusSeconds ?? 0), tags, resources, completionCriteria: String(fd.get('criteria') || ''), steps: parseLines('steps'), cautions: parseLines('cautions') }
     const importance = String(fd.get('importance') || '') as QuadrantLevel | ''
     const urgency = String(fd.get('urgency') || '') as QuadrantLevel | ''
     if (importance) t.importance = importance
@@ -1904,10 +2028,11 @@ function App() {
         const remove = (p: Project) => ({ ...p, stages: p.stages.map(s => s.id === stageId ? { ...s, tasks: s.tasks.filter(t => t.id !== taskId) } : s) })
         if (templateDraft?.draft.id === projectId) patchProject(projectId, remove)
         else updateProjects(prev => {
-          const next = pruneTaskMeta(prev.map(p => p.id === projectId ? remove(p) : p), new Set([taskId]))
+          const removed = prev.map(p => p.id === projectId ? remove(p) : p)
           const project = prev.find(item => item.id === projectId)
           const stage = project?.stages.find(item => item.id === stageId)
-          return snapshotHistory(next, [{ taskId, taskTitle: task.title, projectTitle: project?.title || '', stageTitle: stage?.title || '' }])
+          const refs = [{ taskId, taskTitle: task.title, projectTitle: project?.title || '', stageTitle: stage?.title || '' }]
+          return pruneTaskMeta(snapshotHistory(removed, refs), new Set([taskId]))
         })
         broadcastTimer('timer', { activeTimer: getPlanMeta(projectsRef.current).activeTimer })
         setSelectedTask(null); notify('任务已删除')
@@ -1970,11 +2095,22 @@ function App() {
       title: '删除专注记录',
       message: `将删除 ${fmt(session.endedAt.slice(0, 10))} 的${session.mode === 'focus' ? '专注' : '休息'}记录（${session.minutes} 分钟）。此操作不可撤销。`,
       confirmLabel: '删除记录', danger: true,
-      onConfirm: () => { const now = new Date().toISOString(); updateProjects(prev => updatePlanMeta(prev, meta => addTombstones({ ...meta, focusSessions: meta.focusSessions.filter(item => item.id !== session.id) }, [{ id: session.id, kind: 'focusSession' }], now))); notify('专注记录已删除') },
+      onConfirm: () => {
+        const now = new Date().toISOString()
+        updateProjects(prev => {
+          const withoutSession = removeFocusSession(prev, session.id)
+          return updatePlanMeta(withoutSession, meta => addTombstones(meta, [{ id: session.id, kind: 'focusSession' }], now))
+        })
+        notify('专注记录已删除')
+      },
     })
   }
   function exportData() {
     const ok = downloadJson({ version: 3, exportedAt: new Date().toISOString(), projects, reviews: planMeta.reviews }, `planflow-backup-${today}.json`)
+    if (ok) {
+      markBackupExported(today)
+      setBackupReminder(null)
+    }
     notify(ok ? '备份文件已导出（含项目与复盘记录）' : '导出失败，请检查浏览器下载权限')
   }
   function importBlockReason(): string | null {
@@ -2092,10 +2228,10 @@ function App() {
       onConfirm: () => {
         const taskIds = new Set(project.stages.flatMap(stage => stage.tasks.map(task => task.id)))
         updateProjects(prev => {
-          const next = pruneTaskMeta(prev.filter(item => item.id !== project.id), taskIds)
           const refs = project.stages.flatMap(stage => stage.tasks.map(task => ({ taskId: task.id, taskTitle: task.title, projectTitle: project.title, stageTitle: stage.title })))
-          const snapshotted = snapshotHistory(next, refs)
-          return updatePlanMeta(snapshotted, meta => addTombstones(meta, [{ id: project.id, kind: 'project' }], new Date().toISOString()))
+          const snapshotted = snapshotHistory(prev.filter(item => item.id !== project.id), refs)
+          const next = pruneTaskMeta(snapshotted, taskIds)
+          return updatePlanMeta(next, meta => addTombstones(meta, [{ id: project.id, kind: 'project' }], new Date().toISOString()))
         })
         broadcastTimer('timer', { activeTimer: getPlanMeta(projectsRef.current).activeTimer })
         setActiveProjectId(workProjects.find(item => item.id !== project.id)?.id || '')
@@ -2113,8 +2249,8 @@ function App() {
     const beforeBytes = utf8Bytes(JSON.stringify(projectsRef.current))
     const taskIds = new Set(project.stages.flatMap(stage => stage.tasks.map(task => task.id)))
     const refs = project.stages.flatMap(stage => stage.tasks.map(task => ({ taskId: task.id, taskTitle: task.title, projectTitle: project.title, stageTitle: stage.title })))
-    let next = pruneTaskMeta(projectsRef.current.filter(item => item.id !== project.id), taskIds)
-    next = snapshotHistory(next, refs)
+    let next = snapshotHistory(projectsRef.current.filter(item => item.id !== project.id), refs)
+    next = pruneTaskMeta(next, taskIds)
     next = updatePlanMeta(next, current => addTombstones(current, [{ id: project.id, kind: 'project' }], now))
     const commit = commitProjectsTransaction(next)
     if (!commit.ok) return { ok: false, error: commit.error || '删除失败，原数据未改变' }
@@ -2263,7 +2399,7 @@ function App() {
             tasks: stage.tasks.map(task => {
               if (task.id !== entry.taskId) return task
               const manual = manualActualHours(task, beforeMeta.timeEntries)
-              return { ...task, manualActualHours: manual, actualHours: totalActualHours(manual, beforeTimed + entry.seconds / 3600) }
+              return { ...task, manualActualHours: manual, actualHours: totalActualHours(manual, beforeTimed + entry.seconds / 3600, task.focusSeconds ?? 0) }
             }),
           })),
         }))
@@ -2285,7 +2421,7 @@ function App() {
             tasks: stage.tasks.map(task => {
               if (task.id !== entry.taskId) return task
               const manual = manualActualHours(task, beforeMeta.timeEntries)
-              return { ...task, manualActualHours: manual, actualHours: totalActualHours(manual, Math.max(0, beforeTimed - entry.seconds / 3600)) }
+              return { ...task, manualActualHours: manual, actualHours: totalActualHours(manual, Math.max(0, beforeTimed - entry.seconds / 3600), task.focusSeconds ?? 0) }
             }),
           })),
         }))
@@ -2293,6 +2429,39 @@ function App() {
       })
     }
   }
+  function broadcastPomodoro(session: FocusSession | null, next: ActivePomodoro, fromStartedAt: string, fromMode: PomodoroMode) {
+    pomodoroChannelRef.current?.postMessage({
+      sender: tabIdRef.current, kind: 'phase-completed', fromStartedAt, fromMode, session, next,
+    } satisfies PomodoroBroadcast)
+  }
+
+  function broadcastPomodoroState(active: ActivePomodoro | null) {
+    pomodoroChannelRef.current?.postMessage({
+      sender: tabIdRef.current, kind: 'state', active,
+    } satisfies PomodoroBroadcast)
+  }
+
+  function handlePomodoroBroadcast(message: PomodoroBroadcast) {
+    if (!message || message.sender === tabIdRef.current) return
+    if (message.kind === 'state') {
+      updateProjects(prev => {
+        const current = getPlanMeta(prev).activePomodoro
+        const incoming = message.active ?? null
+        if (!incoming) return current ? updatePlanMeta(prev, value => ({ ...value, activePomodoro: null })) : prev
+        if (valuesEqual(current, incoming)) return prev
+        return updatePlanMeta(prev, value => ({ ...value, activePomodoro: incoming }))
+      })
+      return
+    }
+    if (message.kind !== 'phase-completed' || !message.next) return
+    updateProjects(prev => {
+      const current = getPlanMeta(prev).activePomodoro
+      if (!current || current.startedAt !== message.fromStartedAt || current.mode !== message.fromMode) return prev
+      const advanced = updatePlanMeta(prev, value => ({ ...value, activePomodoro: message.next! }))
+      return message.session ? applyFocusSession(advanced, message.session) : advanced
+    })
+  }
+
   function latestKnownActiveTimer(): ActiveTimer | null {
     const local = getPlanMeta(projectsRef.current).activeTimer
     if (supabase && userRef.current.id && cloudAckProjectsRef.current) {
@@ -2390,7 +2559,7 @@ function App() {
           tasks: stage.tasks.map(task => {
             if (task.id !== timer.taskId) return task
             const manual = manualActualHours(task, getPlanMeta(prev).timeEntries)
-            return { ...task, manualActualHours: manual, actualHours: totalActualHours(manual, beforeTimed + seconds / 3600) }
+            return { ...task, manualActualHours: manual, actualHours: totalActualHours(manual, beforeTimed + seconds / 3600, task.focusSeconds ?? 0) }
           }),
         })),
       }))
@@ -2419,7 +2588,7 @@ function App() {
               tasks: stage.tasks.map(task => {
                 if (task.id !== entry.taskId) return task
                 const manual = manualActualHours(task, beforeMeta.timeEntries)
-                return { ...task, manualActualHours: manual, actualHours: totalActualHours(manual, Math.max(0, beforeTimed - entry.seconds / 3600)) }
+                return { ...task, manualActualHours: manual, actualHours: totalActualHours(manual, Math.max(0, beforeTimed - entry.seconds / 3600), task.focusSeconds ?? 0) }
               }),
             })),
           }))
@@ -2485,6 +2654,7 @@ function App() {
       sessionId: uid(),
     })
     updateProjects(prev => updatePlanMeta(prev, meta => ({ ...meta, activePomodoro: active })))
+    broadcastPomodoroState(active)
     setFocusPanelOpen(true)
     playPomodoroChime()
     notify(`开始专注 ${settings.focusMinutes} 分钟`)
@@ -2499,6 +2669,7 @@ function App() {
       ...meta,
       activePomodoro: { ...meta.activePomodoro, endsAt: null, remainingSeconds: remaining },
     }) : meta))
+    broadcastPomodoroState(getPlanMeta(projectsRef.current).activePomodoro)
     notify('番茄钟已暂停')
   }
 
@@ -2513,22 +2684,24 @@ function App() {
         remainingSeconds: null,
       },
     }) : meta))
+    broadcastPomodoroState(getPlanMeta(projectsRef.current).activePomodoro)
     notify('番茄钟已继续')
   }
 
-  function recordFocusSession(active: ActivePomodoro, completed: boolean, minutes: number) {
+  function recordFocusSession(active: ActivePomodoro, completed: boolean, seconds: number) {
     const now = new Date().toISOString()
+    const safeSeconds = Math.max(0, Math.round(seconds))
+    const ref = active.taskId ? findTaskRef(projectsRef.current, active.taskId) : null
     const session: FocusSession = {
       id: active.sessionId ?? uid(), mode: active.mode, startedAt: active.startedAt, endedAt: now,
-      minutes, completed,
+      minutes: safeSeconds > 0 ? Math.max(1, Math.round(safeSeconds / 60)) : 0,
+      seconds: safeSeconds,
+      creditedSeconds: active.mode === 'focus' && active.taskId ? safeSeconds : 0,
+      completed,
       ...(active.taskId ? { taskId: active.taskId } : {}),
+      ...(ref ? { projectId: ref.project.id, stageId: ref.stage.id, taskTitle: ref.task.title, projectTitle: ref.project.title, stageTitle: ref.stage.title } : {}),
     }
     return session
-  }
-
-  function appendFocusSession(meta: PlanMeta, session: FocusSession | null): FocusSession[] {
-    if (!session || meta.focusSessions.some(item => item.id === session.id)) return meta.focusSessions
-    return [session, ...meta.focusSessions]
   }
 
   /** 自然结束当前阶段：记录完成，并按状态机自动进入下一阶段。 */
@@ -2538,18 +2711,21 @@ function App() {
     if (!active) return
     const settings = meta.pomodoroSettings
     const minutes = active.minutes ?? phaseMinutes(active.mode, settings)
-    const session = recordFocusSession(active, true, minutes)
+    const seconds = Math.max(0, Math.round(minutes * 60))
+    const session = recordFocusSession(active, true, seconds)
     const transition = nextPhase(active.mode, active.cycleFocusCount ?? 0, settings)
     const next = createActivePomodoro(transition.mode, transition.cycleFocusCount, settings, {
       taskId: active.taskId,
       deviceId: tabIdRef.current,
       sessionId: uid(),
     })
-    updateProjects(prev => updatePlanMeta(prev, current => {
-      const live = current.activePomodoro
-      if (!live || live.startedAt !== active.startedAt || live.mode !== active.mode) return current
-      return { ...current, activePomodoro: next, focusSessions: appendFocusSession(current, session) }
-    }))
+    updateProjects(prev => {
+      const current = getPlanMeta(prev).activePomodoro
+      if (!current || current.startedAt !== active.startedAt || current.mode !== active.mode) return prev
+      const advanced = updatePlanMeta(prev, value => ({ ...value, activePomodoro: next }))
+      return applyFocusSession(advanced, session)
+    })
+    broadcastPomodoro(session, next, active.startedAt, active.mode)
     const nextMinutes = phaseMinutes(transition.mode, settings)
     announcePomodoro(
       active.mode,
@@ -2566,27 +2742,29 @@ function App() {
     const active = meta.activePomodoro
     if (!active) return
     const settings = meta.pomodoroSettings
-    const startedAt = new Date(active.startedAt).getTime()
-    const elapsedMinutes = Math.max(0, Math.floor((Date.now() - startedAt) / 60000))
-    const session = reason === 'early' && active.mode === 'focus' && elapsedMinutes > 0
-      ? recordFocusSession(active, false, elapsedMinutes)
+    const seconds = activeFocusSeconds(active, Date.now())
+    const session = reason === 'early' && active.mode === 'focus' && seconds > 0
+      ? recordFocusSession(active, false, seconds)
       : null
-    const transition = nextPhase(active.mode, active.cycleFocusCount ?? 0, settings, { countFocus: reason === 'early' && elapsedMinutes > 0 })
+    const transition = nextPhase(active.mode, active.cycleFocusCount ?? 0, settings, { countFocus: reason === 'early' && seconds > 0 })
     const next = createActivePomodoro(transition.mode, transition.cycleFocusCount, settings, {
       taskId: active.taskId,
       deviceId: tabIdRef.current,
       sessionId: uid(),
     })
-    updateProjects(prev => updatePlanMeta(prev, current => {
-      const live = current.activePomodoro
-      if (!live || live.startedAt !== active.startedAt || live.mode !== active.mode) return current
-      return { ...current, activePomodoro: next, focusSessions: appendFocusSession(current, session) }
-    }))
+    updateProjects(prev => {
+      const current = getPlanMeta(prev).activePomodoro
+      if (!current || current.startedAt !== active.startedAt || current.mode !== active.mode) return prev
+      const advanced = updatePlanMeta(prev, value => ({ ...value, activePomodoro: next }))
+      return session ? applyFocusSession(advanced, session) : advanced
+    })
+    broadcastPomodoro(session, next, active.startedAt, active.mode)
     notify(reason === 'early' ? `已提前结束，进入${phaseLabel(transition.mode)}` : `已跳过，进入${phaseLabel(transition.mode)}`)
   }
 
   function resetPomodoro() {
     updateProjects(prev => updatePlanMeta(prev, meta => ({ ...meta, activePomodoro: null })))
+    broadcastPomodoroState(null)
     notify('已重置番茄钟，本次不记录')
   }
 
@@ -2607,8 +2785,36 @@ function App() {
     notify('番茄钟设置已保存')
   }
 
-  function scheduleTask(ref: { p: Project; s: Stage; t: Task }, start: string, end: string): { ok: boolean; error?: string } {
-    if (!start && !end) {
+  function rescheduleTaskDueDate(ref: { p: Project; s: Stage; t: Task }, date: string): { ok: boolean; error?: string } {
+    if (!isDateString(date)) {
+      const message = '请选择有效的截止日期'
+      notify(message)
+      return { ok: false, error: message }
+    }
+    const project = projectsRef.current.find(item => item.id === ref.p.id)
+    const stage = project?.stages.find(item => item.id === ref.s.id)
+    const task = stage?.tasks.find(item => item.id === ref.t.id)
+    if (!project || !stage || !task) {
+      const message = '任务已不存在，请刷新后重试'
+      notify(message)
+      return { ok: false, error: message }
+    }
+    if (task.dueDate === date) return { ok: true }
+    const next = { ...task, dueDate: date }
+    const error = taskTimeError(next, {
+      projectStart: project.startDate, projectEnd: project.endDate,
+      stageStart: stage.startDate, stageEnd: stage.endDate,
+    })
+    if (error) {
+      notify(error)
+      return { ok: false, error }
+    }
+    patchTask(project.id, stage.id, task.id, () => next)
+    notify(`截止日期已改为 ${fmt(date)}`)
+    return { ok: true }
+  }
+
+  function scheduleTask(ref: { p: Project; s: Stage; t: Task }, start: string, end: string): { ok: boolean; error?: string } {    if (!start && !end) {
       patchTask(ref.p.id, ref.s.id, ref.t.id, task => {
         const next = { ...task }
         delete next.plannedStart
@@ -2635,6 +2841,17 @@ function App() {
     patchTask(ref.p.id, ref.s.id, ref.t.id, task => ({ ...task, plannedStart: start, plannedEnd: end }))
     notify('任务已加入每日计划')
     return { ok: true }
+  }
+
+  function autoSummarizeReview() {
+    const summary = weeklyReviewSummary(workProjects, today)
+    setReviewForm(current => ({
+      ...current,
+      done: current.done.trim() ? current.done : summary.done,
+      unfinished: current.unfinished.trim() ? current.unfinished : summary.unfinished,
+      next: current.next.trim() ? current.next : summary.next,
+    }))
+    notify('已填入本周汇总，可继续编辑')
   }
 
   function resetReviewForm() {
@@ -2741,8 +2958,8 @@ function App() {
     notify('已将浏览器中的旧复盘迁移到当前账号数据')
   }, [userEmail, cloudLoadStatus])
 
-  const todayTasks = useMemo(() => liveProjects.flatMap(p => p.stages.flatMap(s => s.tasks.map(t => ({ p, s, t })))).filter(x => x.t.status !== 'done' && (x.t.dueDate === today || (x.t.dueDate && x.t.dueDate < today))).slice(0, 5), [liveProjects, today])
-  const upcoming = useMemo(() => liveProjects.flatMap(p => p.stages.flatMap(s => s.tasks.map(t => ({ p, s, t })))).filter(x => x.t.status !== 'done' && x.t.dueDate && x.t.dueDate > today).sort((a,b) => a.t.dueDate.localeCompare(b.t.dueDate)).slice(0, 5), [liveProjects, today])
+  const todayTasks = useMemo(() => liveProjects.flatMap(p => p.stages.flatMap(s => s.tasks.map(t => ({ p, s, t })))).filter(x => x.t.status !== 'done' && (x.t.dueDate === today || (x.t.dueDate && x.t.dueDate < today))), [liveProjects, today])
+  const upcoming = useMemo(() => liveProjects.flatMap(p => p.stages.flatMap(s => s.tasks.map(t => ({ p, s, t })))).filter(x => x.t.status !== 'done' && x.t.dueDate && x.t.dueDate > today).sort((a,b) => a.t.dueDate.localeCompare(b.t.dueDate)), [liveProjects, today])
   const totals = liveProjects.reduce((a,p) => ({ tasks: a.tasks + allTasks(p).length, done: a.done + doneCount(p) }), { tasks: 0, done: 0 })
   const filteredProjects = useMemo(() => {
     const keyword = search.trim().toLowerCase()
@@ -2769,9 +2986,13 @@ function App() {
       .slice(0, 10)
   }, [workProjects, search])
   const reminders = useMemo(() => liveProjects.flatMap(p => p.stages.flatMap(s => s.tasks.map(t => ({ p, s, t }))))
-    .filter(x => x.t.status !== 'done' && x.t.dueDate)
-    .filter(x => x.t.dueDate <= today || x.t.priority === 'high')
-    .sort((a, b) => a.t.dueDate.localeCompare(b.t.dueDate)), [liveProjects, today])
+    .filter(x => x.t.status !== 'done')
+    .filter(x => (x.t.dueDate && x.t.dueDate <= today) || x.t.priority === 'high')
+    .sort((a, b) => {
+      const aDue = a.t.dueDate || '9999-12-31'
+      const bDue = b.t.dueDate || '9999-12-31'
+      return aDue.localeCompare(bDue) || a.t.title.localeCompare(b.t.title, 'zh-CN')
+    }), [liveProjects, today])
   const filteredActiveTasks = useMemo(() => {
     if (!activeProject) return []
     const keyword = search.trim().toLowerCase()
@@ -2896,6 +3117,37 @@ function App() {
     return backupConflictSource(JSON.stringify(list), label, name)
   }
 
+  function replaceLocalProjects(next: Project[], message: string) {
+    const payload = JSON.stringify(next)
+    revRef.current += 1
+    projectsRef.current = next
+    lastObservedRef.current = payload
+    localSnapshotRef.current = payload
+    localTabConflictRef.current = false
+    setLocalTabConflict(null)
+    setProjects(next)
+    const saved = saveProjects(next)
+    setLocalStatus(saved.ok ? 'saved' : 'error')
+    if (!saved.ok) notify(`本地保存失败：${saved.error || '浏览器存储不可用'}`)
+    else notify(message)
+  }
+
+  function resolveLocalTabUseIncoming() {
+    if (!localTabConflict) return
+    replaceLocalProjects(localTabConflict.incoming, '已使用另一标签页的数据')
+  }
+
+  function resolveLocalTabKeepLocal() {
+    if (!localTabConflict) return
+    replaceLocalProjects(projectsRef.current, '已保留本标签页的数据')
+  }
+
+  function resolveLocalTabKeepBoth() {
+    if (!localTabConflict) return
+    const merged = mergeKeepingBoth(null, projectsRef.current, localTabConflict.incoming, uid, '（另一标签页副本）')
+    replaceLocalProjects(merged, '已保留双方数据，冲突项生成副本')
+  }
+
   function resolveKeepLocal() {
     if (!conflict) return
     const remoteRaw = conflict.remoteRaw ?? JSON.stringify(conflict.remote)
@@ -2909,9 +3161,43 @@ function App() {
     notify('已备份云端原始数据；已保留本地修改，正在上传')
   }
 
+  function backupAndDiscardDrafts(local: Project[]): boolean {
+    const userId = userRef.current.id
+    if (!userId) return true
+    const shared = readDraft(userId).draft
+    if (shared && !valuesEqual(shared.projects, local) && !backupProjectList(shared.projects, 'local', '账号草稿')) return false
+    const emergency = readEmergencyDraft(userId, tabIdRef.current).draft
+    if (emergency && !valuesEqual(emergency.projects, local) && !backupProjectList(emergency.projects, 'local', '本标签页草稿')) return false
+    discardLocalCloudDrafts()
+    return true
+  }
+
+  /**
+   * After keeping both sides, the merged result is written to the shared draft.
+   * The pre-merge emergency copy of this tab must not survive: on reload it
+   * carries an older baseVersion and would be mistaken for a fresh conflict.
+   */
+  function discardMergedEmergency(merged: Project[], backedUp: Project[]) {
+    const userId = userRef.current.id
+    if (!userId) return
+    const emergency = readEmergencyDraft(userId, tabIdRef.current).draft
+    if (!emergency) return
+    const shared = readDraft(userId).draft
+    if (!shared || !valuesEqual(shared.projects, merged)) return
+    if (!valuesEqual(emergency.projects, merged) && !valuesEqual(emergency.projects, backedUp)) {
+      if (!backupProjectList(emergency.projects, 'local', '本标签页旧草稿')) return
+    }
+    try {
+      getStorage()?.removeItem(`${CLOUD_EMERGENCY_PREFIX}${userId}:${tabIdRef.current}`)
+    } catch {
+      // ignore
+    }
+  }
+
   function resolveUseCloud() {
     if (!conflict) return
     if (!backupProjectList(conflict.local, 'local', '本地')) return
+    if (!backupAndDiscardDrafts(conflict.local)) return
     const version = conflict.remoteVersion ?? cloudBaseVersionRef.current
     const raw = conflict.remoteRaw ?? JSON.stringify(conflict.remote)
     const guarded = applyTombstonesToProjects(conflict.remote, getPlanMeta(conflict.local))
@@ -2929,8 +3215,11 @@ function App() {
     if (!backupConflictSource(remoteRaw, 'cloud', '云端')) return
     const version = conflict.remoteVersion ?? cloudBaseVersionRef.current
     const merged = mergeKeepingBoth(conflict.base, conflict.local, conflict.remote, uid, `（副本 ${today}）`)
+    const userId = userRef.current.id
+    if (userId) adoptDraftStamp(userId)
     persistAck(version, conflict.remoteUpdatedAt, conflict.remote)
     applyLocalProjects(merged, { baseVersion: version, bumpRev: true, writeDraft: true, status: 'saved' })
+    discardMergedEmergency(merged, conflict.local)
     closeConflictUi()
     queueCloudSave(merged, version, { bumpRev: false })
     notify('已备份双方数据；已保留两份内容并上传')
@@ -3005,6 +3294,7 @@ function App() {
     const merged = mergeKeepingBoth(base, projectsRef.current, tabConflict.other.projects, uid, '（其他标签页副本）')
     adoptDraftStamp(userId)
     applyLocalProjects(merged, { baseVersion: cloudBaseVersionRef.current, bumpRev: true, writeDraft: true, status: 'saved' })
+    discardMergedEmergency(merged, projectsRef.current)
     savePausedRef.current = false
     setTabConflict(null)
     setTabConflictOpen(false)
@@ -3020,12 +3310,27 @@ function App() {
     notify('已暂停云端同步，可点击同步状态重新处理标签页冲突')
   }
 
+  function clearLocalSource(source: LocalSource, userId: string) {
+    if (source.kind === 'draft') {
+      clearDraft(userId)
+    } else if (source.kind === 'emergency') {
+      try {
+        getStorage()?.removeItem(`${CLOUD_EMERGENCY_PREFIX}${userId}:${tabIdRef.current}`)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   async function resolveLocalSource(source: LocalSource) {
     const pending = pendingLoadRef.current
     if (!pending) return
     for (const item of pending.sources) {
       if (item === source) continue
       if (!backupProjectList(item.projects, 'local', `未选择的${item.label}`)) return
+    }
+    for (const item of pending.sources) {
+      if (item !== source) clearLocalSource(item, pending.userId)
     }
     setLocalSourceConflict(null)
     setLocalSourceOpen(false)
@@ -3044,6 +3349,12 @@ function App() {
       merged = mergeKeepingBoth(pending.ack?.projects ?? null, merged, source.projects, uid, `（${source.label}副本）`)
     }
     const combined: LocalSource = { kind: 'draft', label: '合并后的本地数据', projects: merged }
+    clearDraft(pending.userId)
+    try {
+      getStorage()?.removeItem(`${CLOUD_EMERGENCY_PREFIX}${pending.userId}:${tabIdRef.current}`)
+    } catch {
+      // ignore
+    }
     setLocalSourceConflict(null)
     setLocalSourceOpen(false)
     pendingLoadRef.current = null
@@ -3079,17 +3390,18 @@ function App() {
       </div>
     </aside>
     <main className="main-area">
-      <header className="topbar">{secondaryPage ? <button type="button" className="icon-btn mobile-back-btn" onClick={goBack} aria-label="返回上一级"><ChevronLeft size={21}/></button> : <div className="mobile-topbar-brand" aria-hidden="true"><Target size={18}/></div>}<div className="breadcrumb">工作空间 <ChevronRight size={14}/> <b>{PAGE_TITLES[page]}</b></div><div className="top-actions"><button type="button" className="primary-btn small topbar-create" onClick={()=>setShowProjectModal(true)}><Plus size={15}/><span>新建项目</span></button><div className="global-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={typeof window !== 'undefined' && window.innerWidth <= 767 ? '搜索项目或任务' : '搜索项目、任务或标签'} aria-label="全局搜索"/>{search && <button type="button" className="search-clear" aria-label="清除搜索" onClick={()=>setSearch('')}><X size={13}/></button>}{search.trim() && <div className="search-results">{filteredProjects.slice(0,4).map(p=><button key={p.id} onClick={()=>{setActiveProjectId(p.id);setPage('projects');setSearch('')}}><FolderKanban size={14}/><span>{p.title}</span><small>项目</small></button>)}{searchStages.map(x=><button key={`${x.p.id}-${x.s.id}`} onClick={()=>openStageSearchResult(x.p,x.s)}><Layers size={14}/><span>{x.s.title}</span><small>{x.p.title} · 阶段</small></button>)}{searchTasks.map(x=><button key={`${x.p.id}-${x.t.id}`} onClick={()=>{setActiveProjectId(x.p.id);setPage('projects');setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id});setSearch('')}}><ListTodo size={14}/><span>{x.t.title}</span><small>{x.p.title}</small></button>)}{filteredProjects.length === 0 && searchStages.length === 0 && searchTasks.length === 0 && <p className="search-empty">没有匹配结果</p>}</div>}</div><button type="button" className={`icon-btn focus-btn ${activeTimer || activePomodoro ? 'active' : ''}`} onClick={()=>setFocusPanelOpen(true)} title="计时与专注" aria-label="打开计时与专注">{activeTimer||activePomodoro ? <span className="focus-mini-time">{activeTimer ? formatDuration(timerSeconds) : formatDuration(pomodoroRemaining)}</span> : <Timer size={18}/>}</button><button type="button" className={`sync-status ${syncBusy ? 'busy' : ''} ${syncClickable ? 'clickable' : ''} ${syncError ? 'error' : ''}`} onClick={syncClickable ? handleSyncRetry : undefined} title={syncClickable ? '点击重试同步' : syncLabelText}><span className="sync-dot"/><span className="sync-label">{syncLabelText}</span></button><button className="icon-btn bell-btn" title="提醒" aria-label="查看提醒" onClick={()=>setNotificationsOpen(v=>!v)}><Bell size={18}/>{reminders.length>0&&<span className="bell-badge">{reminders.length>9?'9+':reminders.length}</span>}</button>{notificationsOpen && <div className="notification-panel"><div className="notification-head"><b>提醒</b><button className="text-btn" onClick={()=>setNotificationsOpen(false)}>关闭</button></div><p className="notification-summary">今天 {todayTasks.length} 项到期或逾期，另有 {upcoming.length} 项即将到期。</p>{reminders.slice(0,8).map(x=><button className="notification-item" key={`${x.p.id}-${x.t.id}`} onClick={()=>{setNotificationsOpen(false);setActiveProjectId(x.p.id);setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id})}}><BellRing size={14}/><span><b>{x.t.title}</b><small>{x.p.title} · {fmt(x.t.dueDate)}{x.t.dueDate<today?' · 已逾期':''}</small></span></button>)}{reminders.length===0&&<p className="search-empty">暂无需要提醒的任务</p>}</div>}<div className="avatar" title={userEmail||'本地体验模式'}>{userEmail ? userEmail[0].toUpperCase() : 'P'}</div></div></header>
+      <header className="topbar">{secondaryPage ? <button type="button" className="icon-btn mobile-back-btn" onClick={goBack} aria-label="返回上一级"><ChevronLeft size={21}/></button> : <div className="mobile-topbar-brand" aria-hidden="true"><Target size={18}/></div>}<div className="breadcrumb">工作空间 <ChevronRight size={14}/> <b>{PAGE_TITLES[page]}</b></div><div className="top-actions"><button type="button" className="primary-btn small topbar-create" onClick={()=>setShowProjectModal(true)}><Plus size={15}/><span>新建项目</span></button><div className="global-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={typeof window !== 'undefined' && window.innerWidth <= 767 ? '搜索项目或任务' : '搜索项目、任务或标签'} aria-label="全局搜索"/>{search && <button type="button" className="search-clear" aria-label="清除搜索" onClick={()=>setSearch('')}><X size={13}/></button>}{search.trim() && <div className="search-results">{filteredProjects.slice(0,4).map(p=><button key={p.id} onClick={()=>{setActiveProjectId(p.id);setPage('projects');setSearch('')}}><FolderKanban size={14}/><span>{p.title}</span><small>项目</small></button>)}{searchStages.map(x=><button key={`${x.p.id}-${x.s.id}`} onClick={()=>openStageSearchResult(x.p,x.s)}><Layers size={14}/><span>{x.s.title}</span><small>{x.p.title} · 阶段</small></button>)}{searchTasks.map(x=><button key={`${x.p.id}-${x.t.id}`} onClick={()=>{setActiveProjectId(x.p.id);setPage('projects');setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id});setSearch('')}}><ListTodo size={14}/><span>{x.t.title}</span><small>{x.p.title}</small></button>)}{filteredProjects.length === 0 && searchStages.length === 0 && searchTasks.length === 0 && <p className="search-empty">没有匹配结果</p>}</div>}</div><button type="button" className={`icon-btn focus-btn ${activeTimer || activePomodoro ? 'active' : ''}`} onClick={()=>setFocusPanelOpen(true)} title="计时与专注" aria-label="打开计时与专注">{activeTimer||activePomodoro ? <span className="focus-mini-time">{activeTimer ? formatDuration(timerSeconds) : formatDuration(pomodoroRemaining)}</span> : <Timer size={18}/>}</button><button type="button" className={`sync-status ${syncBusy ? 'busy' : ''} ${syncClickable ? 'clickable' : ''} ${syncError ? 'error' : ''}`} onClick={syncClickable ? handleSyncRetry : undefined} title={syncClickable ? '点击重试同步' : syncLabelText}><span className="sync-dot"/><span className="sync-label">{syncLabelText}</span></button><button className="icon-btn bell-btn" title="提醒" aria-label="查看提醒" onClick={()=>setNotificationsOpen(v=>!v)}><Bell size={18}/>{reminders.length>0&&<span className="bell-badge">{reminders.length>9?'9+':reminders.length}</span>}</button>{notificationsOpen && <div className="notification-panel"><div className="notification-head"><b>提醒</b><button className="text-btn" onClick={()=>setNotificationsOpen(false)}>关闭</button></div><p className="notification-summary">今天 {todayTasks.length} 项到期或逾期，另有 {upcoming.length} 项即将到期。</p>{reminders.slice(0,8).map(x=><button className="notification-item" key={`${x.p.id}-${x.t.id}`} onClick={()=>{setNotificationsOpen(false);setActiveProjectId(x.p.id);setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id})}}><BellRing size={14}/><span><b>{x.t.title}</b><small>{x.p.title} · {x.t.dueDate ? fmt(x.t.dueDate) : '无截止日期'}{x.t.dueDate && x.t.dueDate<today?' · 已逾期':''}</small></span></button>)}{reminders.length===0&&<p className="search-empty">暂无需要提醒的任务</p>}</div>}<div className="avatar" title={userEmail||'本地体验模式'}>{userEmail ? userEmail[0].toUpperCase() : 'P'}</div></div></header>
       <div className="content-wrap">
+        {backupReminder && <section className="panel backup-reminder"><div><b>{backupReminder.days === null ? '还没有导出过备份' : `距上次备份已 ${backupReminder.days} 天`}</b><small>建议导出 JSON 备份，避免浏览器数据被清理后丢失。</small></div><div className="backup-reminder-actions"><button type="button" className="primary-btn small" onClick={exportData}>导出备份</button><button type="button" className="text-btn" onClick={()=>{dismissBackupReminder(today);setBackupReminder(null)}}>稍后提醒</button></div></section>}
         {page === 'home' && <HomePage today={today} liveProjects={liveProjects} sortedLiveProjects={sortedLiveProjects} totals={totals} todayTasks={todayTasks} upcoming={upcoming} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onSeeAll={()=>setPage('project-list')} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} onDoneTask={ref=>patchTask(ref.p.id,ref.s.id,ref.t.id,t=>applyTaskStatus(t,'done'))} onDuplicate={duplicateDemo} onPin={togglePinned} onEditProject={setEditingProject} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onSeeToday={()=>setPage('today')}/>}
         {page === 'project-list' && <ProjectListPage projects={workProjects} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onEditProject={setEditingProject} onDuplicate={duplicateDemo} onPin={togglePinned} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)}/>}
         {page === 'projects' && <ProjectPage activeProject={activeProject} workProjects={workProjects} displayStages={displayStages} filteredActiveTasks={filteredActiveTasks} projectView={projectView} taskFilter={taskFilter} expandedStages={expandedStages} today={today} onNewProject={()=>setShowProjectModal(true)} onBack={()=>setPage('project-list')} onEditProject={setEditingProject} onAddStage={()=>{if(activeProject)setShowStageModal({projectId:activeProject.id})}} onPin={togglePinned} onStatusChange={status=>{if(!activeProject)return;if(status==='archived')archiveProject(activeProject,true);else setProjectStatus(activeProject.id,status)}} onSaveTemplate={saveAsTemplate} onDuplicate={duplicateDemo} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onViewChange={setProjectView} onFilterChange={setTaskFilter} onToggleStage={toggleStage} onEditStage={stage=>{if(activeProject)setShowStageModal({projectId:activeProject.id,stage})}} onDeleteStage={stageId=>{if(activeProject)removeStage(activeProject.id,stageId)}} onMoveStage={(stageId,direction)=>{if(activeProject)reorderStage(activeProject.id,stageId,direction)}} onReorderStage={(draggedId,targetId,after)=>{if(activeProject)reorderStageTo(activeProject.id,draggedId,targetId,after)}} onReorderTask={(stageId,draggedId,targetId,after)=>{if(activeProject)reorderTaskTo(activeProject.id,stageId,draggedId,targetId,after)}} onMoveTask={(stageId,taskId,direction)=>{if(activeProject)moveTask(activeProject.id,stageId,taskId,direction)}} onToggleStageDone={stage=>{const original=activeProject?.stages.find(item=>item.id===stage.id);if(original&&activeProject)toggleStageDone(activeProject.id,original)}} onAddTask={stageId=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId})}} onOpenTask={(stageId,taskId)=>{if(activeProject)setSelectedTask({projectId:activeProject.id,stageId,taskId})}} onEditTask={(stage,task)=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId:stage.id,task})}} onDeleteTask={(stage,task)=>{if(activeProject)deleteTask(activeProject.id,stage.id,task.id)}} onTaskStatus={(stage,task,status)=>{if(activeProject)patchTask(activeProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))}} onSelectProject={setActiveProjectId}/>}
-        {page === 'calendar' && <CalendarPage projects={liveProjects} today={today} view={calendarView} cursor={calendarCursor} selected={calendarSelected} onViewChange={setCalendarView} onCursorChange={setCalendarCursor} onSelectedChange={setCalendarSelected} onOpen={(p,s,t)=>{setActiveProjectId(p.id);setSelectedTask({projectId:p.id,stageId:s.id,taskId:t.id})}}/>}
+        {page === 'calendar' && <CalendarPage projects={liveProjects} today={today} view={calendarView} cursor={calendarCursor} selected={calendarSelected} onViewChange={setCalendarView} onCursorChange={setCalendarCursor} onSelectedChange={setCalendarSelected} onReschedule={(p,s,t,date)=>rescheduleTaskDueDate({p,s,t},date)} onOpen={(p,s,t)=>{setActiveProjectId(p.id);setSelectedTask({projectId:p.id,stageId:s.id,taskId:t.id})}}/>}
         {page === 'schedule' && <SchedulePage projects={liveProjects} today={today} date={scheduleDate} onDateChange={setScheduleDate} onSchedule={scheduleTask} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}}/>}
         {page === 'checkin' && <CheckinPage tasks={planMeta.checkinTasks} records={planMeta.checkinRecords} today={today} onSave={saveCheckinTask} onDeleteTask={deleteCheckinTask} onCheckIn={checkIn} onDeleteRecord={deleteCheckinRecord}/>}
         {page === 'more' && <MobileMorePage userEmail={userEmail} onNavigate={setPage} onLogin={()=>setAuthOpen(true)} onLogout={signOut}/>}
         {page === 'templates' && (templateEditorProject ? <TemplateEditorPage template={templateEditorProject} draftMode={Boolean(templateDraft)} expandedStages={expandedStages} onBack={discardTemplateDraft} onSaveDraft={saveTemplateDraft} onEditInfo={()=>setEditingProject(templateEditorProject)} onApply={()=>instantiateTemplate(templateEditorProject)} onAddStage={()=>setShowStageModal({projectId:templateEditorProject.id})} onToggleStage={toggleStage} onEditStage={stage=>setShowStageModal({projectId:templateEditorProject.id,stage})} onDeleteStage={stageId=>removeStage(templateEditorProject.id,stageId)} onMoveStage={(stageId,direction)=>reorderStage(templateEditorProject.id,stageId,direction)} onReorderStage={(draggedId,targetId,after)=>reorderStageTo(templateEditorProject.id,draggedId,targetId,after)} onReorderTask={(stageId,draggedId,targetId,after)=>reorderTaskTo(templateEditorProject.id,stageId,draggedId,targetId,after)} onMoveTask={(stageId,taskId,direction)=>moveTask(templateEditorProject.id,stageId,taskId,direction)} onToggleStageDone={stage=>toggleStageDone(templateEditorProject.id,stage)} onAddTask={stageId=>setShowTaskModal({projectId:templateEditorProject.id,stageId})} onOpenTask={(stageId,taskId)=>{const stage=templateEditorProject.stages.find(item=>item.id===stageId);const task=stage?.tasks.find(item=>item.id===taskId);if(stage&&task)setShowTaskModal({projectId:templateEditorProject.id,stageId,task})}} onEditTask={(stage,task)=>setShowTaskModal({projectId:templateEditorProject.id,stageId:stage.id,task})} onDeleteTask={(stage,task)=>deleteTask(templateEditorProject.id,stage.id,task.id)} onTaskStatus={(stage,task,status)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))}/> : <TemplatesPage templates={templates} builtIns={builtInTemplates} onNewTemplate={createBlankTemplate} onApply={instantiateTemplate} onEditTemplate={template=>setEditingTemplateId(template.id)} onEditCopy={startTemplateDraft} onDelete={removeTemplate} onBack={()=>setPage('projects')}/>)}
-        {page === 'stats' && <StatsPage projects={liveProjects} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onOpenHistory={()=>setPage('reviews')}/>}
+        {page === 'stats' && <StatsPage projects={liveProjects} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
         {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
         {page === 'data-management' && <DataManagementPage projects={projects} planMeta={planMeta} protectedKeys={protectedStorageKeys} userEmail={userEmail} cloudSession={cloudSession} offline={offline} syncLabel={syncLabelText} pending={cloudSession ? draftUnsynced : false} onBack={()=>setPage('settings')} onRestoreProject={project=>archiveProject(project,false)} onPermanentDeleteProject={permanentlyDeleteArchivedProject} onCleanup={cleanupHistory} onExportJson={(value,filename)=>downloadJson(value,filename)} onExportStorageKey={exportStorageKey} onDeleteStorageKey={deleteStorageKey} onRestoreStorageKey={restoreStorageKey}/>}
@@ -3098,7 +3410,7 @@ function App() {
       <footer className="footer"><span>PlanFlow · 把计划变成进度</span><span>{supabase ? (userEmail ? '云端数据空间' : '尚未登录') : '本地体验版'} · v1.0</span></footer>
     </main>
 
-    {selected && <TaskDrawer project={selected.project} stage={selected.stage} task={selected.task} onClose={()=>setSelectedTask(null)} onToggleSubtask={(id,done)=>toggleSubtask(selected.project.id,selected.stage.id,selected.task.id,id,done)} onStatus={status=>patchTask(selected.project.id,selected.stage.id,selected.task.id,t=>applyTaskStatus(t,status))} onAddNote={addNote} onAddSubtask={addSubtask} onDeleteSubtask={deleteSubtask} onEditSubtask={editSubtask} onMoveSubtask={moveSubtask} onDeleteNote={deleteNote} onEditNote={editNote} onEdit={()=>{setShowTaskModal({projectId:selected.project.id,stageId:selected.stage.id,task:selected.task});setSelectedTask(null)}} onDelete={()=>deleteTask(selected.project.id,selected.stage.id,selected.task.id)} activeTimer={activeTimer} timerSeconds={activeTimer?.taskId===selected.task.id?timerSeconds:0} timeEntries={planMeta.timeEntries} onTimerStart={()=>startTimer(selected)} onTimerPause={pauseTimer} onTimerResume={resumeTimer} onTimerFinish={finishTimer} onFocusStart={()=>startPomodoro(selected.task)} onDeleteTimeEntry={deleteTimeEntry}/>}
+    {selected && <TaskDrawer project={selected.project} stage={selected.stage} task={selected.task} onClose={()=>setSelectedTask(null)} onToggleSubtask={(id,done)=>toggleSubtask(selected.project.id,selected.stage.id,selected.task.id,id,done)} onStatus={status=>patchTask(selected.project.id,selected.stage.id,selected.task.id,t=>applyTaskStatus(t,status))} onAddNote={addNote} onAddSubtask={addSubtask} onDeleteSubtask={deleteSubtask} onEditSubtask={editSubtask} onMoveSubtask={moveSubtask} onDeleteNote={deleteNote} onEditNote={editNote} onEdit={()=>{setShowTaskModal({projectId:selected.project.id,stageId:selected.stage.id,task:selected.task});setSelectedTask(null)}} onDelete={()=>deleteTask(selected.project.id,selected.stage.id,selected.task.id)} activeTimer={activeTimer} timerSeconds={activeTimer?.taskId===selected.task.id?timerSeconds:0} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} onTimerStart={()=>startTimer(selected)} onTimerPause={pauseTimer} onTimerResume={resumeTimer} onTimerFinish={finishTimer} onFocusStart={()=>startPomodoro(selected.task)} onDeleteTimeEntry={deleteTimeEntry} onDeleteFocusSession={deleteFocusSession}/>}
     {showProjectModal && <ProjectModal templateOptions={templateProjectOptions} categories={projectCategories} onClose={()=>setShowProjectModal(false)} onSubmit={createProject}/>}
     {editingProject && <ProjectModal project={editingProject} categories={projectCategories} onClose={()=>setEditingProject(null)} onSubmit={saveProject}/>}
     {showTaskModal && (()=>{const p=templateDraft?.draft.id===showTaskModal.projectId?templateDraft.draft:projects.find(item=>item.id===showTaskModal.projectId);const stage=p?.stages.find(item=>item.id===showTaskModal.stageId);return <TaskModal task={showTaskModal.task} tagOptions={tagOptions} manualActualHours={showTaskModal.task ? manualActualHours(showTaskModal.task, planMeta.timeEntries) : 0} dateBounds={p&&stage?{projectStart:p.startDate,projectEnd:p.endDate,stageStart:stage.startDate,stageEnd:stage.endDate}:undefined} onClose={()=>setShowTaskModal(null)} onSubmit={saveTask}/>})()}
@@ -3106,10 +3418,12 @@ function App() {
     {showStageModal && (()=>{const p=templateDraft?.draft.id===showStageModal.projectId?templateDraft.draft:projects.find(item=>item.id===showStageModal.projectId);return <StageModal stage={showStageModal.stage} bounds={p?{projectStart:p.startDate,projectEnd:p.endDate}:undefined} onClose={()=>setShowStageModal(null)} onSubmit={saveStage}/>})()}
     {confirmDialog && <ConfirmDialog title={confirmDialog.title} message={confirmDialog.message} confirmLabel={confirmDialog.confirmLabel} danger={confirmDialog.danger} onClose={()=>setConfirmDialog(null)} onConfirm={()=>{const action=confirmDialog.onConfirm;setConfirmDialog(null);void action()}}/>}
     {authOpen && <Modal title="登录 PlanFlow" onClose={()=>setAuthOpen(false)}><form className="form-stack" onSubmit={signIn}><p className="form-hint">使用 Supabase 账号在不同设备间同步你的项目。</p><label>邮箱<input type="email" value={authEmail} onChange={e=>setAuthEmail(e.target.value)} required placeholder="name@example.com"/></label><label>密码<input type="password" value={authPassword} onChange={e=>setAuthPassword(e.target.value)} required minLength={6} placeholder="至少 6 位"/></label><div className="modal-actions"><button type="button" className="secondary-btn" onClick={signUp}>注册账号</button><button className="primary-btn" type="submit"><LogIn size={15}/> 登录</button></div></form></Modal>}
+    {localTabConflict && <Modal title="另一标签页修改了数据" onClose={resolveLocalTabKeepLocal}><div className="form-stack"><p className="form-hint">检测到另一个标签页写入了不同的本地数据。本标签页已暂停自动保存；关闭窗口将保留本标签页数据。</p><div className="criteria-box">本标签页：{projectStats(projects).projects} 个项目 · {projectStats(projects).stages} 个阶段 · {projectStats(projects).tasks} 个任务<br/>另一标签页：{projectStats(localTabConflict.incoming).projects} 个项目 · {projectStats(localTabConflict.incoming).stages} 个阶段 · {projectStats(localTabConflict.incoming).tasks} 个任务</div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={resolveLocalTabUseIncoming}>使用另一标签页</button><button type="button" className="secondary-btn" onClick={resolveLocalTabKeepBoth}>保留双方</button><button type="button" className="primary-btn" onClick={resolveLocalTabKeepLocal}>保留本标签页</button></div></div></Modal>}
     {conflict && conflictOpen && <Modal title="检测到同步冲突" onClose={dismissConflict}><div className="form-stack"><p className="form-hint">{conflict.reason === 'load' ? '云端已有数据，本地也存在未同步的数据。' : conflict.reason === 'save' ? '保存时发现云端已被其他设备更新。' : '收到云端更新，与本地修改重叠。'}请选择保留方式；继续前会自动备份将被放弃的数据。</p><div className="criteria-box">{conflict.remoteLabel}：{projectStats(conflict.remote).projects} 个项目 · {projectStats(conflict.remote).stages} 个阶段 · {projectStats(conflict.remote).tasks} 个任务{conflict.remoteVersion !== null && <> · 版本 {conflict.remoteVersion}</>}<br/>本地：{projectStats(conflict.local).projects} 个项目 · {projectStats(conflict.local).stages} 个阶段 · {projectStats(conflict.local).tasks} 个任务</div>{conflict.conflicts.length > 0 && <div className="conflict-warning">重叠项目：{conflict.conflicts.map(c => conflict.local.find(p => p.id === c.id)?.title || conflict.remote.find(p => p.id === c.id)?.title || c.id).join('、')}。选择「保留双方」会为重叠项目生成副本。</div>}{conflictConfirm ? <><div className="conflict-warning">使用云端数据将丢弃本地未保存的修改（含未同步内容），且无法从本地恢复。确定继续吗？</div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>setConflictConfirm(false)}>取消</button><button type="button" className="danger-btn" onClick={resolveUseCloud}>确认使用云端数据（丢弃本地修改）</button></div></> : <div className="modal-actions"><button type="button" className="secondary-btn" onClick={dismissConflict}>稍后处理</button><button type="button" className="secondary-btn" onClick={()=>setConflictConfirm(true)}>使用云端数据</button><button type="button" className="secondary-btn" onClick={resolveKeepBoth}>保留双方</button><button type="button" className="primary-btn" onClick={resolveKeepLocal}>保留本地修改</button></div>}</div></Modal>}
     {tabConflict && tabConflictOpen && <Modal title="另一标签页也在修改" onClose={dismissTabConflict}><div className="form-stack"><p className="form-hint">检测到另一个标签页写入了不同的草稿，本标签页已暂停自动同步。继续前会自动备份将被放弃的数据。</p><div className="criteria-box">本标签页：{projectStats(tabConflict.localProjects).projects} 个项目 · {projectStats(tabConflict.localProjects).tasks} 个任务<br/>另一标签页：{projectStats(tabConflict.other.projects).projects} 个项目 · {projectStats(tabConflict.other.projects).tasks} 个任务</div>{tabConflictConfirm ? <><div className="conflict-warning">使用另一标签页的数据会丢弃本标签页当前修改。确定继续吗？</div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>setTabConflictConfirm(false)}>取消</button><button type="button" className="danger-btn" onClick={resolveTabUseOther}>确认使用另一标签页数据</button></div></> : <div className="modal-actions"><button type="button" className="secondary-btn" onClick={dismissTabConflict}>稍后处理</button><button type="button" className="secondary-btn" onClick={()=>setTabConflictConfirm(true)}>使用另一标签页</button><button type="button" className="secondary-btn" onClick={resolveTabKeepBoth}>保留双方</button><button type="button" className="primary-btn" onClick={resolveTabKeepLocal}>保留本标签页</button></div>}</div></Modal>}
     {localSourceConflict && localSourceOpen && <Modal title="发现多份未同步数据" onClose={dismissLocalSource}><div className="form-stack"><p className="form-hint">本机存在多份来源不同的数据。请选择要继续使用的一份，其他来源会先备份；也可以合并全部。</p>{localSourceConflict.sources.map((source, index) => <div className="criteria-box" key={`${source.kind}-${index}`}><b>{source.label}</b><br/>{projectStats(source.projects).projects} 个项目 · {projectStats(source.projects).stages} 个阶段 · {projectStats(source.projects).tasks} 个任务<div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>void resolveLocalSource(source)}>使用此数据</button></div></div>)}<div className="modal-actions"><button type="button" className="secondary-btn" onClick={dismissLocalSource}>稍后处理</button>{localSourceConflict.sources.length > 1 && <button type="button" className="primary-btn" onClick={()=>void mergeLocalSources()}>合并全部并继续</button>}</div></div></Modal>}
     {pendingImport && <Modal title="确认导入数据" onClose={cancelImport}><div className="form-stack"><p className="form-hint">导入将覆盖当前全部项目和任务。确认前会自动备份当前数据；任一备份失败都会取消导入。</p><div className="criteria-box">将导入：{pendingImport.stats.projects} 个项目 · {pendingImport.stats.stages} 个阶段 · {pendingImport.stats.tasks} 个任务</div>{pendingImport.report.changed && <div className="conflict-warning">数据校验：补全 {pendingImport.report.repaired} 处，忽略 {pendingImport.report.dropped} 条无效条目。原始文件建议保留。</div>}{pendingImport.dateIssues && pendingImport.dateIssues.length > 0 && <div className="conflict-warning">检测到 {pendingImport.dateIssues.length} 处日期范围异常；导入会保留原值，请在项目中修正：{pendingImport.dateIssues.slice(0, 4).join('；')}{pendingImport.dateIssues.length > 4 ? '…' : ''}</div>}<div className="modal-actions"><button type="button" className="secondary-btn" onClick={cancelImport}>取消</button><button type="button" className="primary-btn" onClick={confirmImport}><Check size={15}/> 确认导入</button></div></div></Modal>}
+    {swUpdateReady && <div className="update-banner" role="status"><span>新版本已就绪，刷新后生效</span><button type="button" className="primary-btn small" onClick={()=>void applyServiceWorkerUpdate()}>立即更新</button><button type="button" className="text-btn" onClick={()=>setSwUpdateReady(false)}>稍后</button></div>}
     {toast && <div className="toast"><CheckCircle2 size={17}/>{toast}</div>}
     {!secondaryPage && <nav className="mobile-bottom-nav" aria-label="手机端主导航"><button data-page="home" className={page==='home'?'active':''} onClick={()=>setPage('home')}><LayoutDashboard size={18}/><span>首页</span></button><button data-page="projects" className={page==='project-list'||page==='projects'?'active':''} onClick={()=>setPage('project-list')}><FolderKanban size={18}/><span>项目</span></button><button data-page="calendar" className={page==='calendar'?'active':''} onClick={()=>setPage('calendar')}><CalendarDays size={18}/><span>日历</span></button><button data-page="checkin" className={page==='checkin'?'active':''} onClick={()=>setPage('checkin')}><CalendarCheck size={18}/><span>打卡</span></button><button data-page="more" className={page==='more'?'active':''} onClick={()=>setPage('more')}><UserRound size={18}/><span>我的</span></button></nav>}
   </div>

@@ -1,6 +1,6 @@
-# PWA Web Push 技术方案（本轮不实现）
+# PWA Web Push 技术方案（已确认启动，尚未实施）
 
-> 状态（2026-12-04）：未实施。它属于产品功能决策，不是 P2 Sidecar；是否启动由真实使用验收和 [`docs/technical-roadmap.md`](technical-roadmap.md) 的阶段计划决定。
+> 状态（2026-12-05）：**已确认启动，独立轨道，尚未实施**。它不属于 P2 Sidecar，也不属于 AI 阶段；与 [`docs/technical-roadmap.md`](technical-roadmap.md) 的阶段 3/4 并行推进。
 
 本方案只做规划，本轮不生成 VAPID 密钥、不创建订阅表、不部署 Edge Function、不执行 SQL。
 

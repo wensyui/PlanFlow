@@ -41,6 +41,10 @@ try {
     path.join(root, 'src', 'lib', 'restoreCopy.ts'),
     path.join(root, 'src', 'lib', 'pomodoro.ts'),
     path.join(root, 'src', 'lib', 'navigation.ts'),
+    path.join(root, 'src', 'lib', 'template.ts'),
+    path.join(root, 'src', 'lib', 'focusCredit.ts'),
+    path.join(root, 'src', 'lib', 'backupReminder.ts'),
+    path.join(root, 'src', 'lib', 'account.ts'),
     '--outDir', outDir,
     '--module', 'commonjs',
     '--target', 'es2020',
@@ -79,7 +83,7 @@ try {
   const { resolveActiveTimers } = require(path.join(outDir, 'lib', 'timer.js'))
   const { projectDateError, stageDateError, validateProjectDateRanges } = require(path.join(outDir, 'lib', 'validation.js'))
   const { formatHours, manualActualHours, timedHours, totalActualHours } = require(path.join(outDir, 'lib', 'actualHours.js'))
-  const { weekStartOf } = require(path.join(outDir, 'lib', 'reviews.js'))
+  const { weekStartOf, weeklyReviewSummary } = require(path.join(outDir, 'lib', 'reviews.js'))
   const { clearMetaTaskRefs, defaultPlanMeta, getPlanMeta, upsertPlanMeta, migrateLegacyReviews } = require(path.join(outDir, 'lib', 'meta.js'))
   const { analyzeProjects, analyzeLocalStorage, readStorageEstimate, describeStorageEntry, formatBytes, sizeLevel, utf8Bytes, SIZE_NOTICE_BYTES, SIZE_WARNING_BYTES, SIZE_DANGER_BYTES } = require(path.join(outDir, 'lib', 'storageStats.js'))
   const { applyCleanup, previewCleanup } = require(path.join(outDir, 'lib', 'dataCleanup.js'))
@@ -88,6 +92,10 @@ try {
   const { parseStoredProjects } = require(path.join(outDir, 'lib', 'restoreCopy.js'))
   const { createActivePomodoro, nextPhase, normalizePomodoroSettings, phaseMinutes, upcomingPhase } = require(path.join(outDir, 'lib', 'pomodoro.js'))
   const { PAGE_PARENTS, PAGE_TITLES, isSecondaryPage, normalizePage, pageFromHash } = require(path.join(outDir, 'lib', 'navigation.js'))
+  const { buildProjectFromTemplate } = require(path.join(outDir, 'lib', 'template.js'))
+  const { activeFocusSeconds, applyFocusSession, removeFocusSession } = require(path.join(outDir, 'lib', 'focusCredit.js'))
+  const { backupDaysSince, shouldShowBackupReminder } = require(path.join(outDir, 'lib', 'backupReminder.js'))
+  const { isDirectAccountSwitch, isInteractiveInitialLogin } = require(path.join(outDir, 'lib', 'account.js'))
   const demo = () => JSON.parse(JSON.stringify(demoProjects))
   const metaProject = meta => ({
     id: '__planflow_meta__', title: 'PlanFlow 计划数据', description: '', category: '系统', color: '#6d75df',
@@ -464,7 +472,8 @@ try {
       assert.equal(timedHours([entry], 'task'), 1)
       assert.equal(manualActualHours({ id: 'task', actualHours: 3 }, [entry]), 2)
       assert.equal(manualActualHours({ id: 'task', actualHours: 3, manualActualHours: 1 }, [entry]), 1)
-      assert.equal(totalActualHours(1, 1), 2)
+      assert.equal(manualActualHours({ id: 'task', actualHours: 2, focusSeconds: 1800 }, []), 1.5)
+      assert.equal(totalActualHours(1, 1, 1800), 2.5)
     }],
     ['check-in date rule stores local date plus timezone audit fields', () => {
       const result = normalizeProjects([demo()[0], { id: '__planflow_meta__', title: 'meta', description: '', category: '系统', color: '#6d75df', priority: 'low', status: 'archived', startDate: '', endDate: '', stages: [], isSystem: true, planflowMeta: { ...defaultPlanMeta(), checkinTasks: [{ id: 'c', title: '阅读', description: '', startDate: '', endDate: '', createdAt: '2026-12-01T00:00:00Z' }], checkinRecords: [{ id: 'r', taskId: 'c', date: '2026-12-03', checkedAt: '2026-12-03T15:30:00Z', timezoneOffsetMinutes: 480, timeZone: 'Asia/Shanghai' }] } }])
@@ -476,11 +485,16 @@ try {
     ['deleting a task clears its active timer and pomodoro but keeps history', () => {
       const activeTimer = { projectId: 'p1', stageId: 's1', taskId: 't1', startedAt: '2026-12-03T08:00:00.000Z', runningSince: '2026-12-03T08:00:00.000Z', accumulatedSeconds: 0 }
       const activePomodoro = { mode: 'focus', taskId: 't1', startedAt: '2026-12-03T08:00:00.000Z', endsAt: null, remainingSeconds: 600, deviceId: 'd1' }
-      const meta = { ...defaultPlanMeta(), activeTimer, activePomodoro, timeEntries: [{ id: 'e1', projectId: 'p1', stageId: 's1', taskId: 't1', startedAt: '2026-12-03T07:00:00.000Z', endedAt: '2026-12-03T07:30:00.000Z', seconds: 1800 }] }
+      const meta = { ...defaultPlanMeta(), activeTimer, activePomodoro, timeEntries: [{ id: 'e1', projectId: 'p1', stageId: 's1', taskId: 't1', startedAt: '2026-12-03T07:00:00.000Z', endedAt: '2026-12-03T07:30:00.000Z', seconds: 1800 }], focusSessions: [{ id: 'f1', taskId: 't1', projectId: 'p1', stageId: 's1', mode: 'focus', startedAt: '2026-12-03T08:00:00.000Z', endedAt: '2026-12-03T08:25:00.000Z', minutes: 25, seconds: 1500, creditedSeconds: 1500, completed: true, taskTitle: '历史任务' }] }
       const cleared = clearMetaTaskRefs(meta, new Set(['t1']))
       assert.equal(cleared.activeTimer, null)
       assert.equal(cleared.activePomodoro, null)
       assert.equal(cleared.timeEntries[0].id, 'e1')
+      assert.equal(cleared.focusSessions.length, 1)
+      assert.equal(cleared.focusSessions[0].taskId, undefined)
+      assert.equal(cleared.focusSessions[0].projectId, undefined)
+      assert.equal(cleared.focusSessions[0].stageId, undefined)
+      assert.equal(cleared.focusSessions[0].taskTitle, '历史任务')
       assert.equal(clearMetaTaskRefs(meta, new Set(['other'])), meta)
     }],
     ['legacy reviews migrate once without deleting older records', () => {
@@ -957,6 +971,113 @@ try {
       const entries = [{ id: 'e1', taskId: 't1', projectId: 'p1', stageId: 's1', startedAt: '2026-12-04T09:00:00.000Z', endedAt: '2026-12-04T09:00:36.000Z', seconds: 36 }]
       assert.equal(formatHours(timedHours(entries, 't1')), '0.01')
       assert.equal(formatHours(totalActualHours(0, timedHours(entries, 't1'))), '0.01')
+    }],
+    ['template application resets nested completion, hours and nested ids', () => {
+      const nested = { id: 'sub-old', title: '父项', done: true, children: [{ id: 'sub-child-old', title: '子项', done: true, children: [{ id: 'sub-grand-old', title: '孙项', done: true }] }] }
+      const project = {
+        id: 'tmpl-old', title: '毕业设计模板', description: '', category: '模板', color: '#6d75df', priority: 'high', status: 'active', startDate: '2026-01-01', endDate: '2026-12-31', isTemplate: true,
+        stages: [{ id: 'stage-old', title: '阶段', description: '', startDate: '2026-01-01', endDate: '2026-12-31', tasks: [{
+          id: 'task-old', title: '任务', description: '', status: 'done', priority: 'high', startDate: '2026-01-01', dueDate: '2026-02-01', estimatedHours: 3, completionCriteria: '完成',
+          steps: ['一步'], cautions: ['注意'], subtasks: [nested], notes: [{ id: 'note-old', date: '2026-02-01', content: '旧记录' }], resources: [],
+          actualHours: 5, manualActualHours: 2, focusSeconds: 1200, completedAt: '2026-02-01', plannedStart: '2026-01-02T09:00', plannedEnd: '2026-01-02T10:00',
+        }] }],
+      }
+      let seq = 0
+      const built = buildProjectFromTemplate(project, () => `new-${++seq}`, { title: '新项目' })
+      const task = built.stages[0].tasks[0]
+      assert.equal(built.title, '新项目')
+      assert.equal(built.isTemplate, false)
+      assert.equal(task.status, 'todo')
+      assert.equal(task.manualActualHours, undefined)
+      assert.equal(task.focusSeconds, undefined)
+      assert.equal(task.actualHours, undefined)
+      assert.equal(task.completedAt, undefined)
+      assert.equal(task.plannedStart, undefined)
+      assert.equal(task.plannedEnd, undefined)
+      assert.equal(task.notes.length, 0)
+      const allNodes = (nodes) => nodes.flatMap(node => [node, ...(node.children ? allNodes(node.children) : [])])
+      const nodes = allNodes(task.subtasks)
+      assert.equal(nodes.length, 3)
+      assert.ok(nodes.every(node => node.done === false))
+      assert.ok(nodes.every(node => node.id.startsWith('new-') && !node.id.endsWith('-old')))
+      assert.equal(new Set(nodes.map(node => node.id)).size, 3)
+      const duplicates = duplicateProject(project, () => `dup-${++seq}`, '')
+      const dupNodes = allNodes(duplicates.stages[0].tasks[0].subtasks)
+      assert.ok(dupNodes.every(node => node.id.startsWith('dup-')))
+      assert.equal(new Set(dupNodes.map(node => node.id)).size, 3)
+      const withFocus = JSON.parse(JSON.stringify(project))
+      withFocus.stages[0].tasks[0].focusSeconds = 1800
+      withFocus.stages[0].tasks[0].manualActualHours = 1
+      withFocus.stages[0].tasks[0].actualHours = 2.5
+      const focusCopy = duplicateProject(withFocus, () => `focus-${++seq}`, '')
+      assert.equal(focusCopy.stages[0].tasks[0].focusSeconds, undefined)
+      assert.equal(focusCopy.stages[0].tasks[0].actualHours, 2)
+    }],
+    ['focus sessions credit active seconds exactly once and reverse on delete', () => {
+      const project = {
+        id: 'p1', title: '项目', description: '', category: '', color: '#6d75df', priority: 'medium', status: 'active', startDate: '', endDate: '',
+        stages: [{ id: 's1', title: '阶段', description: '', startDate: '', endDate: '', tasks: [{
+          id: 't1', title: '任务', description: '', status: 'todo', priority: 'medium', startDate: '', dueDate: '', estimatedHours: 1, completionCriteria: '',
+          steps: [], cautions: [], subtasks: [], notes: [], resources: [], actualHours: 1,
+        }] }],
+      }
+      const session = { id: 'f1', mode: 'focus', taskId: 't1', startedAt: '2026-12-05T08:00:00.000Z', endedAt: '2026-12-05T08:01:30.000Z', minutes: 2, seconds: 90, creditedSeconds: 90, completed: true }
+      const credited = applyFocusSession([project], session)
+      const task = credited[0].stages[0].tasks[0]
+      assert.equal(task.focusSeconds, 90)
+      assert.equal(task.actualHours, 1.025)
+      assert.equal(getPlanMeta(credited).focusSessions.length, 1)
+      assert.deepEqual(applyFocusSession(credited, session), credited)
+      const removed = removeFocusSession(credited, 'f1')
+      assert.equal(removed[0].stages[0].tasks[0].focusSeconds, 0)
+      assert.equal(removed[0].stages[0].tasks[0].actualHours, 1)
+      assert.equal(getPlanMeta(removed).focusSessions.length, 0)
+      assert.deepEqual(removeFocusSession(removed, 'f1'), removed)
+      const rest = applyFocusSession([project], { ...session, id: 'f2', mode: 'short', creditedSeconds: 0, seconds: 300 })
+      assert.equal(rest[0].stages[0].tasks[0].focusSeconds, undefined)
+      assert.equal(totalActualHours(1, 1, 3600), 3)
+      const now = Date.parse('2026-12-05T08:00:00.000Z')
+      assert.equal(activeFocusSeconds({ mode: 'focus', startedAt: '2026-12-05T08:00:00.000Z', endsAt: '2026-12-05T08:10:00.000Z', remainingSeconds: null, deviceId: '', minutes: 25 }, now), 900)
+      assert.equal(activeFocusSeconds({ mode: 'focus', startedAt: '2026-12-05T08:00:00.000Z', endsAt: null, remainingSeconds: 600, deviceId: '', minutes: 25 }, now), 900)
+      assert.equal(activeFocusSeconds({ mode: 'focus', startedAt: '2026-12-05T07:50:00.000Z', endsAt: '2026-12-05T08:00:00.000Z', remainingSeconds: null, deviceId: '', minutes: 10 }, now), 600)
+    }],
+    ['backup reminder interval and same-day dismissal are stable', () => {
+      assert.equal(backupDaysSince('2026-11-30', '2026-12-05'), 5)
+      assert.equal(backupDaysSince(null, '2026-12-05'), null)
+      assert.equal(shouldShowBackupReminder(null, '2026-12-05'), false)
+      assert.equal(shouldShowBackupReminder(null, '2026-12-05', '2026-12-05'), false)
+      assert.equal(shouldShowBackupReminder(null, '2026-12-05', null, 14, '2026-11-01'), true)
+      assert.equal(shouldShowBackupReminder(null, '2026-12-05', null, 14, '2026-12-01'), false)
+      assert.equal(shouldShowBackupReminder('2026-12-01', '2026-12-05'), false)
+      assert.equal(shouldShowBackupReminder('2026-11-20', '2026-12-05'), true)
+      assert.equal(shouldShowBackupReminder('2026-11-20', '2026-12-05', null, 30), false)
+    }],
+    ['weekly review summary fills done, unfinished and next week only', () => {
+      const task = (id, title, status, dueDate, completedAt) => ({ id, title, description: '', status, priority: 'medium', startDate: '', dueDate, estimatedHours: 1, completionCriteria: '', steps: [], cautions: [], subtasks: [], notes: [], resources: [], ...(completedAt ? { completedAt } : {}) })
+      const project = { id: 'p1', title: '项目甲', description: '', category: '', color: '#6d75df', priority: 'medium', status: 'active', startDate: '', endDate: '', stages: [{ id: 's1', title: '阶段', description: '', startDate: '', endDate: '', tasks: [
+        task('done', '本周完成', 'done', '2026-12-02', '2026-12-02'),
+        task('unfinished', '本周未完成', 'todo', '2026-12-04'),
+        task('overdue', '历史逾期', 'todo', '2026-11-20'),
+        task('next', '下周任务', 'todo', '2026-12-09'),
+        task('later', '以后任务', 'todo', '2027-01-01'),
+      ] }] }
+      const summary = weeklyReviewSummary([project], '2026-12-05')
+      assert.match(summary.done, /本周完成/)
+      assert.doesNotMatch(summary.done, /本周未完成/)
+      assert.match(summary.unfinished, /本周未完成/)
+      assert.match(summary.unfinished, /历史逾期/)
+      assert.doesNotMatch(summary.unfinished, /本周完成/)
+      assert.match(summary.next, /下周任务/)
+      assert.doesNotMatch(summary.next, /以后任务/)
+    }],
+    ['account switching distinguishes direct switch and first interactive login', () => {
+      assert.equal(isDirectAccountSwitch('a', 'b'), true)
+      assert.equal(isDirectAccountSwitch('a', 'a'), false)
+      assert.equal(isDirectAccountSwitch(null, 'b'), false)
+      assert.equal(isDirectAccountSwitch('a', null), false)
+      assert.equal(isInteractiveInitialLogin(null, 'b', 'SIGNED_IN'), true)
+      assert.equal(isInteractiveInitialLogin('a', 'b', 'SIGNED_IN'), false)
+      assert.equal(isInteractiveInitialLogin(null, 'b', 'INITIAL_SESSION'), false)
     }],
     ['navigation page metadata and hash parsing are stable', () => {
       assert.equal(pageFromHash(''), 'home')

@@ -8,7 +8,7 @@ export interface Task {
   startDate: string; dueDate: string; estimatedHours: number; completionCriteria: string;
   steps: string[]; cautions: string[]; subtasks: Subtask[]; notes: { id: string; date: string; content: string; updatedAt?: string }[];
   resources: { id: string; title: string; url: string }[];
-  actualHours?: number; manualActualHours?: number; tags?: string[]; completedAt?: string;
+  actualHours?: number; manualActualHours?: number; focusSeconds?: number; tags?: string[]; completedAt?: string;
   importance?: QuadrantLevel; urgency?: QuadrantLevel;
   plannedStart?: string; plannedEnd?: string
 }
@@ -38,7 +38,11 @@ export type PomodoroMode = 'focus' | 'short' | 'long'
 export interface FocusSession {
   id: string; taskId?: string; projectId?: string; stageId?: string; mode: PomodoroMode;
   startedAt: string; endedAt: string; minutes: number; completed: boolean; copiedFrom?: string;
-  taskTitle?: string; projectTitle?: string; stageTitle?: string
+  taskTitle?: string; projectTitle?: string; stageTitle?: string;
+  /** Exact active focus seconds; `minutes` is kept for display/legacy readers. */
+  seconds?: number;
+  /** Seconds already credited to the linked task's actual hours; 0/undefined means not credited. */
+  creditedSeconds?: number
 }
 
 export interface ActiveTimer {

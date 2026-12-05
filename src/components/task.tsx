@@ -3,7 +3,7 @@ import {
   Activity, BookOpen, CalendarDays, Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleHelp, Clock, Flag, Minus,
   Link as LinkIcon, ListTodo, Pause, Pencil, Play, Plus, RefreshCw, Sparkles, Square, Tag, Target, Timer, Trash2, X,
 } from 'lucide-react'
-import type { ActiveTimer, Project, Stage, Status, Task, TimeEntry } from '../types'
+import type { ActiveTimer, FocusSession, Project, Stage, Status, Task, TimeEntry } from '../types'
 import { fmt, priorityLabel, safeResourceHref, statusLabel, taskTimeError, uid } from '../lib/plan'
 import { countSubtasks, subtaskBoxState, taskBoxState } from '../lib/checklist'
 import { formatHours, manualActualHours, timedHours } from '../lib/actualHours'
@@ -92,7 +92,7 @@ function SubtaskTree({nodes,depth,onToggle,onEdit,onDelete,onMove,onAdd}:{nodes:
   </div>})}</>
 }
 
-export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,onAddNote,onAddSubtask,onDeleteSubtask,onEditSubtask,onMoveSubtask,onDeleteNote,onEditNote,onEdit,onDelete,activeTimer,timerSeconds,timeEntries,onTimerStart,onTimerPause,onTimerResume,onTimerFinish,onFocusStart,onDeleteTimeEntry}:{project:Project;stage:Stage;task:Task;onClose:()=>void;onToggleSubtask:(id:string,done:boolean)=>void;onStatus:(s:Status)=>void;onAddNote:(content:string)=>void;onAddSubtask:(title:string,parentId?:string)=>void;onDeleteSubtask:(id:string)=>void;onEditSubtask:(id:string,title:string)=>void;onMoveSubtask:(id:string,direction:-1|1)=>void;onDeleteNote:(id:string)=>void;onEditNote:(id:string,date:string,content:string)=>void;onEdit:()=>void;onDelete:()=>void;activeTimer:ActiveTimer|null;timerSeconds:number;timeEntries:TimeEntry[];onTimerStart:()=>void;onTimerPause:()=>void;onTimerResume:()=>void;onTimerFinish:()=>void;onFocusStart:()=>void;onDeleteTimeEntry:(entry:TimeEntry)=>void}) {
+export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,onAddNote,onAddSubtask,onDeleteSubtask,onEditSubtask,onMoveSubtask,onDeleteNote,onEditNote,onEdit,onDelete,activeTimer,timerSeconds,timeEntries,focusSessions,onTimerStart,onTimerPause,onTimerResume,onTimerFinish,onFocusStart,onDeleteTimeEntry,onDeleteFocusSession}:{project:Project;stage:Stage;task:Task;onClose:()=>void;onToggleSubtask:(id:string,done:boolean)=>void;onStatus:(s:Status)=>void;onAddNote:(content:string)=>void;onAddSubtask:(title:string,parentId?:string)=>void;onDeleteSubtask:(id:string)=>void;onEditSubtask:(id:string,title:string)=>void;onMoveSubtask:(id:string,direction:-1|1)=>void;onDeleteNote:(id:string)=>void;onEditNote:(id:string,date:string,content:string)=>void;onEdit:()=>void;onDelete:()=>void;activeTimer:ActiveTimer|null;timerSeconds:number;timeEntries:TimeEntry[];focusSessions:FocusSession[];onTimerStart:()=>void;onTimerPause:()=>void;onTimerResume:()=>void;onTimerFinish:()=>void;onFocusStart:()=>void;onDeleteTimeEntry:(entry:TimeEntry)=>void;onDeleteFocusSession:(session:FocusSession)=>void}) {
   const counts=countSubtasks(task.subtasks)
   const completed=counts.done
   const subtaskPercent=counts.total?Math.round(completed/counts.total*100):task.status==='done'?100:0
@@ -108,6 +108,8 @@ export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,
   const taskEntries=timeEntries.filter(entry=>entry.taskId===task.id)
   const taskTimed=timedHours(timeEntries,task.id)
   const taskManual=manualActualHours(task,timeEntries)
+  const taskFocusSessions=focusSessions.filter(session=>session.mode==='focus'&&session.taskId===task.id).sort((a,b)=>b.endedAt.localeCompare(a.endedAt))
+  const taskFocusSeconds=taskFocusSessions.reduce((sum,session)=>sum+(session.seconds??session.minutes*60),0)
   return <div className="drawer-backdrop" onMouseDown={e=>e.target===e.currentTarget&&onClose()}>
     <aside className="task-drawer" role="dialog" aria-modal="true" aria-label={`任务详情：${task.title}`}>
       <div className="drawer-top">
@@ -127,12 +129,16 @@ export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,
           <span className={`priority-label ${task.priority}`}><Flag size={12}/>{priorityLabel[task.priority]}</span>
           {task.startDate&&<span className="tag-muted"><CalendarDays size={13}/>{fmt(task.startDate)} 开始</span>}
           {task.dueDate&&<span className="tag-muted"><CalendarDays size={13}/>{fmt(task.dueDate)} 截止</span>}{task.plannedStart&&<span className="tag-muted"><Clock size={13}/>{task.plannedStart.replace('T',' ')} 开始计划</span>}
-          {task.estimatedHours>0&&<span className="tag-muted"><Clock size={13}/>预计 {formatHours(task.estimatedHours)}h · 实际 {formatHours(task.actualHours??0)}h（手工 {formatHours(taskManual)}h + 计时 {formatHours(taskTimed)}h）</span>}
+          {task.estimatedHours>0&&<span className="tag-muted"><Clock size={13}/>预计 {formatHours(task.estimatedHours)}h · 实际 {formatHours(task.actualHours??0)}h（手工 {formatHours(taskManual)}h + 计时 {formatHours(taskTimed)}h{(task.focusSeconds??0)>0?` + 专注 ${formatHours((task.focusSeconds??0)/3600)}h`:''}）</span>}
           {task.tags?.map(tag=><span className="task-tag" key={tag}><Tag size={11}/>{tag}</span>)}
         </div>
         <div className="drawer-progress"><div><b>执行进度</b><span>{completed}/{counts.total} 项子任务 · {subtaskPercent}%</span></div><Progress value={subtaskPercent}/></div>
         <section className="detail-section timer-section"><div className="detail-heading"><h3><Timer size={17}/> 任务计时</h3><span>{taskEntries.length} 条记录</span></div>{timerIsThis&&activeTimer?<div className="task-timer-active"><div><b>{formatDuration(timerSeconds)}</b><small>{activeTimer.runningSince?'正在计时':'已暂停'}</small></div><div className="timer-actions">{activeTimer.runningSince?<button className="secondary-btn small" onClick={onTimerPause}><Pause size={13}/> 暂停</button>:<button className="primary-btn small" onClick={onTimerResume}><Play size={13}/> 继续</button>}<button className="danger-btn small" onClick={onTimerFinish}><Square size={12}/> 结束</button></div></div>:<div className="task-timer-idle"><button className="secondary-btn small" onClick={onTimerStart}><Timer size={14}/> 开始计时</button><button className="secondary-btn small" onClick={onFocusStart}><Sparkles size={14}/> 开始专注</button></div>}{taskEntries.slice(0,5).map(entry=><div className="timer-history-row" key={entry.id}><span>{fmt(entry.endedAt.slice(0,10))}</span><b>{formatDuration(entry.seconds)}</b><small>{new Date(entry.startedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})} – {new Date(entry.endedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}</small><button type="button" className="icon-btn tiny danger-icon" onClick={()=>onDeleteTimeEntry(entry)} aria-label="删除这条计时记录"><Trash2 size={12}/></button></div>)}</section>
 
+        {taskFocusSessions.length>0&&<section className="detail-section task-focus-section" data-task-focus>
+          <div className="detail-heading"><h3><Sparkles size={17}/> 专注记录</h3><span>{taskFocusSessions.length} 条 · 累计 {Math.max(1,Math.round(taskFocusSeconds/60))} 分钟</span></div>
+          <div className="focus-task-list">{taskFocusSessions.map(session=>{const seconds=session.seconds??session.minutes*60;return <div className="focus-task-row" key={session.id}><span>{fmt(session.endedAt.slice(0,10))}</span><b>{Math.max(1,Math.round(seconds/60))} 分钟</b><small>{session.completed?'已完成':'提前结束'} · {formatHours(seconds/3600)}h</small><button type="button" className="icon-btn tiny danger-icon" onClick={()=>onDeleteFocusSession(session)} aria-label="删除这条专注记录"><Trash2 size={12}/></button></div>})}</div>
+        </section>}
         <section className="detail-section">
           <div className="detail-heading"><h3><ListTodo size={17}/> 执行清单</h3><span>{completed}/{counts.total}</span></div>
           {task.subtasks.length?<SubtaskTree nodes={task.subtasks} depth={0} onToggle={onToggleSubtask} onEdit={onEditSubtask} onDelete={onDeleteSubtask} onMove={onMoveSubtask} onAdd={onAddSubtask}/>:<p className="muted-paragraph">还没有子任务，可以在下面添加具体执行项。</p>}

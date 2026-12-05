@@ -10,13 +10,13 @@ export function timedHours(entries: TimeEntry[], taskId: string): number {
  * Manual actual hours and timed entries are stored separately. `actualHours`
  * remains the total so old statistics/export readers stay compatible.
  */
-export function manualActualHours(task: Pick<Task, 'id' | 'actualHours' | 'manualActualHours'>, entries: TimeEntry[]): number {
+export function manualActualHours(task: Pick<Task, 'id' | 'actualHours' | 'manualActualHours' | 'focusSeconds'>, entries: TimeEntry[]): number {
   if (typeof task.manualActualHours === 'number' && Number.isFinite(task.manualActualHours)) return Math.max(0, round(task.manualActualHours))
-  return Math.max(0, round((task.actualHours ?? 0) - timedHours(entries, task.id)))
+  return Math.max(0, round((task.actualHours ?? 0) - timedHours(entries, task.id) - (task.focusSeconds ?? 0) / 3600))
 }
 
-export function totalActualHours(manual: number, timed: number): number {
-  return Math.max(0, round(manual + timed))
+export function totalActualHours(manual: number, timed: number, focusSeconds = 0): number {
+  return Math.max(0, round(manual + timed + Math.max(0, focusSeconds) / 3600))
 }
 
 /**
