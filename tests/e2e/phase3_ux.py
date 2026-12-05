@@ -207,25 +207,46 @@ def test_m15_and_m16(browser, url):
 def test_responsive_breakpoints(browser, url):
     errors, console = [], []
     viewports = [(1920, 1080), (1366, 768), (768, 1024), (390, 844)]
-    pages = ['总览', '项目', '日历', '每日计划', '常驻打卡', '复盘统计', '复盘历史', '项目模板', '设置与数据']
+    desktop_pages = ['总览', '项目', '日历', '每日计划', '常驻打卡', '复盘统计', '复盘历史', '项目模板', '设置与数据']
+    mobile_pages = [
+        ('home', '总览'), ('project-list', '项目'), ('calendar', '日历'),
+        ('schedule', '每日计划'), ('checkin', '常驻打卡'), ('stats', '复盘统计'),
+        ('reviews', '复盘历史'), ('templates', '项目模板'), ('settings', '设置与数据'),
+    ]
     context, page = new_page(browser, errors, console)
     try:
         for width, height in viewports:
             page.set_viewport_size({"width": width, "height": height})
             page.goto(url, wait_until="domcontentloaded")
             wait_app(page)
-            for name in pages:
-                if width <= 767:
-                    page.locator(".mobile-menu-btn").click()
-                if name == "项目":
-                    page.locator('.sidebar .nav-item[data-nav="项目"]').click()
-                    page.wait_for_selector(".project-list-toolbar", timeout=5000)
-                else:
-                    page.locator(".sidebar .nav-item", has_text=name).click()
-                page.wait_for_timeout(250)
-                overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
-                assert overflow <= 2, f"horizontal overflow {overflow}px at {width}x{height} on {name}"
-            assert page.locator(".mobile-bottom-nav").is_visible() == (width <= 767)
+            if width <= 767:
+                assert page.locator(".sidebar").is_visible() is False
+                assert page.locator(".mobile-menu-btn").is_visible() is False
+                assert page.locator(".mobile-bottom-nav").is_visible() is True
+                for key, name in mobile_pages:
+                    page.goto(f"{url}/#{key}", wait_until="domcontentloaded")
+                    wait_app(page)
+                    page.wait_for_timeout(200)
+                    overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                    assert overflow <= 2, f"horizontal overflow {overflow}px at {width}x{height} on {name}"
+                    assert page.locator(".content-wrap h1").first.is_visible()
+                page.goto(f"{url}/#settings", wait_until="domcontentloaded")
+                wait_app(page)
+                page.wait_for_timeout(200)
+                assert page.locator(".mobile-bottom-nav").count() == 0
+                assert page.locator(".mobile-back-btn").is_visible()
+            else:
+                for name in desktop_pages:
+                    if name == "项目":
+                        page.locator('.sidebar .nav-item[data-nav="项目"]').click()
+                        page.wait_for_selector(".project-list-toolbar", timeout=5000)
+                    else:
+                        page.locator(".sidebar .nav-item", has_text=name).click()
+                    page.wait_for_timeout(250)
+                    overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                    assert overflow <= 2, f"horizontal overflow {overflow}px at {width}x{height} on {name}"
+                assert page.locator(".mobile-bottom-nav").is_visible() is False
+                assert page.locator(".sidebar").is_visible() is True
         assert not errors, errors
         print("PASS responsive layouts have no horizontal overflow at 1920/1366/768/390")
     finally:

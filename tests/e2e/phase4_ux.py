@@ -143,8 +143,7 @@ def test_task_form_mobile_scroll(browser, url):
     try:
         page.set_viewport_size({"width": 390, "height": 620})
         seed_local_projects(page, url, [project])
-        page.locator(".mobile-menu-btn").click()
-        page.locator('.sidebar .nav-item[data-nav="项目"]').click()
+        page.locator('.mobile-bottom-nav button[data-page="projects"]').click()
         page.wait_for_selector(".project-list-grid .project-card", timeout=5000)
         page.locator(".project-list-grid .project-card").first.click()
         expand_first_stage(page)
@@ -281,7 +280,8 @@ def test_template_center(browser, url):
         user_section = page.locator(".template-section").nth(1)
         user_card = user_section.locator(".template-card").first
         assert user_card.count() == 1
-        user_card.get_by_role("button", name="预览").click()
+        user_card.locator(".template-menu-btn").click()
+        user_card.get_by_role("button", name="预览", exact=True).click()
         dialog = page.get_by_role("dialog")
         dialog.wait_for(timeout=5000)
         assert "个任务" in dialog.inner_text()
@@ -304,7 +304,9 @@ def test_template_center(browser, url):
         assert new_count == work_count + 1
 
         page.locator(".nav-item", has_text="项目模板").click()
-        page.locator(".template-section").nth(1).locator(".template-card").first.get_by_role("button", name="编辑").click()
+        edit_card = page.locator(".template-section").nth(1).locator(".template-card").first
+        edit_card.locator(".template-menu-btn").click()
+        edit_card.get_by_role("button", name="编辑", exact=True).click()
         page.get_by_role("button", name="编辑信息").click()
         page.locator(".modal input[name=title]").fill("模板改名后")
         page.get_by_role("button", name="保存修改").click()
@@ -317,7 +319,8 @@ def test_template_center(browser, url):
         page.locator(".nav-item", has_text="项目模板").click()
         before_builtin_copy = page.evaluate("JSON.parse(localStorage.getItem('planflow-v1-projects')).filter(p=>p.isTemplate&&!p.isSystem).length")
         built_in = page.locator(".template-section").first.locator(".template-card").first
-        built_in.get_by_role("button", name="预览").click()
+        built_in.locator(".template-menu-btn").click()
+        built_in.get_by_role("button", name="预览", exact=True).click()
         page.get_by_role("dialog").get_by_role("button", name="编辑副本").click()
         page.wait_for_selector("text=TEMPLATE EDITOR", timeout=5000)
         assert "TEMPLATE EDITOR" in page.locator(".page-heading").inner_text()
@@ -325,7 +328,8 @@ def test_template_center(browser, url):
         page.wait_for_selector("text=模板中心", timeout=5000)
         unchanged_count = page.evaluate("JSON.parse(localStorage.getItem('planflow-v1-projects')).filter(p=>p.isTemplate&&!p.isSystem).length")
         assert unchanged_count == before_builtin_copy, "unmodified built-in copy must not create a template"
-        built_in.get_by_role("button", name="预览").click()
+        built_in.locator(".template-menu-btn").click()
+        built_in.get_by_role("button", name="预览", exact=True).click()
         page.get_by_role("dialog").get_by_role("button", name="编辑副本").click()
         page.wait_for_selector("text=TEMPLATE EDITOR", timeout=5000)
         page.get_by_role("button", name="编辑信息").click()
@@ -421,7 +425,9 @@ def test_daily_schedule_drag_and_conflict(browser, url):
         resized = stored_task(page, project["stages"][0]["tasks"][0]["id"])
         assert resized["plannedEnd"].startswith(f"{plan_date}T12:"), resized
 
-        page.locator(".unscheduled-task", has_text="第二安排任务").get_by_role("button", name="安排").click()
+        second = page.locator(".unscheduled-task", has_text="第二安排任务")
+        second.locator(".schedule-task-menu-btn").click()
+        second.get_by_role("button", name="精确安排").click()
         page.wait_for_selector(".modal", timeout=5000)
         page.locator(".modal input[type=date]").fill(moved["plannedStart"][:10])
         page.locator(".modal input[type=time]").fill(moved["plannedStart"][11:16])
@@ -442,10 +448,13 @@ def test_schedule_mobile_cross_day(browser, url):
     try:
         page.set_viewport_size({"width": 390, "height": 844})
         seed_local_projects(page, url, [project])
-        page.locator(".mobile-menu-btn").click()
-        page.locator(".sidebar .nav-item", has_text="每日计划").click()
+        page.locator('.mobile-bottom-nav button[data-page="more"]').click()
+        page.wait_for_selector(".mobile-more-list", timeout=5000)
+        page.locator('.mobile-more-list button[data-page="schedule"]').click()
         page.wait_for_selector(".unscheduled-panel", timeout=5000)
-        page.locator(".unscheduled-task").first.get_by_role("button", name="安排").click()
+        first = page.locator(".unscheduled-task").first
+        first.locator(".schedule-task-menu-btn").click()
+        first.get_by_role("button", name="精确安排").click()
         page.wait_for_selector(".modal", timeout=5000)
         page.locator(".modal input[type=date]").fill("2026-12-02")
         page.locator(".modal input[type=time]").fill("09:00")
@@ -585,12 +594,21 @@ def test_pomodoro_persistence_and_finish(browser, url):
         page.locator(".focus-btn").click()
         page.wait_for_selector(".focus-center", timeout=5000)
         page.get_by_role("button", name="番茄钟", exact=True).click()
+        assert page.locator(".pomodoro-settings").count() == 0
+        page.get_by_role("button", name="番茄钟设置").click()
         page.locator(".pomodoro-settings input").first.fill("30")
-        page.get_by_role("button", name="保存时长").click()
+        page.locator(".pomodoro-settings input").nth(3).fill("2")
+        page.get_by_role("button", name="保存设置").click()
         page.wait_for_timeout(300)
-        assert stored_meta(page)["pomodoroSettings"]["focusMinutes"] == 30
+        settings = stored_meta(page)["pomodoroSettings"]
+        assert settings["focusMinutes"] == 30
+        assert settings["longBreakEvery"] == 2
         page.get_by_role("button", name="开始专注（30 分钟）").click()
         page.wait_for_timeout(500)
+        active = stored_meta(page)["activePomodoro"]
+        assert active["mode"] == "focus" and active["cycleFocusCount"] == 0
+        assert active.get("sessionId")
+        first_session_id = active["sessionId"]
         page.locator(".modal [data-modal-close]").click()
         page.reload(wait_until="domcontentloaded")
         wait_app(page)
@@ -599,6 +617,7 @@ def test_pomodoro_persistence_and_finish(browser, url):
         page.wait_for_selector(".focus-center", timeout=5000)
         page.get_by_role("button", name="番茄钟", exact=True).click()
         assert page.locator(".pomodoro-card").count() == 1
+        assert "第 1 / 2 轮" in page.locator(".pomodoro-rounds").inner_text()
         page.locator(".focus-center").get_by_role("button", name="暂停", exact=True).click()
         page.wait_for_timeout(300)
         page.reload(wait_until="domcontentloaded")
@@ -609,32 +628,57 @@ def test_pomodoro_persistence_and_finish(browser, url):
         assert page.locator(".focus-center").get_by_role("button", name="继续", exact=True).count() == 1
         page.locator(".modal [data-modal-close]").click()
 
-        page.evaluate("""() => {
-          const projects = JSON.parse(localStorage.getItem('planflow-v1-projects'));
-          const meta = projects.find(p => p.id === '__planflow_meta__');
-          meta.planflowMeta.activePomodoro.endsAt = new Date(Date.now() - 1000).toISOString();
-          meta.planflowMeta.activePomodoro.remainingSeconds = null;
-          localStorage.setItem('planflow-v1-projects', JSON.stringify(projects));
-        }""")
-        page.reload(wait_until="domcontentloaded")
-        wait_app(page)
-        page.wait_for_timeout(1500)
+        def expire_current_phase():
+            page.evaluate("""() => {
+              const projects = JSON.parse(localStorage.getItem('planflow-v1-projects'));
+              const meta = projects.find(p => p.id === '__planflow_meta__');
+              meta.planflowMeta.activePomodoro.endsAt = new Date(Date.now() - 1000).toISOString();
+              meta.planflowMeta.activePomodoro.remainingSeconds = null;
+              localStorage.setItem('planflow-v1-projects', JSON.stringify(projects));
+            }""")
+            page.reload(wait_until="domcontentloaded")
+            wait_app(page)
+            page.wait_for_timeout(1800)
+
+        # Focus completes -> automatic short break, one immutable focus record.
+        expire_current_phase()
         meta = stored_meta(page)
-        assert meta["activePomodoro"] is None
+        assert meta["activePomodoro"]["mode"] == "short"
+        assert meta["activePomodoro"]["cycleFocusCount"] == 1
         assert len(meta["focusSessions"]) == 1
+        assert meta["focusSessions"][0]["id"] == first_session_id
+        assert meta["focusSessions"][0]["mode"] == "focus" and meta["focusSessions"][0]["completed"] is True
+
+        # Break completes -> back to focus, break is also recorded once.
+        expire_current_phase()
+        meta = stored_meta(page)
+        assert meta["activePomodoro"]["mode"] == "focus"
+        assert meta["activePomodoro"]["cycleFocusCount"] == 1
+        assert len(meta["focusSessions"]) == 2
+        assert {item["mode"] for item in meta["focusSessions"]} == {"focus", "short"}
+
+        # Skip does not write a new record and advances to the break.
         page.locator(".focus-btn").click()
         page.wait_for_selector(".focus-center", timeout=5000)
-        page.get_by_role("button", name="历史", exact=True).click()
-        assert "专注历史" in page.locator(".focus-history").last.inner_text()
         page.get_by_role("button", name="番茄钟", exact=True).click()
-        page.get_by_role("button", name="短休息 5m", exact=True).click()
-        page.get_by_role("button", name="开始短休息（5 分钟）").click()
-        page.wait_for_timeout(300)
         page.get_by_role("button", name="跳过", exact=True).click()
         page.wait_for_timeout(300)
-        assert stored_meta(page)["activePomodoro"] is None
+        meta = stored_meta(page)
+        assert meta["activePomodoro"]["mode"] == "short"
+        assert len(meta["focusSessions"]) == 2
+
+        # Reset clears the active phase without recording anything.
+        page.get_by_role("button", name="重置", exact=True).click()
+        page.wait_for_timeout(300)
+        meta = stored_meta(page)
+        assert meta["activePomodoro"] is None
+        assert len(meta["focusSessions"]) == 2
+
+        page.get_by_role("button", name="历史", exact=True).click()
+        assert "专注历史" in page.locator(".focus-history").last.inner_text()
+        assert "短休息" in page.locator(".focus-history").last.inner_text()
         assert not errors, errors
-        print("PASS pomodoro pause/resume persistence and automatic completion history")
+        print("PASS pomodoro automatic cycle, persistence, skip and reset")
     finally:
         context.close()
 
@@ -666,7 +710,7 @@ def test_reviews_and_account_menu(browser, url):
         page.locator(".modal").get_by_role("button", name="保存修改").click()
         page.wait_for_timeout(400)
         assert stored_meta(page)["reviews"][0]["done"] == "阶段四复盘（已编辑）"
-        page.locator(".review-filters input").first.fill("2026-12")
+        page.locator('.review-filter input[type="month"]').fill("2026-12")
         assert page.locator(".review-history-list article").count() == 1
         page.reload(wait_until="domcontentloaded")
         wait_app(page)

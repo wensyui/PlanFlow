@@ -48,11 +48,19 @@ export interface ActiveTimer {
 
 export interface ActivePomodoro {
   mode: PomodoroMode; taskId?: string; startedAt: string; endsAt: string | null;
-  remainingSeconds: number | null; deviceId: string
+  remainingSeconds: number | null; deviceId: string;
+  /** Completed focus rounds in the current cycle (0..longBreakEvery). */
+  cycleFocusCount?: number;
+  /** Planned duration of this phase, captured when it starts. */
+  minutes?: number;
+  /** Stable id used to write exactly one focus record for this phase. */
+  sessionId?: string
 }
 
 export interface PomodoroSettings {
-  focusMinutes: number; shortBreakMinutes: number; longBreakMinutes: number
+  focusMinutes: number; shortBreakMinutes: number; longBreakMinutes: number;
+  /** Number of completed focus rounds before a long break (2..12). */
+  longBreakEvery: number
 }
 
 export type TombstoneKind = 'project' | 'timeEntry' | 'focusSession' | 'checkinRecord' | 'checkinTask' | 'review'

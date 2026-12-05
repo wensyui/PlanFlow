@@ -1,14 +1,26 @@
-import { useState } from 'react'
-import { CalendarDays, ChevronDown, ChevronUp, Clock, GripVertical, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { CalendarDays, ChevronDown, ChevronUp, Clock, GripVertical, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import type { Project, Stage, Task } from '../types'
 import { localDateTimeString } from '../date'
 import { fmt, statusLabel } from '../lib/plan'
-import { EmptyState, Modal } from './common'
+import { formatHours } from '../lib/actualHours'
+import { Modal } from './common'
 
 type TaskRef = { p: Project; s: Stage; t: Task }
 type DragMode = 'move' | 'resize' | 'resize-start' | 'assign'
-interface DragPayload { projectId: string; stageId: string; taskId: string; mode: DragMode; start?: string; end?: string; duration?: number }
-const HOUR_HEIGHT = 56
+type PointerMode = 'assign' | 'move' | 'resize-start' | 'resize-end'
+interface DragPayload { projectId: string; stageId: string; taskId: string; mode: DragMode; start?: string; end?: string }
+interface PointerDrag {
+  ref: TaskRef
+  mode: PointerMode
+  startX: number
+  startY: number
+  pointerId: number
+  startedAt: number
+  active: boolean
+}
+interface DragPreview { minutes: number; top: number; label: string; inside: boolean }
+interface DragGhost { taskId: string; title: string; x: number; y: number }
 
 function pad(value: number) {
   return String(value).padStart(2, '0')
@@ -63,12 +75,29 @@ function groupByProject(refs: TaskRef[]) {
   return [...groups.values()]
 }
 
+function estimateMinutes(task: Task): number {
+  const hours = Number.isFinite(task.estimatedHours) && task.estimatedHours > 0 ? task.estimatedHours : 1
+  return Math.max(15, Math.min(240, Math.round(hours * 60 / 15) * 15))
+}
+
 export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpenTask}:{projects:Project[];today:string;date:string;onDateChange:(date:string)=>void;onSchedule:(ref:TaskRef,start:string,end:string)=>{ok:boolean;error?:string};onOpenTask:(ref:TaskRef)=>void}) {
   const [editRef,setEditRef] = useState<TaskRef|null>(null)
   const [warning,setWarning] = useState('')
   const [collapsedGroups,setCollapsedGroups] = useState<string[]>([])
   const [dragMode,setDragMode] = useState<DragMode|null>(null)
   const [dropPreview,setDropPreview] = useState<{ label: string; top: number } | null>(null)
+  const [menuTaskId,setMenuTaskId] = useState<string|null>(null)
+  const [dragGhost,setDragGhost] = useState<DragGhost|null>(null)
+  const [pointerPreview,setPointerPreview] = useState<DragPreview|null>(null)
+  const [panelHeight,setPanelHeight] = useState<number|null>(null)
+  const gridRef = useRef<HTMLDivElement|null>(null)
+  const boardRef = useRef<HTMLElement|null>(null)
+  const layoutRef = useRef<HTMLDivElement|null>(null)
+  const dragRef = useRef<PointerDrag|null>(null)
+  const previewRef = useRef<DragPreview|null>(null)
+  const handlersRef = useRef<{ move:(event:PointerEvent)=>void; up:(event:PointerEvent)=>void; cancel:(event:PointerEvent)=>void; scroll:()=>void; key:(event:KeyboardEvent)=>void }|null>(null)
+  const lastDropAtRef = useRef(0)
+
   const all = projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({p,s,t}))))
   const active = all.filter(ref=>ref.t.status!=='done')
   const bounds = dateBounds(date)
@@ -82,30 +111,40 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
   const todayNow = new Date()
   const nowMinutes = date === today ? todayNow.getHours() * 60 + todayNow.getMinutes() : null
 
-  const timeAt = (event: React.DragEvent, hour: number) => {
+  useEffect(() => {
+    const grid = gridRef.current
+    if (!grid) return
+    const firstHour = scheduled.length
+      ? Math.max(0, Math.min(...scheduled.map(ref => new Date(ref.t.plannedStart!).getHours())) - 1)
+      : 7
+    const hourHeight = Number.parseFloat(getComputedStyle(grid).getPropertyValue('--hour-height')) || 56
+    grid.scrollTop = Math.max(0, firstHour * hourHeight)
+  }, [date])
+
+  function timeAt(event: React.DragEvent, hour: number) {
     const rect = event.currentTarget.getBoundingClientRect()
     const fraction = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
     const minute = Math.min(45, Math.floor(fraction * 60 / 15) * 15)
-    return { value: `${date}T${pad(hour)}:${pad(minute)}`, top: (hour * 60 + minute) / 60 * HOUR_HEIGHT }
+    return { value: `${date}T${pad(hour)}:${pad(minute)}`, top: (hour * 60 + minute) / 60 * rect.height }
   }
-  const timeAtY = (event: React.DragEvent) => {
+  function timeAtY(event: React.DragEvent) {
     const rect = event.currentTarget.getBoundingClientRect()
     const fraction = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
     const minute = Math.min(23 * 60 + 45, Math.floor(fraction * 1440 / 15) * 15)
-    return { value: `${date}T${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`, top: minute / 60 * HOUR_HEIGHT }
+    return { value: `${date}T${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`, top: fraction * rect.height }
   }
-  const showPreview = (target: { value: string; top: number }) => {
+  function showPreview(target: { value: string; top: number }) {
     if (!dragMode) return
     const labels: Record<DragMode,string> = { move:'移动到', resize:'结束时间', 'resize-start':'开始时间', assign:'安排到' }
     setDropPreview({ label: `${labels[dragMode]} ${target.value.slice(11,16)}`, top: target.top })
   }
-  const preview = (event: React.DragEvent, hour: number) => {
+  function dragPreview(event: React.DragEvent, hour: number) {
     event.preventDefault()
     event.stopPropagation()
     showPreview(timeAt(event, hour))
   }
-  const dragEnd = () => { setDragMode(null); setDropPreview(null) }
-  const handleDrop = (event: React.DragEvent, target: string) => {
+  function dragEnd() { setDragMode(null); setDropPreview(null) }
+  function handleDrop(event: React.DragEvent, target: string) {
     event.preventDefault()
     event.stopPropagation()
     let data: DragPayload | null = null
@@ -128,52 +167,234 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
       const duration = new Date(data.end).getTime() - new Date(data.start).getTime()
       end = localDateTimeString(new Date(new Date(target).getTime() + Math.max(15 * 60000, duration)))
     } else {
-      const duration = Math.max(30, Math.min(120, Math.round((ref.t.estimatedHours || 1) * 60 / 15) * 15))
+      const duration = estimateMinutes(ref.t)
       end = localDateTimeString(new Date(new Date(target).getTime() + duration * 60000))
     }
     const result = onSchedule(ref, start, end)
     setWarning(result.ok ? '' : (result.error || '时间安排失败'))
     dragEnd()
   }
-  const drop = (event: React.DragEvent, hour: number) => handleDrop(event, timeAt(event, hour).value)
-  const dropAt = (event: React.DragEvent) => handleDrop(event, timeAtY(event).value)
+
+  function computePreview(clientX: number, clientY: number): DragPreview | null {
+    const grid = gridRef.current
+    if (!grid) return null
+    const rect = grid.getBoundingClientRect()
+    const contentHeight = grid.scrollHeight || rect.height
+    const inside = clientX >= rect.left - 16 && clientX <= rect.right + 16 && clientY >= rect.top && clientY <= rect.bottom
+    const y = clientY - rect.top + grid.scrollTop
+    const fraction = Math.max(0, Math.min(1, y / contentHeight))
+    const minutes = Math.min(1425, Math.max(0, Math.round(fraction * 1440 / 15) * 15))
+    return {
+      minutes,
+      top: (minutes / 1440) * contentHeight,
+      label: `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`,
+      inside,
+    }
+  }
+
+  function cleanupPointerDrag() {
+    const handlers = handlersRef.current
+    if (handlers) {
+      window.removeEventListener('pointermove', handlers.move)
+      window.removeEventListener('pointerup', handlers.up)
+      window.removeEventListener('pointercancel', handlers.cancel)
+      window.removeEventListener('scroll', handlers.scroll, true)
+      window.removeEventListener('keydown', handlers.key)
+    }
+    handlersRef.current = null
+    dragRef.current = null
+    previewRef.current = null
+    setDragGhost(null)
+    setPointerPreview(null)
+    document.body.classList.remove('schedule-pointer-dragging')
+  }
+
+  function startPointerDrag(event: React.PointerEvent, ref: TaskRef, mode: PointerMode, fromEdge = false) {
+    if (event.pointerType === 'mouse') return
+    const target = event.target as HTMLElement
+    const blocked = mode === 'resize-start' || mode === 'resize-end'
+      ? 'button, a, input, select, .menu-wrap, .mini-menu'
+      : 'button, a, input, select, .menu-wrap, .schedule-resize, .mini-menu'
+    if (!fromEdge && target.closest(blocked)) return
+    if (dragRef.current) cleanupPointerDrag()
+    const drag: PointerDrag = {
+      ref, mode,
+      startX: event.clientX, startY: event.clientY,
+      pointerId: event.pointerId, startedAt: Date.now(), active: false,
+    }
+    dragRef.current = drag
+    setDragGhost({ taskId: ref.t.id, title: ref.t.title, x: event.clientX, y: event.clientY })
+
+    const move = (moveEvent: PointerEvent) => {
+      const current = dragRef.current
+      if (!current || moveEvent.pointerId !== current.pointerId) return
+      const dx = moveEvent.clientX - current.startX
+      const dy = moveEvent.clientY - current.startY
+      if (!current.active) {
+        if (Math.abs(dx) < 7 && Math.abs(dy) < 7) return
+        const horizontal = Math.abs(dx) > Math.abs(dy) * 1.15
+        const longPress = Date.now() - current.startedAt > 180
+        if (!horizontal && !longPress) return
+        current.active = true
+        document.body.classList.add('schedule-pointer-dragging')
+      }
+      moveEvent.preventDefault()
+      const preview = computePreview(moveEvent.clientX, moveEvent.clientY)
+      previewRef.current = preview
+      setPointerPreview(preview)
+      let ghostTitle = current.ref.t.title
+      if (preview && (current.mode === 'resize-start' || current.mode === 'resize-end') && current.ref.t.plannedStart && current.ref.t.plannedEnd) {
+        const originStart = new Date(current.ref.t.plannedStart).getTime()
+        const originEnd = new Date(current.ref.t.plannedEnd).getTime()
+        const target = new Date(`${date}T${pad(Math.floor(preview.minutes / 60))}:${pad(preview.minutes % 60)}`).getTime()
+        const start = current.mode === 'resize-start' ? Math.min(target, originEnd - 15 * 60000) : originStart
+        const end = current.mode === 'resize-end' ? Math.max(target, originStart + 15 * 60000) : originEnd
+        const format = (ms: number) => { const value = new Date(ms); return `${pad(value.getHours())}:${pad(value.getMinutes())}` }
+        ghostTitle = `${current.mode === 'resize-start' ? '开始' : '结束'} ${format(current.mode === 'resize-start' ? start : end)} · ${format(start)}–${format(end)}`
+      }
+      setDragGhost({ taskId: current.ref.t.id, title: ghostTitle, x: moveEvent.clientX, y: moveEvent.clientY })
+    }
+
+    const up = (upEvent: PointerEvent) => {
+      const current = dragRef.current
+      if (!current || upEvent.pointerId !== current.pointerId) return
+      const wasActive = current.active
+      const preview = wasActive ? computePreview(upEvent.clientX, upEvent.clientY) : null
+      if (wasActive && preview?.inside) {
+        if ((current.mode === 'resize-start' || current.mode === 'resize-end') && current.ref.t.plannedStart && current.ref.t.plannedEnd) {
+          const originStart = new Date(current.ref.t.plannedStart).getTime()
+          const originEnd = new Date(current.ref.t.plannedEnd).getTime()
+          const target = new Date(`${date}T${pad(Math.floor(preview.minutes / 60))}:${pad(preview.minutes % 60)}`).getTime()
+          const start = current.mode === 'resize-start' ? Math.min(target, originEnd - 15 * 60000) : originStart
+          const end = current.mode === 'resize-end' ? Math.max(target, originStart + 15 * 60000) : originEnd
+          if (start >= end) {
+            setWarning('开始时间必须早于结束时间')
+          } else {
+            const result = onSchedule(current.ref, localDateTimeString(new Date(start)), localDateTimeString(new Date(end)))
+            setWarning(result.ok ? '' : (result.error || '时间安排失败'))
+          }
+        } else {
+          const duration = current.mode === 'move' && current.ref.t.plannedStart && current.ref.t.plannedEnd
+            ? Math.max(15, Math.round((new Date(current.ref.t.plannedEnd).getTime() - new Date(current.ref.t.plannedStart).getTime()) / 60000))
+            : estimateMinutes(current.ref.t)
+          const start = `${date}T${pad(Math.floor(preview.minutes / 60))}:${pad(preview.minutes % 60)}`
+          const end = localDateTimeString(new Date(new Date(start).getTime() + duration * 60000))
+          const result = onSchedule(current.ref, start, end)
+          setWarning(result.ok ? '' : (result.error || '时间安排失败'))
+        }
+      }
+      if (wasActive && !preview?.inside) setWarning('已拖出时间轴，本次调整未保存')
+      if (wasActive) lastDropAtRef.current = Date.now()
+      cleanupPointerDrag()
+    }
+
+    const cancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId !== drag.pointerId) return
+      if (dragRef.current?.active) setWarning('已取消本次调整')
+      lastDropAtRef.current = Date.now()
+      cleanupPointerDrag()
+    }
+    const scroll = () => {
+      if (dragRef.current?.active) setWarning('已取消本次调整')
+      cleanupPointerDrag()
+    }
+    const key = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === 'Escape') {
+        if (dragRef.current?.active) setWarning('已取消本次调整')
+        lastDropAtRef.current = Date.now()
+        cleanupPointerDrag()
+      }
+    }
+
+    handlersRef.current = { move, up, cancel, scroll, key }
+    window.addEventListener('pointermove', move, { passive: false })
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
+    window.addEventListener('scroll', scroll, true)
+    window.addEventListener('keydown', key)
+  }
+
+  useEffect(() => cleanupPointerDrag, [])
+  useEffect(() => {
+    if (!menuTaskId) return
+    const close = (event: PointerEvent) => {
+      const target = event.target as HTMLElement
+      if (!target.closest('.schedule-task-menu') && !target.closest('.schedule-task-menu-btn')) setMenuTaskId(null)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [menuTaskId])
+
+  useEffect(() => {
+    const measure = () => {
+      const layout = layoutRef.current
+      if (!layout) return
+      const rect = layout.getBoundingClientRect()
+      const topDocument = rect.top + window.scrollY
+      const style = getComputedStyle(layout)
+      const chrome = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth']
+        .reduce((sum, key) => sum + (Number.parseFloat(style[key as 'paddingTop']) || 0), 0)
+      const nav = document.querySelector<HTMLElement>('.mobile-bottom-nav')?.getBoundingClientRect().height ?? 0
+      const probe = document.createElement('div')
+      probe.style.cssText = 'position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom,0px);visibility:hidden;pointer-events:none'
+      document.body.appendChild(probe)
+      const safeBottom = probe.getBoundingClientRect().height
+      probe.remove()
+      const available = window.innerHeight - topDocument - Math.max(nav, 0) - 24 - safeBottom - chrome
+      const next = Math.max(240, Math.round(available))
+      setPanelHeight(current => current === next ? current : next)
+    }
+    const frame = window.requestAnimationFrame(measure)
+    window.addEventListener('resize', measure)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.removeEventListener('resize', measure)
+    }
+  }, [date, unplanned.length, collapsedGroups.join(','), menuTaskId, warning, conflicts.length])
+
+  function openTask(ref: TaskRef) {
+    if (Date.now() - lastDropAtRef.current < 250) return
+    setMenuTaskId(null)
+    onOpenTask(ref)
+  }
 
   return <>
-    <div className="page-heading schedule-heading"><div><div className="eyebrow">DAILY PLAN</div><h1>每日计划</h1><p>已完成任务默认隐藏；按项目分组安排，拖动任务块上下边界可分别调整开始和结束时间。</p></div><div className="schedule-date-controls"><button className="icon-btn" onClick={()=>onDateChange(localDateTimeString(new Date(new Date(`${date}T00:00:00`).getTime()-86400000)).slice(0,10))} aria-label="前一天">‹</button><input type="date" value={date} onChange={e=>onDateChange(e.target.value)} aria-label="计划日期"/><button className="icon-btn" onClick={()=>{const next=localDateTimeString(new Date(new Date(`${date}T00:00:00`).getTime()+86400000)).slice(0,10);onDateChange(next)}} aria-label="后一天">›</button><button className="secondary-btn small" onClick={()=>onDateChange(today)}>今天</button></div></div>
+    <div className="page-heading schedule-heading"><div><div className="eyebrow">DAILY PLAN</div><h1>每日计划</h1><p>左侧时间轴，右侧按项目分组的待安排任务。</p></div><div className="schedule-date-controls"><button className="icon-btn" onClick={()=>onDateChange(localDateTimeString(new Date(new Date(`${date}T00:00:00`).getTime()-86400000)).slice(0,10))} aria-label="前一天">‹</button><input type="date" value={date} onChange={e=>onDateChange(e.target.value)} aria-label="计划日期"/><button className="icon-btn" onClick={()=>{const next=localDateTimeString(new Date(new Date(`${date}T00:00:00`).getTime()+86400000)).slice(0,10);onDateChange(next)}} aria-label="后一天">›</button><button className="secondary-btn small" onClick={()=>onDateChange(today)}>今天</button></div></div>
     {warning&&<div className="conflict-warning">{warning}</div>}
     {conflicts.length>0&&<div className="conflict-warning">检测到 {conflicts.length} 处时间冲突：{conflicts.join('；')}</div>}
-    <div className="schedule-layout">
+    <div ref={layoutRef} className="schedule-layout" style={panelHeight ? ({ '--schedule-height': `${panelHeight}px` } as React.CSSProperties) : undefined}>
       <section className="panel schedule-panel">
-        <div className="panel-heading"><div><h3>{fmt(date)} · 小时安排</h3><p>拖动任务块移动时间；拖动上/下边界分别调整开始和结束时间</p></div><span className="small-count">{scheduled.length} 项</span></div>
-        <div className="schedule-grid" onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropPreview(null)}}>
-          {Array.from({length:24},(_,hour)=><div className="schedule-hour" key={hour} onDragOver={e=>preview(e,hour)} onDrop={e=>drop(e,hour)}><span className="schedule-hour-label">{pad(hour)}:00</span><div className="schedule-hour-line"/></div>)}
+        <div className="panel-heading schedule-timeline-head"><div><h3>时间轴</h3></div><span className="small-count">{scheduled.length} 项</span></div>
+        <div className="schedule-grid" ref={gridRef} data-schedule-grid onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropPreview(null)}}>
+          {Array.from({length:24},(_,hour)=><div className={`schedule-hour ${pointerPreview&&pointerPreview.inside&&Math.floor(pointerPreview.minutes/60)===hour?'drag-target':''}`} key={hour} onDragOver={e=>dragPreview(e,hour)} onDrop={e=>handleDrop(e,timeAt(e,hour).value)}><span className="schedule-hour-label">{pad(hour)}:00</span><div className="schedule-hour-line"/></div>)}
           {dropPreview&&<div className="schedule-drop-preview" style={{top:`${dropPreview.top}px`}}>{dropPreview.label}</div>}
-          <div className="schedule-blocks" onDragOver={e=>{e.preventDefault();showPreview(timeAtY(e))}} onDrop={dropAt}>
+          <div className="schedule-blocks" onDragOver={e=>{e.preventDefault();showPreview(timeAtY(e))}} onDrop={e=>handleDrop(e,timeAtY(e).value)}>
             {scheduled.map(ref=>{
               const interval=taskInterval(ref.t)!
               const start=Math.max(interval.start,bounds.start)
               const end=Math.min(interval.end,bounds.end)
-              const top=(start-bounds.start)/3600000*HOUR_HEIGHT
-              const height=Math.max(28,(end-start)/3600000*HOUR_HEIGHT)
+              const topHours=(start-bounds.start)/3600000
+              const durationHours=(end-start)/3600000
               const payload = (mode: DragMode) => JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode,start:ref.t.plannedStart,end:ref.t.plannedEnd})
-              return <div className={`schedule-block ${ref.t.status}`} key={ref.t.id} style={{top:`${top}px`,height:`${height}px`,borderLeftColor:ref.p.color||'#6d75df'}} draggable onDragStart={e=>{setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}} onDragEnd={dragEnd} onClick={()=>onOpenTask(ref)} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&onOpenTask(ref)}>
-                <span className="schedule-resize schedule-resize-start" draggable title="拖动调整开始时间" onClick={e=>e.stopPropagation()} onDragStart={e=>{e.stopPropagation();setDragMode('resize-start');e.dataTransfer.setData('text/plain',payload('resize-start'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
-                <div className="schedule-block-main"><b>{ref.t.title}</b><small>{ref.t.plannedStart?.slice(11,16)} – {ref.t.plannedEnd?.slice(11,16)}{ref.t.plannedStart&&ref.t.plannedEnd&&ref.t.plannedStart.slice(0,10)!==ref.t.plannedEnd.slice(0,10)?' · 跨天':''} · {ref.p.title}</small></div>
+              return <div className={`schedule-block ${ref.t.status} ${dragGhost?.taskId===ref.t.id?'dragging':''}`} key={ref.t.id} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`max(30px, calc(var(--hour-height) * ${durationHours}))`,borderLeftColor:ref.p.color||'#6d75df'}} onClick={()=>openTask(ref)} onPointerDown={event=>startPointerDrag(event,ref,'move')} draggable onDragStart={e=>{setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}} onDragEnd={dragEnd} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)} data-schedule-task={ref.t.id}>
+                <span className="schedule-resize schedule-resize-start" draggable title="拖动调整开始时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-start':'move',true)}} onDragStart={e=>{e.stopPropagation();setDragMode('resize-start');e.dataTransfer.setData('text/plain',payload('resize-start'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
+                <div className="schedule-block-main"><b>{ref.t.title}</b><small className="schedule-block-time">{ref.t.plannedStart?.slice(11,16)} – {ref.t.plannedEnd?.slice(11,16)}{ref.t.plannedStart&&ref.t.plannedEnd&&ref.t.plannedStart.slice(0,10)!==ref.t.plannedEnd.slice(0,10)?' · 跨天':''}</small><small className="schedule-block-project">{ref.p.title}</small></div>
                 <span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span>
-                <button type="button" className="icon-btn tiny" onClick={e=>{e.stopPropagation();setEditRef(ref)}} aria-label={`调整 ${ref.t.title} 的时间`}><Pencil size={12}/></button>
-                <span className="schedule-resize" draggable title="拖动调整结束时间" onClick={e=>e.stopPropagation()} onDragStart={e=>{e.stopPropagation();setDragMode('resize');e.dataTransfer.setData('text/plain',payload('resize'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
+                <button type="button" className="icon-btn tiny schedule-block-edit" onClick={e=>{e.stopPropagation();setEditRef(ref)}} aria-label={`调整 ${ref.t.title} 的时间`}><Pencil size={12}/></button>
+                <span className="schedule-resize" draggable title="拖动调整结束时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-end':'move',true)}} onDragStart={e=>{e.stopPropagation();setDragMode('resize');e.dataTransfer.setData('text/plain',payload('resize'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
               </div>
             })}
-            {nowMinutes!==null&&<div className="schedule-now" style={{top:`${nowMinutes/60*HOUR_HEIGHT}px`}}><span>现在</span></div>}
+            {pointerPreview&&pointerPreview.inside&&<div className="schedule-pointer-preview" style={{top:`calc(var(--hour-height) * ${pointerPreview.minutes/60})`}}><span>{pointerPreview.label}</span></div>}
+            {nowMinutes!==null&&<div className="schedule-now" style={{top:`calc(var(--hour-height) * ${nowMinutes/60})`}}><span>现在</span></div>}
           </div>
         </div>
       </section>
-      <section className="panel unscheduled-panel">
-        <div className="panel-heading"><div><h3>按项目分组</h3><p>已完成任务不会出现在这里；拖到左侧时间轴，或点击“安排”</p></div><span className="small-count">{unplanned.length} 项</span></div>
-        {unplanned.length===0?<EmptyState icon={<CalendarDays/>} title="没有待安排任务" desc="已完成任务默认隐藏；可以在任务编辑中修改计划时间。"/>:groups.map(group=><div className="schedule-group" key={group.id}><button type="button" className="schedule-group-head" aria-expanded={!collapsedGroups.includes(group.id)} onClick={()=>setCollapsedGroups(current=>current.includes(group.id)?current.filter(id=>id!==group.id):[...current,group.id])}><span className="schedule-group-dot" style={{background:group.color}}/><b>{group.title}</b><small>{group.items.length} 项</small>{collapsedGroups.includes(group.id)?<ChevronDown size={14}/>:<ChevronUp size={14}/>}</button>{!collapsedGroups.includes(group.id)&&<div className="schedule-group-body">{group.items.map(ref=><div className="unscheduled-task" key={ref.t.id} draggable onDragStart={e=>{setDragMode('assign');e.dataTransfer.setData('text/plain',JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode:'assign',duration:Math.max(30,Math.round((ref.t.estimatedHours||1)*60/15)*15)}))}} onDragEnd={dragEnd}><div><b>{ref.t.title}</b><small>{ref.s.title}</small></div><span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span><button type="button" className="secondary-btn small" onClick={()=>setEditRef(ref)}><Plus size={13}/> 安排</button></div>)}</div>}</div>)}
-        <p className="form-hint">提示：手机端直接点击“安排”填写日期、开始时间和时长；跨天任务会显示“跨天”标记。</p>
+      <section className="panel unscheduled-panel" ref={boardRef}>
+        <div className="panel-heading"><div><h3>待安排任务</h3><p>按项目分组，拖到左侧时间轴安排</p></div><span className="small-count">{unplanned.length} 项</span></div>
+        {unplanned.length===0?<div className="schedule-board-empty"><CalendarDays size={20}/><span>没有待安排任务</span></div>:groups.map(group=><div className="schedule-group" key={group.id}><button type="button" className="schedule-group-head" aria-expanded={!collapsedGroups.includes(group.id)} onClick={()=>setCollapsedGroups(current=>current.includes(group.id)?current.filter(id=>id!==group.id):[...current,group.id])}><span className="schedule-group-dot" style={{background:group.color}}/><b>{group.title}</b><small>{group.items.length} 项</small>{collapsedGroups.includes(group.id)?<ChevronDown size={14}/>:<ChevronUp size={14}/>}</button>{!collapsedGroups.includes(group.id)&&<div className="schedule-group-body">{group.items.map(ref=><div className={`schedule-task-card unscheduled-task ${dragGhost?.taskId===ref.t.id&&dragGhost?'dragging':''}`} key={ref.t.id} data-schedule-task={ref.t.id} onPointerDown={event=>startPointerDrag(event,ref,'assign')} draggable onDragStart={e=>{setDragMode('assign');e.dataTransfer.setData('text/plain',JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode:'assign'}))}} onDragEnd={dragEnd} onClick={()=>openTask(ref)} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)}><span className="schedule-task-grip" aria-hidden="true"><GripVertical size={14}/></span><div className="schedule-task-main"><b>{ref.t.title}</b><small>{ref.s.title}</small></div><span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span><div className="menu-wrap"><button type="button" className="icon-btn tiny schedule-task-menu-btn" aria-label={`${ref.t.title} 的更多操作`} aria-expanded={menuTaskId===ref.t.id} onClick={e=>{e.stopPropagation();setMenuTaskId(menuTaskId===ref.t.id?null:ref.t.id)}} onPointerDown={e=>e.stopPropagation()}><MoreHorizontal size={15}/></button>{menuTaskId===ref.t.id&&<div className="mini-menu schedule-task-menu"><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);setEditRef(ref)}}><Clock size={13}/> 精确安排</button><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);onOpenTask(ref)}}><Pencil size={13}/> 打开任务</button></div>}</div></div>)}</div>}</div>)}
       </section>
     </div>
+    {dragGhost&&<div className="schedule-drag-ghost" style={{left:`${dragGhost.x}px`,top:`${dragGhost.y}px`}}>{dragGhost.title}</div>}
     {editRef&&<ScheduleTaskModal refItem={editRef} all={all.filter(ref=>ref.t.status!=='done')} onClose={()=>setEditRef(null)} onSave={(start,end)=>{const result=onSchedule(editRef,start,end);if(!result.ok){setWarning(result.error||'安排失败');return false}setWarning('');setEditRef(null);return true}} onClear={()=>{onSchedule(editRef,'','');setEditRef(null)}}/>}
   </>
 }
@@ -190,7 +411,7 @@ function ScheduleTaskModal({refItem,all,onClose,onSave,onClear}:{refItem:TaskRef
   const end = localDateTimeString(new Date(new Date(start).getTime()+duration*60000))
   const conflict = findOverlap(all,refItem.t,start,end)
   return <Modal title={`安排任务：${refItem.t.title}`} onClose={onClose}><div className="form-stack">
-    <p className="form-hint">{refItem.p.title} · {refItem.s.title} · 预计 {refItem.t.estimatedHours}h</p>
+    <p className="form-hint">{refItem.p.title} · {refItem.s.title} · 预计 {formatHours(refItem.t.estimatedHours)}h</p>
     {conflict&&<div className="conflict-warning">与「{conflict.title}」时间冲突；保存将被拒绝，请调整时间。</div>}
     {error&&<div className="conflict-warning">{error}</div>}
     <div className="form-two"><label>日期<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><label>开始时间<input type="time" value={time} step="900" onChange={e=>setTime(e.target.value)}/></label></div>

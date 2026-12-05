@@ -39,6 +39,8 @@ try {
     path.join(root, 'src', 'lib', 'dataCleanup.ts'),
     path.join(root, 'src', 'lib', 'legacyCleanup.ts'),
     path.join(root, 'src', 'lib', 'restoreCopy.ts'),
+    path.join(root, 'src', 'lib', 'pomodoro.ts'),
+    path.join(root, 'src', 'lib', 'navigation.ts'),
     '--outDir', outDir,
     '--module', 'commonjs',
     '--target', 'es2020',
@@ -76,7 +78,7 @@ try {
   const { moveItemBy, moveItemTo } = require(path.join(outDir, 'lib', 'reorder.js'))
   const { resolveActiveTimers } = require(path.join(outDir, 'lib', 'timer.js'))
   const { projectDateError, stageDateError, validateProjectDateRanges } = require(path.join(outDir, 'lib', 'validation.js'))
-  const { manualActualHours, timedHours, totalActualHours } = require(path.join(outDir, 'lib', 'actualHours.js'))
+  const { formatHours, manualActualHours, timedHours, totalActualHours } = require(path.join(outDir, 'lib', 'actualHours.js'))
   const { weekStartOf } = require(path.join(outDir, 'lib', 'reviews.js'))
   const { clearMetaTaskRefs, defaultPlanMeta, getPlanMeta, upsertPlanMeta, migrateLegacyReviews } = require(path.join(outDir, 'lib', 'meta.js'))
   const { analyzeProjects, analyzeLocalStorage, readStorageEstimate, describeStorageEntry, formatBytes, sizeLevel, utf8Bytes, SIZE_NOTICE_BYTES, SIZE_WARNING_BYTES, SIZE_DANGER_BYTES } = require(path.join(outDir, 'lib', 'storageStats.js'))
@@ -84,6 +86,8 @@ try {
   const { addTombstones, mergeTombstones, pruneTombstones } = require(path.join(outDir, 'lib', 'tombstones.js'))
   const { stripLegacyCleanupLogs } = require(path.join(outDir, 'lib', 'legacyCleanup.js'))
   const { parseStoredProjects } = require(path.join(outDir, 'lib', 'restoreCopy.js'))
+  const { createActivePomodoro, nextPhase, normalizePomodoroSettings, phaseMinutes, upcomingPhase } = require(path.join(outDir, 'lib', 'pomodoro.js'))
+  const { PAGE_PARENTS, PAGE_TITLES, isSecondaryPage, normalizePage, pageFromHash } = require(path.join(outDir, 'lib', 'navigation.js'))
   const demo = () => JSON.parse(JSON.stringify(demoProjects))
   const metaProject = meta => ({
     id: '__planflow_meta__', title: 'PlanFlow 计划数据', description: '', category: '系统', color: '#6d75df',
@@ -915,6 +919,61 @@ try {
         { id: 'recent', kind: 'project', deletedAt: '2026-11-01T00:00:00.000Z' },
       ], Date.parse('2026-12-03T00:00:00.000Z'))
       assert.deepEqual(pruned.map(item => item.id), ['recent'])
+    }],
+    ['pomodoro settings normalize minutes and long-break interval', () => {
+      assert.deepEqual(normalizePomodoroSettings(null), { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, longBreakEvery: 4 })
+      assert.deepEqual(normalizePomodoroSettings({ focusMinutes: 0, shortBreakMinutes: 999, longBreakMinutes: 12.6, longBreakEvery: 99 }), { focusMinutes: 1, shortBreakMinutes: 180, longBreakMinutes: 13, longBreakEvery: 12 })
+      assert.deepEqual(normalizePomodoroSettings({ focusMinutes: 40, shortBreakMinutes: 8, longBreakMinutes: 20, longBreakEvery: 1 }), { focusMinutes: 40, shortBreakMinutes: 8, longBreakMinutes: 20, longBreakEvery: 2 })
+      assert.equal(phaseMinutes('focus', { focusMinutes: 40, shortBreakMinutes: 8, longBreakMinutes: 20, longBreakEvery: 2 }), 40)
+      assert.equal(phaseMinutes('long', { focusMinutes: 40, shortBreakMinutes: 8, longBreakMinutes: 20, longBreakEvery: 2 }), 20)
+    }],
+    ['pomodoro automatic cycle reaches long break and resets', () => {
+      const settings = { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, longBreakEvery: 3 }
+      assert.deepEqual(nextPhase('focus', 0, settings), { mode: 'short', cycleFocusCount: 1 })
+      assert.deepEqual(nextPhase('short', 1, settings), { mode: 'focus', cycleFocusCount: 1 })
+      assert.deepEqual(nextPhase('focus', 2, settings), { mode: 'long', cycleFocusCount: 3 })
+      assert.deepEqual(nextPhase('long', 3, settings), { mode: 'focus', cycleFocusCount: 0 })
+      assert.deepEqual(nextPhase('focus', 1, settings, { countFocus: false }), { mode: 'short', cycleFocusCount: 1 })
+      assert.deepEqual(upcomingPhase(settings, 2), { mode: 'long', cycleFocusCount: 3 })
+    }],
+    ['pomodoro active phase uses a target end time and stable session id', () => {
+      const settings = { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, longBreakEvery: 4 }
+      const active = createActivePomodoro('focus', 0, settings, { now: Date.parse('2026-12-04T08:00:00.000Z'), deviceId: 'tab-a', sessionId: 's-1', taskId: 't-1' })
+      assert.equal(active.startedAt, '2026-12-04T08:00:00.000Z')
+      assert.equal(active.endsAt, '2026-12-04T08:25:00.000Z')
+      assert.equal(active.cycleFocusCount, 0)
+      assert.equal(active.sessionId, 's-1')
+      assert.equal(active.taskId, 't-1')
+      assert.equal(active.remainingSeconds, null)
+      assert.equal(active.minutes, 25)
+    }],
+    ['hour display removes floating tails and keeps estimated/actual consistent', () => {
+      assert.equal(formatHours(0), '0')
+      assert.equal(formatHours(20), '20')
+      assert.equal(formatHours(0.009000000000000001), '0.01')
+      assert.equal(formatHours(1.5), '1.5')
+      assert.equal(formatHours(0.1), '0.1')
+      assert.equal(formatHours(0.004), '<0.01')
+      const entries = [{ id: 'e1', taskId: 't1', projectId: 'p1', stageId: 's1', startedAt: '2026-12-04T09:00:00.000Z', endedAt: '2026-12-04T09:00:36.000Z', seconds: 36 }]
+      assert.equal(formatHours(timedHours(entries, 't1')), '0.01')
+      assert.equal(formatHours(totalActualHours(0, timedHours(entries, 't1'))), '0.01')
+    }],
+    ['navigation page metadata and hash parsing are stable', () => {
+      assert.equal(pageFromHash(''), 'home')
+      assert.equal(pageFromHash('#settings'), 'settings')
+      assert.equal(pageFromHash('#/reviews'), 'reviews')
+      assert.equal(pageFromHash('#not-a-page'), 'home')
+      assert.equal(normalizePage('calendar'), 'calendar')
+      assert.equal(normalizePage('unknown'), null)
+      assert.equal(isSecondaryPage('settings'), true)
+      assert.equal(isSecondaryPage('data-management'), true)
+      assert.equal(isSecondaryPage('projects'), false)
+      assert.equal(isSecondaryPage('more'), false)
+      assert.equal(PAGE_PARENTS.reviews, 'stats')
+      assert.equal(PAGE_PARENTS['data-management'], 'settings')
+      assert.equal(PAGE_PARENTS.today, 'more')
+      assert.equal(PAGE_TITLES.schedule, '每日计划')
+      assert.equal(PAGE_TITLES.projects, '项目详情')
     }],
   ]
 

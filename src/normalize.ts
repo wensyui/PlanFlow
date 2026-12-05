@@ -1,5 +1,6 @@
 import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinSummary, CheckinTask, FocusSession, HourlySummary, PlanMeta, PomodoroSettings, Priority, Project, QuadrantLevel, Stage, Status, Subtask, Task, TimeEntry, Review, Tombstone } from './types'
 import { isDateString, isDateTimeLocal } from './date'
+import { normalizePomodoroSettings as normalizePomodoroSettingsValue } from './lib/pomodoro'
 
 export interface NormalizeReport {
   changed: boolean
@@ -225,14 +226,21 @@ function normalizeActivePomodoro(raw: unknown): ActivePomodoro | null {
     endsAt: typeof raw.endsAt === 'string' ? raw.endsAt : null,
     remainingSeconds: typeof raw.remainingSeconds === 'number' && Number.isFinite(raw.remainingSeconds) ? raw.remainingSeconds : null,
     deviceId: typeof raw.deviceId === 'string' ? raw.deviceId : '',
+    ...(typeof raw.cycleFocusCount === 'number' && Number.isFinite(raw.cycleFocusCount) ? { cycleFocusCount: Math.max(0, Math.round(raw.cycleFocusCount)) } : {}),
+    ...(typeof raw.minutes === 'number' && Number.isFinite(raw.minutes) && raw.minutes > 0 ? { minutes: Math.min(180, Math.max(1, Math.round(raw.minutes))) } : {}),
+    ...(typeof raw.sessionId === 'string' && raw.sessionId ? { sessionId: raw.sessionId } : {}),
     ...(typeof raw.taskId === 'string' ? { taskId: raw.taskId } : {}),
   }
 }
 
 function normalizePomodoroSettings(raw: unknown): PomodoroSettings {
   const source = isPlainObject(raw) ? raw : {}
-  const clamp = (value: unknown, fallback: number) => typeof value === 'number' && Number.isFinite(value) ? Math.min(180, Math.max(1, Math.round(value))) : fallback
-  return { focusMinutes: clamp(source.focusMinutes, 25), shortBreakMinutes: clamp(source.shortBreakMinutes, 5), longBreakMinutes: clamp(source.longBreakMinutes, 15) }
+  return normalizePomodoroSettingsValue({
+    focusMinutes: source.focusMinutes as number,
+    shortBreakMinutes: source.shortBreakMinutes as number,
+    longBreakMinutes: source.longBreakMinutes as number,
+    longBreakEvery: source.longBreakEvery as number,
+  })
 }
 
 function normalizeCheckinTask(raw: unknown, index: number, ctx: Ctx): CheckinTask | null {

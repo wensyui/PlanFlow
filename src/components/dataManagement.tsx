@@ -15,7 +15,7 @@ import { previewCleanup } from '../lib/dataCleanup'
 import type { CleanupKind, CleanupPreview, CleanupRequest, CleanupResult } from '../lib/dataCleanup'
 import { parseStoredProjects, type RestoreOutcome } from '../lib/restoreCopy'
 import { getStorage } from '../storage'
-import { Modal } from './common'
+import { Modal, Select } from './common'
 
 export interface DeleteOutcome {
   ok: boolean
@@ -593,13 +593,13 @@ export function DataManagementPage({
       <div className="page-actions"><button type="button" className="secondary-btn" onClick={onBack}><ArrowLeft size={15}/> 返回设置</button></div>
     </div>
 
-    <section className="data-status-grid" aria-label="数据状态">
-      <div className={`data-status-card ${statusTone}`}><span>当前数据</span><b>{statusText}</b><small>{cloudSession ? (pending ? '存在待同步修改' : '没有待同步修改') : '只保存在当前浏览器'}</small></div>
-      <div className="data-status-card"><span>数据总量</span><b>{formatBytes(dataStats.bytes)}</b><small>{formatInt(dataStats.projects)} 项目 · {formatInt(dataStats.tasks)} 任务</small></div>
-      <div className="data-status-card"><span>localStorage</span><b>{localStats ? formatBytes(localStats.totalBytes) : '统计中…'}</b><small>{localStats ? `${formatInt(localStats.keyCount)} 个 key` : '读取中'}</small></div>
-      <div className="data-status-card" data-summary-card="hours"><span>工时汇总</span><b>{summarizedHours.toFixed(2)} h</b><small>{formatInt(hourlySummaries.length)} 条月度汇总</small></div>
-      <div className="data-status-card" data-summary-card="checkin"><span>打卡摘要</span><b>{formatInt(summarizedCheckinDays)} 天</b><small>{formatInt(summarizedCheckinCount)} 次 · {formatInt(checkinSummaries.length)} 条汇总</small></div>
-    </section>
+    <div className="data-status-line" aria-label="数据状态">
+      <span className="data-status-mode">{cloudSession ? '云端同步' : '本地模式'}</span>
+      <span>{formatBytes(dataStats.bytes)}</span>
+      {localStats && <span>{formatInt(localStats.keyCount)} 个 key</span>}
+      {pending && <span className="data-status-pending">存在待同步修改</span>}
+      {offline && <span className="data-status-pending">离线</span>}
+    </div>
 
     <nav className="data-tabs" aria-label="数据管理分区">
       <button type="button" data-data-tab="archive" className={tab === 'archive' ? 'active' : ''} onClick={() => setTab('archive')}><Archive size={15}/> 归档项目 <span>{archivedTotal}</span></button>
@@ -610,7 +610,7 @@ export function DataManagementPage({
     {tab === 'archive' && <section className="data-panel" data-data-panel="archive">
       <div className="data-filters data-archive-filters">
         <label className="data-search"><Search size={14}/><input aria-label="搜索归档项目" value={archiveKeyword} onChange={e => setArchiveKeyword(e.target.value)} placeholder="搜索归档项目"/></label>
-        <label>排序<select aria-label="归档排序" value={archiveSort} onChange={e => setArchiveSort(e.target.value as 'title' | 'size' | 'tasks')}><option value="title">按名称</option><option value="size">按大小</option><option value="tasks">按任务数</option></select></label>
+        <label>排序<Select aria-label="归档排序" value={archiveSort} onChange={e => setArchiveSort(e.target.value as 'title' | 'size' | 'tasks')}><option value="title">按名称</option><option value="size">按大小</option><option value="tasks">按任务数</option></Select></label>
       </div>
       {archived.length === 0 ? <div className="data-empty"><Archive size={24}/><b>{archivedTotal === 0 ? '没有归档项目' : '没有匹配的归档项目'}</b><p>{archivedTotal === 0 ? '归档项目会保留全部数据，但不出现在默认项目列表。' : '调整搜索条件后重试。'}</p></div> : <>
         <div className="data-card-grid">
@@ -633,12 +633,13 @@ export function DataManagementPage({
 
     {tab === 'history' && <section className="data-panel" data-data-panel="history">
       <div className="segmented data-kind-tabs">{(['timeEntries', 'focusSessions', 'checkinRecords'] as CleanupKind[]).map(value => <button key={value} type="button" data-history-kind={value} className={kind === value ? 'active' : ''} onClick={() => setKind(value)}>{kindLabels[value]}</button>)}</div>
+      {(hourlySummaries.length > 0 || checkinSummaries.length > 0) && <div className="data-summary-inline"><span data-summary-card="hours">工时汇总 {summarizedHours.toFixed(2)} h</span><span data-summary-card="checkin">打卡摘要 {formatInt(summarizedCheckinDays)} 天</span></div>}
       <div className="data-filters">
         <label className="data-search"><Search size={14}/><input aria-label="搜索历史记录" value={keyword} onChange={e => setKeyword(e.target.value)} placeholder="搜索任务、项目或内容"/></label>
         <label>开始日期<input aria-label="历史开始日期" type="date" value={start} onChange={e => setStart(e.target.value)}/></label>
         <label>结束日期<input aria-label="历史结束日期" type="date" value={end} onChange={e => setEnd(e.target.value)}/></label>
-        <label>项目<select aria-label="按项目筛选" value={projectFilter} onChange={e => setProjectFilter(e.target.value)}><option value="">全部项目</option>{projectOptions.map(([id, title]) => <option key={id} value={id}>{title}</option>)}</select></label>
-        <label>任务<select aria-label="按任务筛选" value={taskFilter} onChange={e => setTaskFilter(e.target.value)}><option value="">全部任务</option>{taskOptions.map(([id, title]) => <option key={id} value={id}>{title}</option>)}</select></label>
+        <label>项目<Select aria-label="按项目筛选" value={projectFilter} onChange={e => setProjectFilter(e.target.value)}><option value="">全部项目</option>{projectOptions.map(([id, title]) => <option key={id} value={id}>{title}</option>)}</Select></label>
+        <label>任务<Select aria-label="按任务筛选" value={taskFilter} onChange={e => setTaskFilter(e.target.value)}><option value="">全部任务</option>{taskOptions.map(([id, title]) => <option key={id} value={id}>{title}</option>)}</Select></label>
       </div>
       <div className="data-selection-bar">
         <span>筛选结果 {formatInt(filtered.length)} 条 · 已选 {formatInt(selected.size)} 条</span>
@@ -665,7 +666,7 @@ export function DataManagementPage({
     {tab === 'copies' && <section className="data-panel" data-data-panel="copies">
       <div className="data-filters">
         <label className="data-search"><Search size={14}/><input aria-label="搜索数据副本" value={copyKeyword} onChange={e => setCopyKeyword(e.target.value)} placeholder="搜索 key、类型或摘要"/></label>
-        <label>分类<select aria-label="副本分类" value={copyFilter} onChange={e => setCopyFilter(e.target.value)}><option value="all">全部</option><option value="main">主数据</option><option value="cloud-draft">云端草稿</option><option value="cloud-ack">云端确认</option><option value="cloud-emergency">冲突/应急副本</option><option value="backup">本地备份</option><option value="other">其他</option></select></label>
+        <label>分类<Select aria-label="副本分类" value={copyFilter} onChange={e => setCopyFilter(e.target.value)}><option value="all">全部</option><option value="main">主数据</option><option value="cloud-draft">云端草稿</option><option value="cloud-ack">云端确认</option><option value="cloud-emergency">冲突/应急副本</option><option value="backup">本地备份</option><option value="other">其他</option></Select></label>
       </div>
       {!localStats ? <div className="data-empty"><HardDrive size={24}/><b>统计中…</b></div> : !localStats.available ? <div className="data-empty"><ShieldAlert size={24}/><b>localStorage 不可用</b><p>{localStats.reason || '浏览器拒绝访问'}</p></div> : copyRows.length === 0 ? <div className="data-empty"><HardDrive size={24}/><b>没有匹配副本</b><p>调整分类或搜索条件后重试。</p></div> : <>
         <div className="data-copy-list">
@@ -718,6 +719,6 @@ export function DataManagementPage({
 
     {restoreState && <RestoreCopyModal storageKey={restoreState.key} label={restoreState.label} candidate={restoreState.projects} currentProjects={projects} error={restoreState.error} onClose={() => setRestoreState(null)} onConfirm={() => onRestoreStorageKey(restoreState.key)} onExport={() => onExportJson({ version: 4, exportedAt: new Date().toISOString(), action: 'before-restore-copy', projects, reviews: planMeta.reviews }, `planflow-before-restore-${today}.json`)}/>}
 
-    <p className="storage-note data-footnote">所有删除都作用于真实数据源；云端模式会显示“待同步”直到服务端确认。受保护的主数据、ACK、当前待同步草稿和旧复盘数据不能在此删除。</p>
+    <p className="storage-note data-footnote">删除操作直接作用于真实数据；主数据、ACK、同步草稿和旧复盘受保护，不可在此删除。</p>
   </div>
 }

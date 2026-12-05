@@ -9,7 +9,7 @@ export function defaultPlanMeta(): PlanMeta {
     focusSessions: [],
     activeTimer: null,
     activePomodoro: null,
-    pomodoroSettings: { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15 },
+    pomodoroSettings: { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, longBreakEvery: 4 },
     checkinTasks: [],
     checkinRecords: [],
     tombstones: [],

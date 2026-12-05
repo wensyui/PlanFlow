@@ -324,7 +324,8 @@ def test_template_draft_restore(browser, url):
         page.locator(".nav-item", has_text="项目模板").click()
         page.wait_for_selector("text=模板中心", timeout=5000)
         built_in = page.locator(".template-section").first.locator(".template-card").first
-        built_in.get_by_role("button", name="预览").click()
+        built_in.locator(".template-menu-btn").click()
+        built_in.get_by_role("button", name="预览", exact=True).click()
         page.get_by_role("dialog").get_by_role("button", name="编辑副本").click()
         page.wait_for_selector("text=TEMPLATE EDITOR", timeout=5000)
         page.get_by_role("button", name="编辑信息").click()
@@ -803,7 +804,7 @@ def test_project_archive_and_restore(browser, url):
         assert archived["status"] == "archived"
         assert archived["stages"][0]["tasks"][0]["id"] == "p6-archive-high-t1"
 
-        page.get_by_label("归档筛选").select_option("archived")
+        page.locator('select[aria-label="归档筛选"]').select_option("archived")
         archived_card = page.locator(".project-list-grid .project-card", has_text="高优先项目")
         assert archived_card.count() == 1
         archived_card.locator('button[aria-label="项目操作"]').click()
@@ -813,20 +814,23 @@ def test_project_archive_and_restore(browser, url):
         assert page.locator(".project-list-grid .project-card").count() == 1
         assert next(project for project in page.evaluate("JSON.parse(localStorage.getItem('planflow-v1-projects'))") if project["id"] == "p6-archive-high")["status"] == "active"
 
-        page.get_by_label("归档筛选").select_option("active")
+        page.locator('select[aria-label="归档筛选"]').select_option("active")
         page.locator(".project-list-grid .project-card", has_text="低优先项目").click()
         page.wait_for_selector(".project-title-row h1", timeout=5000)
-        page.get_by_role("button", name="归档项目", exact=True).click()
+        page.locator(".project-more-btn").click()
+        page.locator(".project-menu").get_by_role("button", name="归档项目", exact=True).click()
         page.locator(".modal").get_by_role("button", name="归档项目", exact=True).click()
         page.wait_for_timeout(400)
         low = next(project for project in page.evaluate("JSON.parse(localStorage.getItem('planflow-v1-projects'))") if project["id"] == "p6-archive-low")
         assert low["status"] == "archived" and low["stages"] and low["stages"][0]["tasks"]
-        page.get_by_role("button", name="恢复归档", exact=True).click()
+        page.locator(".project-more-btn").click()
+        page.locator(".project-menu").get_by_role("button", name="恢复归档", exact=True).click()
         page.locator(".modal").get_by_role("button", name="恢复归档", exact=True).click()
         page.wait_for_timeout(400)
         assert next(project for project in page.evaluate("JSON.parse(localStorage.getItem('planflow-v1-projects'))") if project["id"] == "p6-archive-low")["status"] == "active"
 
-        page.get_by_role("button", name="归档项目", exact=True).click()
+        page.locator(".project-more-btn").click()
+        page.locator(".project-menu").get_by_role("button", name="归档项目", exact=True).click()
         page.locator(".modal").get_by_role("button", name="归档项目", exact=True).click()
         page.wait_for_timeout(400)
         page.reload(wait_until="domcontentloaded")
@@ -834,7 +838,7 @@ def test_project_archive_and_restore(browser, url):
         page.locator('.sidebar .nav-item[data-nav="项目"]').click()
         page.wait_for_selector(".project-list-toolbar", timeout=5000)
         assert page.locator(".project-list-grid .project-card", has_text="低优先项目").count() == 0
-        page.get_by_label("归档筛选").select_option("archived")
+        page.locator('select[aria-label="归档筛选"]').select_option("archived")
         assert page.locator(".project-list-grid .project-card", has_text="低优先项目").count() == 1
         assert not errors, errors
         print("PASS archive/restore confirmation, default hiding, archive filter and reload persistence")
@@ -853,31 +857,31 @@ def test_project_list_filters_and_sort(browser, url):
         assert page.locator(".project-list-grid .project-card").count() == 3
         assert "归档项目" not in page.locator(".project-list-grid").inner_text()
 
-        page.get_by_label("项目状态筛选").select_option("paused")
+        page.locator('select[aria-label="项目状态筛选"]').select_option("paused")
         assert page.locator(".project-list-grid .project-card").count() == 1
         assert "暂停项目" in page.locator(".project-list-grid").inner_text()
-        page.get_by_label("项目状态筛选").select_option("all")
+        page.locator('select[aria-label="项目状态筛选"]').select_option("all")
 
-        page.get_by_label("项目分类筛选").select_option("工作")
+        page.locator('select[aria-label="项目分类筛选"]').select_option("工作")
         assert page.locator(".project-list-grid .project-card").count() == 2
-        page.get_by_label("项目分类筛选").select_option("all")
+        page.locator('select[aria-label="项目分类筛选"]').select_option("all")
 
-        page.get_by_label("归档筛选").select_option("all")
+        page.locator('select[aria-label="归档筛选"]').select_option("all")
         assert page.locator(".project-list-grid .project-card").count() == 4
-        page.get_by_label("归档筛选").select_option("archived")
+        page.locator('select[aria-label="归档筛选"]').select_option("archived")
         assert page.locator(".project-list-grid .project-card").count() == 1
         assert "归档项目" in page.locator(".project-list-grid").inner_text()
-        page.get_by_label("归档筛选").select_option("active")
+        page.locator('select[aria-label="归档筛选"]').select_option("active")
 
-        page.get_by_label("项目排序").select_option("priority")
+        page.locator('select[aria-label="项目排序"]').select_option("priority")
         assert "高优先项目" in page.locator(".project-list-grid .project-card").first.inner_text()
-        page.get_by_label("项目排序").select_option("name")
+        page.locator('select[aria-label="项目排序"]').select_option("name")
         names = page.locator(".project-list-grid .project-card-title").all_inner_texts()
         sorted_names = page.evaluate("(names) => [...names].sort((a,b) => a.localeCompare(b, 'zh-CN'))", names)
         assert names == sorted_names, names
-        page.get_by_label("项目排序").select_option("progress")
+        page.locator('select[aria-label="项目排序"]').select_option("progress")
         assert "高优先项目" in page.locator(".project-list-grid .project-card").first.inner_text()
-        page.get_by_label("项目排序").select_option("start-desc")
+        page.locator('select[aria-label="项目排序"]').select_option("start-desc")
         assert "高优先项目" in page.locator(".project-list-grid .project-card").first.inner_text()
 
         page.locator(".project-list-search input").fill("低优任务")
@@ -924,7 +928,7 @@ def test_nested_note_export_import(browser, url):
         page.wait_for_selector("text=确认导入数据", state="detached", timeout=5000)
         page.locator('.sidebar .nav-item[data-nav="项目"]').click()
         page.wait_for_selector(".project-list-toolbar", timeout=5000)
-        page.get_by_label("归档筛选").select_option("archived")
+        page.locator('select[aria-label="归档筛选"]').select_option("archived")
         assert page.locator(".project-list-grid .project-card", has_text="Phase4 项目").count() == 1
         page.locator(".project-list-grid .project-card", has_text="Phase4 项目").click()
         page.wait_for_selector(".stage-toggle", timeout=5000)
@@ -963,9 +967,9 @@ def test_mobile_project_list_and_checklist(browser, url):
         page.wait_for_selector(".project-list-toolbar", timeout=5000)
         assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 2
         assert page.locator(".project-list-grid .project-card").count() == 3
-        page.get_by_label("归档筛选").select_option("archived")
+        page.locator('select[aria-label="归档筛选"]').select_option("archived")
         assert page.locator(".project-list-grid .project-card", has_text="归档项目").count() == 1
-        page.get_by_label("归档筛选").select_option("active")
+        page.locator('select[aria-label="归档筛选"]').select_option("active")
         page.locator(".project-list-grid .project-card").first.click()
         page.wait_for_selector(".stage-toggle", timeout=5000)
         expand_first_stage(page)

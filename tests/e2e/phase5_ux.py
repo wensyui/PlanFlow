@@ -228,7 +228,9 @@ def test_stage_and_template_delete_entries(browser, url):
         page.wait_for_selector("text=我的模板", timeout=5000)
         my_section = page.locator(".template-section").nth(1)
         assert my_section.locator(".template-card").count() == 1
-        my_section.locator(".template-card").first.get_by_role("button", name="删除").click()
+        my_card = my_section.locator(".template-card").first
+        my_card.locator(".template-menu-btn").click()
+        my_card.get_by_role("button", name="删除", exact=True).click()
         page.locator(".modal").get_by_role("button", name="删除模板").click()
         page.wait_for_timeout(400)
         templates = page.evaluate("JSON.parse(localStorage.getItem('planflow-v1-projects')).filter(p=>p.isTemplate&&!p.isSystem)")
@@ -316,7 +318,8 @@ def test_checkin_multiple_records_and_management(browser, url):
         page.locator(".checkin-form").get_by_role("button", name="取消").click()
 
         card = page.locator(".checkin-card", has_text="每日阅读")
-        card.get_by_role("button", name="记录").click()
+        card.locator(".checkin-menu-btn").click()
+        card.get_by_role("button", name="记录详情", exact=True).click()
         page.wait_for_selector(".checkin-detail", timeout=5000)
         assert "这是一段很长的说明" in page.locator(".checkin-detail").inner_text()
         assert "全部打卡记录" in page.locator(".checkin-detail").inner_text()
@@ -327,14 +330,17 @@ def test_checkin_multiple_records_and_management(browser, url):
         page.wait_for_timeout(300)
         assert any(task["title"] == "每日阅读 30 分钟" for task in stored_meta(page)["checkinTasks"])
 
-        future.get_by_role("button", name="记录").click()
+        future.locator(".checkin-menu-btn").click()
+        future.get_by_role("button", name="记录详情", exact=True).click()
         page.wait_for_selector(".checkin-detail", timeout=5000)
         page.locator(".checkin-detail").get_by_role("button", name="删除任务").click()
         page.locator(".modal").get_by_role("button", name="删除常驻任务").click()
         page.wait_for_timeout(300)
         assert len(stored_meta(page)["checkinTasks"]) == 1
 
-        page.locator(".checkin-card", has_text="每日阅读 30 分钟").get_by_role("button", name="记录").click()
+        edited_card = page.locator(".checkin-card", has_text="每日阅读 30 分钟")
+        edited_card.locator(".checkin-menu-btn").click()
+        edited_card.get_by_role("button", name="记录详情", exact=True).click()
         page.wait_for_selector(".checkin-detail", timeout=5000)
         page.locator(".checkin-detail").get_by_role("button", name="删除任务").click()
         page.locator(".modal").get_by_role("button", name="删除常驻任务").click()
@@ -528,7 +534,8 @@ def test_mobile_navigation_all_pages(browser, url):
         assert count_size >= 40, count_size
         assert button_box and button_box["height"] >= 44, button_box
         assert no_overflow(page)
-        mobile_card.get_by_role("button", name="记录").click()
+        mobile_card.locator(".checkin-menu-btn").click()
+        mobile_card.get_by_role("button", name="记录详情", exact=True).click()
         page.wait_for_selector(".checkin-detail", timeout=5000)
         detail_box = page.locator(".modal").bounding_box()
         assert detail_box and detail_box["height"] <= 844
@@ -541,9 +548,11 @@ def test_mobile_navigation_all_pages(browser, url):
             page.locator(f'.mobile-more-list button[data-page="{target}"]').click()
             page.wait_for_timeout(250)
             assert no_overflow(page), target
-            assert page.locator('.mobile-bottom-nav button[data-page="more"]').get_attribute("class") and "active" in page.locator('.mobile-bottom-nav button[data-page="more"]').get_attribute("class")
-            page.locator('.mobile-bottom-nav button[data-page="more"]').click()
+            assert page.locator(".mobile-bottom-nav").count() == 0, target
+            assert page.locator(".mobile-back-btn").is_visible(), target
+            page.locator(".mobile-back-btn").click()
             page.wait_for_selector(".mobile-more-list", timeout=5000)
+            assert page.locator('.mobile-bottom-nav button[data-page="more"]').is_visible()
 
         page.locator('.mobile-more-list button[data-page="templates"]').click()
         page.wait_for_selector("text=模板中心", timeout=5000)

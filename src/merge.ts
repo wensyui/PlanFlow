@@ -40,7 +40,7 @@ function defaultMeta(): PlanMeta {
     focusSessions: [],
     activeTimer: null,
     activePomodoro: null,
-    pomodoroSettings: { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15 },
+    pomodoroSettings: { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, longBreakEvery: 4 },
     checkinTasks: [],
     checkinRecords: [],
     tombstones: [],
@@ -155,7 +155,7 @@ function mergeMetaValue(base: PlanMeta | undefined, local: PlanMeta | undefined,
     if (!mergedTimeEntries.some(item => item.id === entry.id)) mergedTimeEntries.push(entry)
   }
 
-  const settings = (['focusMinutes', 'shortBreakMinutes', 'longBreakMinutes'] as (keyof PomodoroSettings)[]).reduce((result, key) => {
+  const settings = (['focusMinutes', 'shortBreakMinutes', 'longBreakMinutes', 'longBreakEvery'] as (keyof PomodoroSettings)[]).reduce((result, key) => {
     result[key] = localMeta.pomodoroSettings[key] !== baseMeta.pomodoroSettings[key]
       ? localMeta.pomodoroSettings[key]
       : remoteMeta.pomodoroSettings[key]

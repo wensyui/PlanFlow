@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js'
 import {
   Activity, Bell, CalendarCheck, CalendarDays, Check, CheckCircle2, Clock3,
-  ChevronRight, Cloud,
-  FolderKanban, LayoutDashboard, ListTodo, LogIn, LogOut, Menu,
+  ChevronLeft, ChevronRight, Cloud,
+  FolderKanban, LayoutDashboard, ListTodo, LogIn, LogOut,
   Settings, Target,
   PanelLeftClose, PanelLeftOpen,
-  Search, Layers, BellRing, Timer, Plus, BookOpen
+  Search, Layers, BellRing, Timer, Plus, BookOpen, UserRound, X
 } from 'lucide-react'
 import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSession, PlanMeta, PomodoroMode, PomodoroSettings, Priority, Project, ProjectStatus, QuadrantLevel, Review, Stage, Status, Task, TimeEntry } from './types'
 import { PLAN_META_PROJECT_ID } from './types'
@@ -58,12 +58,15 @@ import type { CleanupRequest, CleanupResult } from './lib/dataCleanup'
 import { describeStorageEntry, utf8Bytes } from './lib/storageStats'
 import { clearLegacyLocalCleanupLog, stripLegacyCleanupLogs } from './lib/legacyCleanup'
 import { parseStoredProjects, type RestoreOutcome } from './lib/restoreCopy'
+import { PAGE_TITLES, PAGE_PARENTS, isSecondaryPage, pageFromHash, readInitialPage, type AppPage } from './lib/navigation'
+import { createActivePomodoro, nextPhase, normalizePomodoroSettings, phaseLabel, phaseMinutes } from './lib/pomodoro'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const SUPABASE_KEY = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY) as string | undefined
 const supabase: SupabaseClient | null = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null
 const MAX_CLOUD_RETRIES = 3
 const CLOUD_RETRY_DELAYS = [3000, 10000, 30000]
+let pomodoroAudio: AudioContext | null = null
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
 type CloudLoadStatus = 'idle' | 'loading' | 'ready' | 'error' | 'conflict'
 
@@ -172,7 +175,7 @@ function App() {
   const [initialLoad] = useState(loadInitialProjects)
   const [projects, setProjects] = useState<Project[]>(initialLoad.projects)
   const [today, setToday] = useState(localDateString)
-  const [page, setPage] = useState<'home' | 'project-list' | 'projects' | 'today' | 'calendar' | 'schedule' | 'checkin' | 'stats' | 'reviews' | 'templates' | 'settings' | 'data-management' | 'more'>('home')
+  const [page, setPageState] = useState<AppPage>(() => readInitialPage())
   const [calendarView, setCalendarView] = useState<'month' | 'week' | 'day'>('month')
   const [calendarCursor, setCalendarCursor] = useState(today)
   const [calendarSelected, setCalendarSelected] = useState(today)
@@ -193,12 +196,10 @@ function App() {
   const [editingProject, setEditingProject] = useState<Project | null>(null)
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null)
   const [templateDraft, setTemplateDraft] = useState<{ source: Project; draft: Project } | null>(null)
-  const [mobileMenu, setMobileMenu] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [toast, setToast] = useState('')
   const [userEmail, setUserEmail] = useState<string | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
   const [localStatus, setLocalStatus] = useState<SaveStatus>('idle')
@@ -218,6 +219,9 @@ function App() {
   const [remoteUpdateAvailable, setRemoteUpdateAvailable] = useState(false)
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null)
   const [confirmDialog, setConfirmDialog] = useState<ConfirmState | null>(null)
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(
+    () => typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
+  )
 
   const revRef = useRef(0)
   const epochRef = useRef(0)
@@ -256,6 +260,43 @@ function App() {
   const localErrorNotifiedRef = useRef(false)
   const localWriteBlockedRef = useRef(false)
   const legacyCloudCleanupPendingRef = useRef(false)
+
+  // Page navigation is mirrored into the URL hash and browser history so the
+  // mobile back gesture, internal back button and refresh all agree.
+  const pageRef = useRef<AppPage>(page)
+  pageRef.current = page
+  const pageIndexRef = useRef(0)
+  function navigate(next: AppPage, options: { replace?: boolean } = {}) {
+    if (next === pageRef.current) { setPageState(next); return }
+    if (!options.replace) pageIndexRef.current += 1
+    const state = { planflowPage: next, planflowIndex: pageIndexRef.current }
+    if (options.replace) window.history.replaceState(state, '', `#${next}`)
+    else window.history.pushState(state, '', `#${next}`)
+    pageRef.current = next
+    setPageState(next)
+    if (!options.replace) window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+  const setPage = navigate
+  function goBack() {
+    if (pageIndexRef.current > 0) { window.history.back(); return }
+    navigate(PAGE_PARENTS[pageRef.current] ?? 'home', { replace: true })
+  }
+  const secondaryPage = isSecondaryPage(page)
+
+  useEffect(() => {
+    const initial = pageRef.current
+    window.history.replaceState({ planflowPage: initial, planflowIndex: pageIndexRef.current }, '', `#${initial}`)
+    const onPop = (event: PopStateEvent) => {
+      const state = event.state as { planflowPage?: AppPage; planflowIndex?: number } | null
+      const next = state?.planflowPage ?? pageFromHash(window.location.hash)
+      pageIndexRef.current = typeof state?.planflowIndex === 'number' ? state.planflowIndex : 0
+      pageRef.current = next
+      setPageState(next)
+      window.scrollTo({ top: 0, behavior: 'auto' })
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
 
   const planMeta = useMemo(() => getPlanMeta(projects), [projects])
   const reviews = planMeta.reviews
@@ -2174,7 +2215,6 @@ function App() {
     setExpandedStages(ids => ids.includes(stage.id) ? ids : [...ids, stage.id])
     setPage('projects')
     setSearch('')
-    setMobileSearchOpen(false)
     window.setTimeout(() => {
       const node = document.querySelector<HTMLElement>(`[data-stage-id="${stage.id}"]`)
       node?.scrollIntoView({ block: 'center', behavior: 'smooth' })
@@ -2392,33 +2432,69 @@ function App() {
   }
 
   function pomodoroMinutes(mode: PomodoroMode) {
-    const settings = getPlanMeta(projectsRef.current).pomodoroSettings
-    return mode === 'focus' ? settings.focusMinutes : mode === 'short' ? settings.shortBreakMinutes : settings.longBreakMinutes
+    return phaseMinutes(mode, getPlanMeta(projectsRef.current).pomodoroSettings)
   }
 
-  function startPomodoro(mode: PomodoroMode, task?: Task) {
-    if (activePomodoro) { notify('已有番茄钟在进行，请先暂停或跳过'); return }
-    const minutes = pomodoroMinutes(mode)
-    const now = Date.now()
-    const nowText = new Date(now).toISOString()
+  function playPomodoroChime() {
+    try {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      if (!Ctx) return
+      pomodoroAudio ??= new Ctx()
+      const ctx = pomodoroAudio
+      if (ctx.state === 'suspended') void ctx.resume()
+      const start = ctx.currentTime
+      ;[0, 0.2].forEach((offset, index) => {
+        const oscillator = ctx.createOscillator()
+        const gain = ctx.createGain()
+        oscillator.type = 'sine'
+        oscillator.frequency.value = index === 0 ? 880 : 1174
+        gain.gain.setValueAtTime(0.0001, start + offset)
+        gain.gain.exponentialRampToValueAtTime(0.16, start + offset + 0.02)
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.18)
+        oscillator.connect(gain)
+        gain.connect(ctx.destination)
+        oscillator.start(start + offset)
+        oscillator.stop(start + offset + 0.2)
+      })
+    } catch {
+      // Sound is a progressive enhancement;计时本身不受影响。
+    }
+  }
+
+  function announcePomodoro(fromMode: PomodoroMode, nextMode: PomodoroMode, message: string) {
+    notify(message)
+    playPomodoroChime()
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+    try {
+      const title = fromMode === 'focus'
+        ? nextMode === 'long' ? '开始长休息' : '开始短休息'
+        : '开始专注'
+      new Notification(title, { body: message, tag: 'planflow-pomodoro' })
+    } catch {
+      // 通知失败时保留站内 Toast 和提示音。
+    }
+  }
+
+  function startPomodoro(task?: Task) {
+    if (activePomodoro) { notify('已有番茄钟在进行，请先暂停、跳过或重置'); return }
+    const settings = getPlanMeta(projectsRef.current).pomodoroSettings
     const taskRef = task ? findTaskRef(projects, task.id) : null
-    updateProjects(prev => updatePlanMeta(prev, meta => ({
-      ...meta,
-      activePomodoro: {
-        mode, startedAt: nowText, endsAt: new Date(now + minutes * 60000).toISOString(),
-        remainingSeconds: null, deviceId: tabIdRef.current,
-        ...(taskRef ? { taskId: taskRef.task.id } : {}),
-      },
-    })))
+    const active = createActivePomodoro('focus', 0, settings, {
+      taskId: taskRef?.task.id,
+      deviceId: tabIdRef.current,
+      sessionId: uid(),
+    })
+    updateProjects(prev => updatePlanMeta(prev, meta => ({ ...meta, activePomodoro: active })))
     setFocusPanelOpen(true)
-    notify(mode === 'focus' ? `开始专注 ${minutes} 分钟` : `开始休息 ${minutes} 分钟`)
+    playPomodoroChime()
+    notify(`开始专注 ${settings.focusMinutes} 分钟`)
   }
 
   function pausePomodoro() {
     const active = getPlanMeta(projectsRef.current).activePomodoro
     if (!active?.endsAt) return
     const remaining = Math.max(0, Math.ceil((new Date(active.endsAt).getTime() - Date.now()) / 1000))
-    if (remaining <= 0) { finishPomodoro(); return }
+    if (remaining <= 0) { completePomodoroPhase(); return }
     updateProjects(prev => updatePlanMeta(prev, meta => meta.activePomodoro ? ({
       ...meta,
       activePomodoro: { ...meta.activePomodoro, endsAt: null, remainingSeconds: remaining },
@@ -2443,39 +2519,92 @@ function App() {
   function recordFocusSession(active: ActivePomodoro, completed: boolean, minutes: number) {
     const now = new Date().toISOString()
     const session: FocusSession = {
-      id: uid(), mode: active.mode, startedAt: active.startedAt, endedAt: now,
+      id: active.sessionId ?? uid(), mode: active.mode, startedAt: active.startedAt, endedAt: now,
       minutes, completed,
       ...(active.taskId ? { taskId: active.taskId } : {}),
     }
     return session
   }
 
-  function finishPomodoro() {
-    const active = getPlanMeta(projectsRef.current).activePomodoro
-    if (!active) return
-    const minutes = pomodoroMinutes(active.mode)
-    const session = recordFocusSession(active, true, minutes)
-    updateProjects(prev => updatePlanMeta(prev, meta => ({ ...meta, activePomodoro: null, focusSessions: [session, ...meta.focusSessions] })))
-    notify(active.mode === 'focus' ? `专注完成 ${minutes} 分钟` : '休息结束')
+  function appendFocusSession(meta: PlanMeta, session: FocusSession | null): FocusSession[] {
+    if (!session || meta.focusSessions.some(item => item.id === session.id)) return meta.focusSessions
+    return [session, ...meta.focusSessions]
   }
 
-  function skipPomodoro() {
-    const active = getPlanMeta(projectsRef.current).activePomodoro
+  /** 自然结束当前阶段：记录完成，并按状态机自动进入下一阶段。 */
+  function completePomodoroPhase() {
+    const meta = getPlanMeta(projectsRef.current)
+    const active = meta.activePomodoro
     if (!active) return
-    const started = new Date(active.startedAt).getTime()
-    const elapsedMinutes = Math.max(0, Math.floor((Date.now() - started) / 60000))
-    const session = active.mode === 'focus' && elapsedMinutes > 0 ? recordFocusSession(active, false, elapsedMinutes) : null
-    updateProjects(prev => updatePlanMeta(prev, meta => ({
-      ...meta,
-      activePomodoro: null,
-      ...(session ? { focusSessions: [session, ...meta.focusSessions] } : {}),
-    })))
-    notify('已跳过当前番茄阶段')
+    const settings = meta.pomodoroSettings
+    const minutes = active.minutes ?? phaseMinutes(active.mode, settings)
+    const session = recordFocusSession(active, true, minutes)
+    const transition = nextPhase(active.mode, active.cycleFocusCount ?? 0, settings)
+    const next = createActivePomodoro(transition.mode, transition.cycleFocusCount, settings, {
+      taskId: active.taskId,
+      deviceId: tabIdRef.current,
+      sessionId: uid(),
+    })
+    updateProjects(prev => updatePlanMeta(prev, current => {
+      const live = current.activePomodoro
+      if (!live || live.startedAt !== active.startedAt || live.mode !== active.mode) return current
+      return { ...current, activePomodoro: next, focusSessions: appendFocusSession(current, session) }
+    }))
+    const nextMinutes = phaseMinutes(transition.mode, settings)
+    announcePomodoro(
+      active.mode,
+      transition.mode,
+      active.mode === 'focus'
+        ? `专注完成 ${minutes} 分钟，开始${phaseLabel(transition.mode)} ${nextMinutes} 分钟`
+        : `休息结束，开始专注 ${nextMinutes} 分钟`,
+    )
+  }
+
+  /** 提前结束会记录本次专注（未完成），并计入轮次；跳过不记录、不计轮次。 */
+  function endPomodoro(reason: 'early' | 'skip') {
+    const meta = getPlanMeta(projectsRef.current)
+    const active = meta.activePomodoro
+    if (!active) return
+    const settings = meta.pomodoroSettings
+    const startedAt = new Date(active.startedAt).getTime()
+    const elapsedMinutes = Math.max(0, Math.floor((Date.now() - startedAt) / 60000))
+    const session = reason === 'early' && active.mode === 'focus' && elapsedMinutes > 0
+      ? recordFocusSession(active, false, elapsedMinutes)
+      : null
+    const transition = nextPhase(active.mode, active.cycleFocusCount ?? 0, settings, { countFocus: reason === 'early' && elapsedMinutes > 0 })
+    const next = createActivePomodoro(transition.mode, transition.cycleFocusCount, settings, {
+      taskId: active.taskId,
+      deviceId: tabIdRef.current,
+      sessionId: uid(),
+    })
+    updateProjects(prev => updatePlanMeta(prev, current => {
+      const live = current.activePomodoro
+      if (!live || live.startedAt !== active.startedAt || live.mode !== active.mode) return current
+      return { ...current, activePomodoro: next, focusSessions: appendFocusSession(current, session) }
+    }))
+    notify(reason === 'early' ? `已提前结束，进入${phaseLabel(transition.mode)}` : `已跳过，进入${phaseLabel(transition.mode)}`)
+  }
+
+  function resetPomodoro() {
+    updateProjects(prev => updatePlanMeta(prev, meta => ({ ...meta, activePomodoro: null })))
+    notify('已重置番茄钟，本次不记录')
+  }
+
+  async function requestPomodoroNotifications() {
+    if (typeof Notification === 'undefined') { notify('当前浏览器不支持系统通知'); return }
+    try {
+      const permission = await Notification.requestPermission()
+      setNotificationPermission(permission)
+      notify(permission === 'granted' ? '系统提醒已开启' : permission === 'denied' ? '通知被浏览器阻止，阶段切换仍会播放提示音' : '未开启系统通知')
+    } catch {
+      notify('无法请求通知权限，阶段切换仍会播放提示音')
+    }
   }
 
   function updatePomodoroSettings(settings: PomodoroSettings) {
-    updateProjects(prev => updatePlanMeta(prev, meta => ({ ...meta, pomodoroSettings: settings })))
-    notify('番茄钟时长已保存')
+    const safe = normalizePomodoroSettings(settings)
+    updateProjects(prev => updatePlanMeta(prev, meta => ({ ...meta, pomodoroSettings: safe })))
+    notify('番茄钟设置已保存')
   }
 
   function scheduleTask(ref: { p: Project; s: Stage; t: Task }, start: string, end: string): { ok: boolean; error?: string } {
@@ -2671,12 +2800,31 @@ function App() {
     return () => window.clearInterval(interval)
   }, [Boolean(activeTimer), Boolean(activePomodoro)])
 
+  // Background tabs throttle intervals; a one-shot timeout at the exact target
+  // end time keeps the phase transition prompt when the browser allows it.
+  useEffect(() => {
+    if (!activePomodoro?.endsAt) return
+    const delay = Math.max(0, new Date(activePomodoro.endsAt).getTime() - Date.now()) + 40
+    const timeout = window.setTimeout(() => setNowTick(Date.now()), Math.min(delay, 2147483647))
+    return () => window.clearTimeout(timeout)
+  }, [activePomodoro?.endsAt])
+
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) setNowTick(Date.now()) }
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+
   useEffect(() => {
     if (!activePomodoro?.endsAt || nowTick < new Date(activePomodoro.endsAt).getTime()) return
     if (pomodoroFinishingRef.current) return
     pomodoroFinishingRef.current = true
-    finishPomodoro()
-    pomodoroFinishingRef.current = false
+    completePomodoroPhase()
+    window.setTimeout(() => { pomodoroFinishingRef.current = false }, 0)
   }, [nowTick, activePomodoro])
 
   const cloudSession = Boolean(supabase && userEmail)
@@ -2708,7 +2856,7 @@ function App() {
                         ? '同步中'
                         : cloudStatus === 'saved'
                           ? '已同步'
-                          : '已连接'
+                          : '已同步'
   const syncClickable = cloudSession
     ? Boolean(conflict) || Boolean(tabConflict) || Boolean(localSourceConflict) || cloudLoadStatus === 'conflict' || cloudLoadStatus === 'error' || cloudStatus === 'error' || draftUnsynced || remoteUpdateAvailable || offline
     : localStatus === 'error'
@@ -2909,30 +3057,29 @@ function App() {
     notify('本地存在多份数据，点击同步状态可选择保留哪一份')
   }
 
-  return <div className="app-shell">
-    <aside className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileMenu ? 'mobile-open' : ''}`}>
+  return <div className={`app-shell ${secondaryPage ? 'mobile-secondary' : ''}`}>
+    <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
       <div className="brand"><div className="brand-mark"><Target size={19}/></div>{!collapsed && <div><b>PlanFlow</b><span>把计划变成进度</span></div>}</div>
       <div className="nav-label">工作空间</div>
       <nav className="main-nav">
-        <NavButton icon={<LayoutDashboard size={18}/>} label="总览" active={page === 'home'} collapsed={collapsed} onClick={() => {setPage('home');setMobileMenu(false)}}/>
-        <NavButton icon={<FolderKanban size={18}/>} label="项目" active={page === 'project-list' || page === 'projects'} collapsed={collapsed} onClick={() => {setPage('project-list');setMobileMenu(false)}} count={workProjects.length}/>
-        <NavButton icon={<Layers size={18}/>} label="项目模板" active={page === 'templates'} collapsed={collapsed} onClick={() => {setPage('templates');setMobileMenu(false)}} count={templates.length}/>
-        <NavButton icon={<CalendarDays size={18}/>} label="日历" active={page === 'calendar'} collapsed={collapsed} onClick={() => {setPage('calendar');setMobileMenu(false)}}/>
-        <NavButton icon={<Clock3 size={18}/>} label="每日计划" active={page === 'schedule'} collapsed={collapsed} onClick={() => {setPage('schedule');setMobileMenu(false)}}/>
-        <NavButton icon={<CalendarCheck size={18}/>} label="常驻打卡" active={page === 'checkin'} collapsed={collapsed} onClick={() => {setPage('checkin');setMobileMenu(false)}} count={planMeta.checkinTasks.length}/>
-        <NavButton icon={<Activity size={18}/>} label="复盘统计" active={page === 'stats'} collapsed={collapsed} onClick={() => {setPage('stats');setMobileMenu(false)}}/>
-        <NavButton icon={<BookOpen size={18}/>} label="复盘历史" active={page === 'reviews'} collapsed={collapsed} onClick={() => {setPage('reviews');setMobileMenu(false)}} count={reviews.length}/>
+        <NavButton icon={<LayoutDashboard size={18}/>} label="总览" active={page === 'home'} collapsed={collapsed} onClick={() => {setPage('home')}}/>
+        <NavButton icon={<FolderKanban size={18}/>} label="项目" active={page === 'project-list' || page === 'projects'} collapsed={collapsed} onClick={() => {setPage('project-list')}} count={workProjects.length}/>
+        <NavButton icon={<Layers size={18}/>} label="项目模板" active={page === 'templates'} collapsed={collapsed} onClick={() => {setPage('templates')}} count={templates.length}/>
+        <NavButton icon={<CalendarDays size={18}/>} label="日历" active={page === 'calendar'} collapsed={collapsed} onClick={() => {setPage('calendar')}}/>
+        <NavButton icon={<Clock3 size={18}/>} label="每日计划" active={page === 'schedule'} collapsed={collapsed} onClick={() => {setPage('schedule')}}/>
+        <NavButton icon={<CalendarCheck size={18}/>} label="常驻打卡" active={page === 'checkin'} collapsed={collapsed} onClick={() => {setPage('checkin')}} count={planMeta.checkinTasks.length}/>
+        <NavButton icon={<Activity size={18}/>} label="复盘统计" active={page === 'stats'} collapsed={collapsed} onClick={() => {setPage('stats')}}/>
+        <NavButton icon={<BookOpen size={18}/>} label="复盘历史" active={page === 'reviews'} collapsed={collapsed} onClick={() => {setPage('reviews')}} count={reviews.length}/>
       </nav>
       <div className="sidebar-bottom">
         <button type="button" className="sidebar-toggle" onClick={()=>setCollapsed(!collapsed)} title={collapsed?'展开导航':'收起导航'} aria-label={collapsed?'展开导航':'收起导航'}>{collapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}{!collapsed&&<span>收起导航</span>}</button>
         <div className="account-card"><div className="sync-icon"><Cloud size={16}/></div><div><b>{userEmail || (supabase ? '未登录账号' : '本地体验模式')}</b><span>{supabase ? (userEmail ? '云端同步已开启' : '登录后开启多端同步') : '数据保存在当前浏览器'}</span></div></div>
-        <NavButton icon={<Settings size={18}/>} label="设置与数据" active={page === 'settings' || page === 'data-management'} collapsed={collapsed} onClick={() => {setPage('settings');setMobileMenu(false)}}/>
+        <NavButton icon={<Settings size={18}/>} label="设置与数据" active={page === 'settings' || page === 'data-management'} collapsed={collapsed} onClick={() => {setPage('settings')}}/>
         {userEmail ? <NavButton icon={<LogOut size={18}/>} label="退出登录" collapsed={collapsed} onClick={signOut}/> : supabase ? <NavButton icon={<LogIn size={18}/>} label="登录 / 注册" collapsed={collapsed} onClick={() => setAuthOpen(true)}/> : null}
       </div>
     </aside>
-    {mobileMenu && <div className="mobile-scrim" onClick={() => setMobileMenu(false)}/>}
     <main className="main-area">
-      <header className="topbar"><button className="icon-btn mobile-menu-btn" onClick={() => setMobileMenu(true)} aria-label="打开导航菜单"><Menu size={20}/></button><div className="breadcrumb">工作空间 <ChevronRight size={14}/> <b>{page === 'home' ? '总览' : page === 'project-list' ? '项目' : page === 'projects' ? '项目详情' : page === 'today' ? '今日任务' : page === 'calendar' ? '日历' : page === 'schedule' ? '每日计划' : page === 'checkin' ? '常驻打卡' : page === 'more' ? '我的' : page === 'templates' ? '项目模板' : page === 'settings' ? '设置与数据' : page === 'data-management' ? '数据管理' : page === 'reviews' ? '复盘历史' : '复盘统计'}</b></div><div className="top-actions"><button type="button" className="primary-btn small topbar-create" onClick={()=>setShowProjectModal(true)}><Plus size={15}/><span>新建项目</span></button><div className="global-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索项目、任务或标签" aria-label="全局搜索"/>{search.trim() && <div className="search-results">{filteredProjects.slice(0,4).map(p=><button key={p.id} onClick={()=>{setActiveProjectId(p.id);setPage('projects');setSearch('')}}><FolderKanban size={14}/><span>{p.title}</span><small>项目</small></button>)}{searchStages.map(x=><button key={`${x.p.id}-${x.s.id}`} onClick={()=>openStageSearchResult(x.p,x.s)}><Layers size={14}/><span>{x.s.title}</span><small>{x.p.title} · 阶段</small></button>)}{searchTasks.map(x=><button key={`${x.p.id}-${x.t.id}`} onClick={()=>{setActiveProjectId(x.p.id);setPage('projects');setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id});setSearch('')}}><ListTodo size={14}/><span>{x.t.title}</span><small>{x.p.title}</small></button>)}{filteredProjects.length === 0 && searchStages.length === 0 && searchTasks.length === 0 && <p className="search-empty">没有匹配结果</p>}</div>}</div><button type="button" className="icon-btn mobile-search-btn" onClick={()=>setMobileSearchOpen(true)} title="全局搜索" aria-label="打开全局搜索"><Search size={18}/></button><button type="button" className={`icon-btn focus-btn ${activeTimer || activePomodoro ? 'active' : ''}`} onClick={()=>setFocusPanelOpen(true)} title="计时与专注" aria-label="打开计时与专注">{activeTimer||activePomodoro ? <span className="focus-mini-time">{activeTimer ? formatDuration(timerSeconds) : formatDuration(pomodoroRemaining)}</span> : <Timer size={18}/>}</button><button type="button" className={`sync-status ${syncBusy ? 'busy' : ''} ${syncClickable ? 'clickable' : ''} ${syncError ? 'error' : ''}`} onClick={syncClickable ? handleSyncRetry : undefined} title={syncClickable ? '点击重试同步' : syncLabelText}><span className="sync-dot"/>{syncLabelText}</button><button className="icon-btn bell-btn" title="提醒" aria-label="查看提醒" onClick={()=>setNotificationsOpen(v=>!v)}><Bell size={18}/>{reminders.length>0&&<span className="bell-badge">{reminders.length>9?'9+':reminders.length}</span>}</button>{notificationsOpen && <div className="notification-panel"><div className="notification-head"><b>提醒</b><button className="text-btn" onClick={()=>setNotificationsOpen(false)}>关闭</button></div><p className="notification-summary">今天 {todayTasks.length} 项到期或逾期，另有 {upcoming.length} 项即将到期。</p>{reminders.slice(0,8).map(x=><button className="notification-item" key={`${x.p.id}-${x.t.id}`} onClick={()=>{setNotificationsOpen(false);setActiveProjectId(x.p.id);setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id})}}><BellRing size={14}/><span><b>{x.t.title}</b><small>{x.p.title} · {fmt(x.t.dueDate)}{x.t.dueDate<today?' · 已逾期':''}</small></span></button>)}{reminders.length===0&&<p className="search-empty">暂无需要提醒的任务</p>}</div>}<div className="avatar" title={userEmail||'本地体验模式'}>{userEmail ? userEmail[0].toUpperCase() : 'P'}</div></div></header>
+      <header className="topbar">{secondaryPage ? <button type="button" className="icon-btn mobile-back-btn" onClick={goBack} aria-label="返回上一级"><ChevronLeft size={21}/></button> : <div className="mobile-topbar-brand" aria-hidden="true"><Target size={18}/></div>}<div className="breadcrumb">工作空间 <ChevronRight size={14}/> <b>{PAGE_TITLES[page]}</b></div><div className="top-actions"><button type="button" className="primary-btn small topbar-create" onClick={()=>setShowProjectModal(true)}><Plus size={15}/><span>新建项目</span></button><div className="global-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={typeof window !== 'undefined' && window.innerWidth <= 767 ? '搜索项目或任务' : '搜索项目、任务或标签'} aria-label="全局搜索"/>{search && <button type="button" className="search-clear" aria-label="清除搜索" onClick={()=>setSearch('')}><X size={13}/></button>}{search.trim() && <div className="search-results">{filteredProjects.slice(0,4).map(p=><button key={p.id} onClick={()=>{setActiveProjectId(p.id);setPage('projects');setSearch('')}}><FolderKanban size={14}/><span>{p.title}</span><small>项目</small></button>)}{searchStages.map(x=><button key={`${x.p.id}-${x.s.id}`} onClick={()=>openStageSearchResult(x.p,x.s)}><Layers size={14}/><span>{x.s.title}</span><small>{x.p.title} · 阶段</small></button>)}{searchTasks.map(x=><button key={`${x.p.id}-${x.t.id}`} onClick={()=>{setActiveProjectId(x.p.id);setPage('projects');setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id});setSearch('')}}><ListTodo size={14}/><span>{x.t.title}</span><small>{x.p.title}</small></button>)}{filteredProjects.length === 0 && searchStages.length === 0 && searchTasks.length === 0 && <p className="search-empty">没有匹配结果</p>}</div>}</div><button type="button" className={`icon-btn focus-btn ${activeTimer || activePomodoro ? 'active' : ''}`} onClick={()=>setFocusPanelOpen(true)} title="计时与专注" aria-label="打开计时与专注">{activeTimer||activePomodoro ? <span className="focus-mini-time">{activeTimer ? formatDuration(timerSeconds) : formatDuration(pomodoroRemaining)}</span> : <Timer size={18}/>}</button><button type="button" className={`sync-status ${syncBusy ? 'busy' : ''} ${syncClickable ? 'clickable' : ''} ${syncError ? 'error' : ''}`} onClick={syncClickable ? handleSyncRetry : undefined} title={syncClickable ? '点击重试同步' : syncLabelText}><span className="sync-dot"/><span className="sync-label">{syncLabelText}</span></button><button className="icon-btn bell-btn" title="提醒" aria-label="查看提醒" onClick={()=>setNotificationsOpen(v=>!v)}><Bell size={18}/>{reminders.length>0&&<span className="bell-badge">{reminders.length>9?'9+':reminders.length}</span>}</button>{notificationsOpen && <div className="notification-panel"><div className="notification-head"><b>提醒</b><button className="text-btn" onClick={()=>setNotificationsOpen(false)}>关闭</button></div><p className="notification-summary">今天 {todayTasks.length} 项到期或逾期，另有 {upcoming.length} 项即将到期。</p>{reminders.slice(0,8).map(x=><button className="notification-item" key={`${x.p.id}-${x.t.id}`} onClick={()=>{setNotificationsOpen(false);setActiveProjectId(x.p.id);setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id})}}><BellRing size={14}/><span><b>{x.t.title}</b><small>{x.p.title} · {fmt(x.t.dueDate)}{x.t.dueDate<today?' · 已逾期':''}</small></span></button>)}{reminders.length===0&&<p className="search-empty">暂无需要提醒的任务</p>}</div>}<div className="avatar" title={userEmail||'本地体验模式'}>{userEmail ? userEmail[0].toUpperCase() : 'P'}</div></div></header>
       <div className="content-wrap">
         {page === 'home' && <HomePage today={today} liveProjects={liveProjects} sortedLiveProjects={sortedLiveProjects} totals={totals} todayTasks={todayTasks} upcoming={upcoming} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onSeeAll={()=>setPage('project-list')} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} onDoneTask={ref=>patchTask(ref.p.id,ref.s.id,ref.t.id,t=>applyTaskStatus(t,'done'))} onDuplicate={duplicateDemo} onPin={togglePinned} onEditProject={setEditingProject} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onSeeToday={()=>setPage('today')}/>}
         {page === 'project-list' && <ProjectListPage projects={workProjects} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onEditProject={setEditingProject} onDuplicate={duplicateDemo} onPin={togglePinned} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)}/>}
@@ -2951,21 +3098,20 @@ function App() {
       <footer className="footer"><span>PlanFlow · 把计划变成进度</span><span>{supabase ? (userEmail ? '云端数据空间' : '尚未登录') : '本地体验版'} · v1.0</span></footer>
     </main>
 
-    {selected && <TaskDrawer project={selected.project} stage={selected.stage} task={selected.task} onClose={()=>setSelectedTask(null)} onToggleSubtask={(id,done)=>toggleSubtask(selected.project.id,selected.stage.id,selected.task.id,id,done)} onStatus={status=>patchTask(selected.project.id,selected.stage.id,selected.task.id,t=>applyTaskStatus(t,status))} onAddNote={addNote} onAddSubtask={addSubtask} onDeleteSubtask={deleteSubtask} onEditSubtask={editSubtask} onMoveSubtask={moveSubtask} onDeleteNote={deleteNote} onEditNote={editNote} onEdit={()=>{setShowTaskModal({projectId:selected.project.id,stageId:selected.stage.id,task:selected.task});setSelectedTask(null)}} onDelete={()=>deleteTask(selected.project.id,selected.stage.id,selected.task.id)} activeTimer={activeTimer} timerSeconds={activeTimer?.taskId===selected.task.id?timerSeconds:0} timeEntries={planMeta.timeEntries} onTimerStart={()=>startTimer(selected)} onTimerPause={pauseTimer} onTimerResume={resumeTimer} onTimerFinish={finishTimer} onFocusStart={()=>startPomodoro('focus',selected.task)} onDeleteTimeEntry={deleteTimeEntry}/>}
+    {selected && <TaskDrawer project={selected.project} stage={selected.stage} task={selected.task} onClose={()=>setSelectedTask(null)} onToggleSubtask={(id,done)=>toggleSubtask(selected.project.id,selected.stage.id,selected.task.id,id,done)} onStatus={status=>patchTask(selected.project.id,selected.stage.id,selected.task.id,t=>applyTaskStatus(t,status))} onAddNote={addNote} onAddSubtask={addSubtask} onDeleteSubtask={deleteSubtask} onEditSubtask={editSubtask} onMoveSubtask={moveSubtask} onDeleteNote={deleteNote} onEditNote={editNote} onEdit={()=>{setShowTaskModal({projectId:selected.project.id,stageId:selected.stage.id,task:selected.task});setSelectedTask(null)}} onDelete={()=>deleteTask(selected.project.id,selected.stage.id,selected.task.id)} activeTimer={activeTimer} timerSeconds={activeTimer?.taskId===selected.task.id?timerSeconds:0} timeEntries={planMeta.timeEntries} onTimerStart={()=>startTimer(selected)} onTimerPause={pauseTimer} onTimerResume={resumeTimer} onTimerFinish={finishTimer} onFocusStart={()=>startPomodoro(selected.task)} onDeleteTimeEntry={deleteTimeEntry}/>}
     {showProjectModal && <ProjectModal templateOptions={templateProjectOptions} categories={projectCategories} onClose={()=>setShowProjectModal(false)} onSubmit={createProject}/>}
     {editingProject && <ProjectModal project={editingProject} categories={projectCategories} onClose={()=>setEditingProject(null)} onSubmit={saveProject}/>}
     {showTaskModal && (()=>{const p=templateDraft?.draft.id===showTaskModal.projectId?templateDraft.draft:projects.find(item=>item.id===showTaskModal.projectId);const stage=p?.stages.find(item=>item.id===showTaskModal.stageId);return <TaskModal task={showTaskModal.task} tagOptions={tagOptions} manualActualHours={showTaskModal.task ? manualActualHours(showTaskModal.task, planMeta.timeEntries) : 0} dateBounds={p&&stage?{projectStart:p.startDate,projectEnd:p.endDate,stageStart:stage.startDate,stageEnd:stage.endDate}:undefined} onClose={()=>setShowTaskModal(null)} onSubmit={saveTask}/>})()}
-    {focusPanelOpen && <FocusCenter activeTimer={activeTimer} timerTask={activeTimerRef} timerSeconds={timerSeconds} activePomodoro={activePomodoro} pomodoroRemaining={pomodoroRemaining} settings={planMeta.pomodoroSettings} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} tasks={liveProjects.flatMap(p=>p.stages.flatMap(s=>s.tasks.filter(t=>t.status!=='done').map(t=>({id:t.id,title:`${t.title} · ${p.title}`}))))} taskLabel={id=>findTaskRef(projects,id)?.task.title||'任务已删除'} onStartTimer={id=>{const ref=findTaskRef(projects,id);if(ref)startTimer(ref)}} onPauseTimer={pauseTimer} onResumeTimer={resumeTimer} onFinishTimer={finishTimer} onStartPomodoro={(mode,taskId)=>{const ref=taskId?findTaskRef(projects,taskId):null;startPomodoro(mode,ref?.task)}} onPausePomodoro={pausePomodoro} onResumePomodoro={resumePomodoro} onSkipPomodoro={skipPomodoro} onSaveSettings={updatePomodoroSettings} onDeleteTimeEntry={deleteTimeEntry} onDeleteFocusSession={deleteFocusSession} onOpenTask={id=>{const ref=findTaskRef(projects,id);if(ref){setActiveProjectId(ref.project.id);setSelectedTask({projectId:ref.project.id,stageId:ref.stage.id,taskId:id});setFocusPanelOpen(false)}}} onClose={()=>setFocusPanelOpen(false)}/>}
+    {focusPanelOpen && <FocusCenter activeTimer={activeTimer} timerTask={activeTimerRef} timerSeconds={timerSeconds} activePomodoro={activePomodoro} pomodoroRemaining={pomodoroRemaining} settings={planMeta.pomodoroSettings} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} tasks={liveProjects.flatMap(p=>p.stages.flatMap(s=>s.tasks.filter(t=>t.status!=='done').map(t=>({id:t.id,title:`${t.title} · ${p.title}`}))))} taskLabel={id=>findTaskRef(projects,id)?.task.title||'任务已删除'} onStartTimer={id=>{const ref=findTaskRef(projects,id);if(ref)startTimer(ref)}} onPauseTimer={pauseTimer} onResumeTimer={resumeTimer} onFinishTimer={finishTimer} onStartPomodoro={taskId=>{const ref=taskId?findTaskRef(projects,taskId):null;startPomodoro(ref?.task)}} onPausePomodoro={pausePomodoro} onResumePomodoro={resumePomodoro} onFinishEarly={()=>endPomodoro('early')} onSkipPomodoro={()=>endPomodoro('skip')} onResetPomodoro={resetPomodoro} notificationPermission={notificationPermission} onRequestNotifications={()=>void requestPomodoroNotifications()} onSaveSettings={updatePomodoroSettings} onDeleteTimeEntry={deleteTimeEntry} onDeleteFocusSession={deleteFocusSession} onOpenTask={id=>{const ref=findTaskRef(projects,id);if(ref){setActiveProjectId(ref.project.id);setSelectedTask({projectId:ref.project.id,stageId:ref.stage.id,taskId:id});setFocusPanelOpen(false)}}} onClose={()=>setFocusPanelOpen(false)}/>}
     {showStageModal && (()=>{const p=templateDraft?.draft.id===showStageModal.projectId?templateDraft.draft:projects.find(item=>item.id===showStageModal.projectId);return <StageModal stage={showStageModal.stage} bounds={p?{projectStart:p.startDate,projectEnd:p.endDate}:undefined} onClose={()=>setShowStageModal(null)} onSubmit={saveStage}/>})()}
     {confirmDialog && <ConfirmDialog title={confirmDialog.title} message={confirmDialog.message} confirmLabel={confirmDialog.confirmLabel} danger={confirmDialog.danger} onClose={()=>setConfirmDialog(null)} onConfirm={()=>{const action=confirmDialog.onConfirm;setConfirmDialog(null);void action()}}/>}
-    {mobileSearchOpen && <Modal title="全局搜索" onClose={()=>setMobileSearchOpen(false)}><div className="mobile-search-modal"><div className="mobile-search-input"><Search size={16}/><input autoFocus value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索项目、阶段、任务、标签或执行清单" aria-label="手机端全局搜索" enterKeyHint="search" autoComplete="off"/></div>{search.trim() ? <div className="mobile-search-results">{filteredProjects.slice(0,8).map(project=><button type="button" key={project.id} onClick={()=>{setActiveProjectId(project.id);setPage('projects');setSearch('');setMobileSearchOpen(false)}}><FolderKanban size={15}/><span><b>{project.title}</b><small>{project.category} · 项目</small></span></button>)}{searchStages.map(item=><button type="button" key={`${item.p.id}-${item.s.id}`} onClick={()=>openStageSearchResult(item.p,item.s)}><Layers size={15}/><span><b>{item.s.title}</b><small>{item.p.title} · 阶段</small></span></button>)}{searchTasks.map(item=><button type="button" key={`${item.p.id}-${item.t.id}`} onClick={()=>{setActiveProjectId(item.p.id);setPage('projects');setSelectedTask({projectId:item.p.id,stageId:item.s.id,taskId:item.t.id});setSearch('');setMobileSearchOpen(false)}}><ListTodo size={15}/><span><b>{item.t.title}</b><small>{item.p.title} · {item.s.title} · 任务</small></span></button>)}{filteredProjects.length===0&&searchStages.length===0&&searchTasks.length===0&&<p className="search-empty">没有匹配结果</p>}</div> : <p className="muted-paragraph">输入项目、阶段、任务、标签或执行清单中的关键词。</p>}</div></Modal>}
     {authOpen && <Modal title="登录 PlanFlow" onClose={()=>setAuthOpen(false)}><form className="form-stack" onSubmit={signIn}><p className="form-hint">使用 Supabase 账号在不同设备间同步你的项目。</p><label>邮箱<input type="email" value={authEmail} onChange={e=>setAuthEmail(e.target.value)} required placeholder="name@example.com"/></label><label>密码<input type="password" value={authPassword} onChange={e=>setAuthPassword(e.target.value)} required minLength={6} placeholder="至少 6 位"/></label><div className="modal-actions"><button type="button" className="secondary-btn" onClick={signUp}>注册账号</button><button className="primary-btn" type="submit"><LogIn size={15}/> 登录</button></div></form></Modal>}
     {conflict && conflictOpen && <Modal title="检测到同步冲突" onClose={dismissConflict}><div className="form-stack"><p className="form-hint">{conflict.reason === 'load' ? '云端已有数据，本地也存在未同步的数据。' : conflict.reason === 'save' ? '保存时发现云端已被其他设备更新。' : '收到云端更新，与本地修改重叠。'}请选择保留方式；继续前会自动备份将被放弃的数据。</p><div className="criteria-box">{conflict.remoteLabel}：{projectStats(conflict.remote).projects} 个项目 · {projectStats(conflict.remote).stages} 个阶段 · {projectStats(conflict.remote).tasks} 个任务{conflict.remoteVersion !== null && <> · 版本 {conflict.remoteVersion}</>}<br/>本地：{projectStats(conflict.local).projects} 个项目 · {projectStats(conflict.local).stages} 个阶段 · {projectStats(conflict.local).tasks} 个任务</div>{conflict.conflicts.length > 0 && <div className="conflict-warning">重叠项目：{conflict.conflicts.map(c => conflict.local.find(p => p.id === c.id)?.title || conflict.remote.find(p => p.id === c.id)?.title || c.id).join('、')}。选择「保留双方」会为重叠项目生成副本。</div>}{conflictConfirm ? <><div className="conflict-warning">使用云端数据将丢弃本地未保存的修改（含未同步内容），且无法从本地恢复。确定继续吗？</div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>setConflictConfirm(false)}>取消</button><button type="button" className="danger-btn" onClick={resolveUseCloud}>确认使用云端数据（丢弃本地修改）</button></div></> : <div className="modal-actions"><button type="button" className="secondary-btn" onClick={dismissConflict}>稍后处理</button><button type="button" className="secondary-btn" onClick={()=>setConflictConfirm(true)}>使用云端数据</button><button type="button" className="secondary-btn" onClick={resolveKeepBoth}>保留双方</button><button type="button" className="primary-btn" onClick={resolveKeepLocal}>保留本地修改</button></div>}</div></Modal>}
     {tabConflict && tabConflictOpen && <Modal title="另一标签页也在修改" onClose={dismissTabConflict}><div className="form-stack"><p className="form-hint">检测到另一个标签页写入了不同的草稿，本标签页已暂停自动同步。继续前会自动备份将被放弃的数据。</p><div className="criteria-box">本标签页：{projectStats(tabConflict.localProjects).projects} 个项目 · {projectStats(tabConflict.localProjects).tasks} 个任务<br/>另一标签页：{projectStats(tabConflict.other.projects).projects} 个项目 · {projectStats(tabConflict.other.projects).tasks} 个任务</div>{tabConflictConfirm ? <><div className="conflict-warning">使用另一标签页的数据会丢弃本标签页当前修改。确定继续吗？</div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>setTabConflictConfirm(false)}>取消</button><button type="button" className="danger-btn" onClick={resolveTabUseOther}>确认使用另一标签页数据</button></div></> : <div className="modal-actions"><button type="button" className="secondary-btn" onClick={dismissTabConflict}>稍后处理</button><button type="button" className="secondary-btn" onClick={()=>setTabConflictConfirm(true)}>使用另一标签页</button><button type="button" className="secondary-btn" onClick={resolveTabKeepBoth}>保留双方</button><button type="button" className="primary-btn" onClick={resolveTabKeepLocal}>保留本标签页</button></div>}</div></Modal>}
     {localSourceConflict && localSourceOpen && <Modal title="发现多份未同步数据" onClose={dismissLocalSource}><div className="form-stack"><p className="form-hint">本机存在多份来源不同的数据。请选择要继续使用的一份，其他来源会先备份；也可以合并全部。</p>{localSourceConflict.sources.map((source, index) => <div className="criteria-box" key={`${source.kind}-${index}`}><b>{source.label}</b><br/>{projectStats(source.projects).projects} 个项目 · {projectStats(source.projects).stages} 个阶段 · {projectStats(source.projects).tasks} 个任务<div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>void resolveLocalSource(source)}>使用此数据</button></div></div>)}<div className="modal-actions"><button type="button" className="secondary-btn" onClick={dismissLocalSource}>稍后处理</button>{localSourceConflict.sources.length > 1 && <button type="button" className="primary-btn" onClick={()=>void mergeLocalSources()}>合并全部并继续</button>}</div></div></Modal>}
     {pendingImport && <Modal title="确认导入数据" onClose={cancelImport}><div className="form-stack"><p className="form-hint">导入将覆盖当前全部项目和任务。确认前会自动备份当前数据；任一备份失败都会取消导入。</p><div className="criteria-box">将导入：{pendingImport.stats.projects} 个项目 · {pendingImport.stats.stages} 个阶段 · {pendingImport.stats.tasks} 个任务</div>{pendingImport.report.changed && <div className="conflict-warning">数据校验：补全 {pendingImport.report.repaired} 处，忽略 {pendingImport.report.dropped} 条无效条目。原始文件建议保留。</div>}{pendingImport.dateIssues && pendingImport.dateIssues.length > 0 && <div className="conflict-warning">检测到 {pendingImport.dateIssues.length} 处日期范围异常；导入会保留原值，请在项目中修正：{pendingImport.dateIssues.slice(0, 4).join('；')}{pendingImport.dateIssues.length > 4 ? '…' : ''}</div>}<div className="modal-actions"><button type="button" className="secondary-btn" onClick={cancelImport}>取消</button><button type="button" className="primary-btn" onClick={confirmImport}><Check size={15}/> 确认导入</button></div></div></Modal>}
     {toast && <div className="toast"><CheckCircle2 size={17}/>{toast}</div>}
-    {!mobileMenu && <nav className="mobile-bottom-nav" aria-label="手机端主导航"><button data-page="home" className={page==='home'?'active':''} onClick={()=>setPage('home')}><LayoutDashboard size={18}/><span>首页</span></button><button data-page="projects" className={page==='project-list'||page==='projects'?'active':''} onClick={()=>setPage('project-list')}><FolderKanban size={18}/><span>项目</span></button><button data-page="calendar" className={page==='calendar'?'active':''} onClick={()=>setPage('calendar')}><CalendarDays size={18}/><span>日历</span></button><button data-page="checkin" className={page==='checkin'?'active':''} onClick={()=>setPage('checkin')}><CalendarCheck size={18}/><span>打卡</span></button><button data-page="more" className={['more','today','schedule','templates','stats','reviews','settings','data-management'].includes(page)?'active':''} onClick={()=>setPage('more')}><Menu size={18}/><span>我的</span></button></nav>}
+    {!secondaryPage && <nav className="mobile-bottom-nav" aria-label="手机端主导航"><button data-page="home" className={page==='home'?'active':''} onClick={()=>setPage('home')}><LayoutDashboard size={18}/><span>首页</span></button><button data-page="projects" className={page==='project-list'||page==='projects'?'active':''} onClick={()=>setPage('project-list')}><FolderKanban size={18}/><span>项目</span></button><button data-page="calendar" className={page==='calendar'?'active':''} onClick={()=>setPage('calendar')}><CalendarDays size={18}/><span>日历</span></button><button data-page="checkin" className={page==='checkin'?'active':''} onClick={()=>setPage('checkin')}><CalendarCheck size={18}/><span>打卡</span></button><button data-page="more" className={page==='more'?'active':''} onClick={()=>setPage('more')}><UserRound size={18}/><span>我的</span></button></nav>}
   </div>
 }
 

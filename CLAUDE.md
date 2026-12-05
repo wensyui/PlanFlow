@@ -84,7 +84,8 @@ Task    { subtasks: Subtask[], steps: string[], cautions: string[], notes, resou
 
 - 全部样式在 `src/styles.css`，采用 CSS 变量（`--accent`、`--line`、`--panel` 等）和语义类名（`.panel`、`.project-card`、`.stage-card`、`.task-drawer` 等）。新增 UI 优先复用现有类名。
 - 实际断点：`max-width: 1100px`、`max-width: 767px`、`768px–1023px`。
-- 桌面侧边栏 248px，可收起为 78px；手机端侧边栏变为抽屉 + 遮罩，弹窗变底部弹层，任务抽屉变全屏。
+- 桌面侧边栏 248px，可收起为 78px；手机端**隐藏桌面侧边栏**，只保留底部 5 项导航。从「我的」进入的二级页（今日、每日计划、模板、统计、复盘历史、设置、数据管理）隐藏底部导航并在顶部显示返回按钮；页面状态写入 URL hash 并接入 `history.pushState/popstate`，刷新与浏览器返回可恢复。移动端顶部栏为**单行**：返回/品牌 + 直接可输入搜索 + 计时/同步/提醒；页面标题在内容区。「我的」一行一个模块；模板卡两列，预览/编辑/删除在三点菜单；打卡卡右上角三点菜单；项目详情低频操作在三点菜单。每日计划手机端为同一行左右分栏（时间轴 34%，任务板 1fr），触摸安排使用 Pointer Events，桌面保留 HTML5 鼠标拖动。弹窗变底部弹层，任务抽屉变全屏。`index.html` 使用 `viewport-fit=cover`，固定底栏/弹窗使用安全区变量。
+- 耗时显示统一走 `src/lib/actualHours.ts` 的 `formatHours()`，不要在页面里直接拼接 `actualHours`/`estimatedHours` 原始浮点数。
 
 ## 示例数据
 
@@ -93,7 +94,7 @@ Task    { subtasks: Subtask[], steps: string[], cautions: string[], notes, resou
 ## 已知偏差与注意点
 
 - 需求文档第八章规划了 Tailwind、shadcn/ui、Recharts、FullCalendar、IndexedDB 与规范化表结构，**均未落地**；不要把这些当成既有约定。
-- 首页问候语的日期是硬编码的 `TUESDAY · DECEMBER 1, 2026`（`App.tsx` 的 `page === 'home'` 分支），需要时改为动态日期。
+- 首页问候语日期已改为按 `today` 动态生成；不要再写死日期。
 - 无自动化测试；验证改动靠 `npm run build` 通过 + 手动走查主要页面。
 
 ## 部署

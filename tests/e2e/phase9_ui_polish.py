@@ -36,6 +36,20 @@ def select_styles(page, selector):
     })""")
 
 
+def trigger_styles(page, selector):
+    return page.locator(selector).evaluate_all("""els => els.map(el => {
+      const s = getComputedStyle(el);
+      return {
+        height: el.getBoundingClientRect().height,
+        radius: s.borderRadius,
+        fontSize: s.fontSize,
+        borderWidth: s.borderTopWidth,
+        expanded: el.getAttribute('aria-expanded'),
+        arrow: Boolean(el.querySelector('.select-arrow')),
+      };
+    })""")
+
+
 def menu_styles(page, selector):
     return page.locator(selector).evaluate("""el => {
       const s = getComputedStyle(el);
@@ -65,11 +79,16 @@ def test_desktop_select_and_dropdown_styles(browser, url):
         styles = select_styles(page, ".project-list-toolbar select")
         assert len(styles) >= 4, styles
         for style in styles:
-            assert style["height"] == "36px", style
-            assert style["radius"] == "9px", style
             assert style["appearance"] == "none", style
-            assert "svg" in style["backgroundImage"], style
-            assert style["paddingRight"] == "30px", style
+        triggers = trigger_styles(page, ".project-list-toolbar .select-trigger")
+        assert len(triggers) >= 4, triggers
+        for style in triggers:
+            assert style["height"] == 36, style
+            assert style["radius"] == "9px", style
+            assert style["fontSize"] == "12px", style
+            assert style["borderWidth"] == "1px", style
+            assert style["expanded"] == "false", style
+            assert style["arrow"], style
 
         page.locator('select[aria-label="项目分类筛选"]').select_option(label="测试")
         page.wait_for_timeout(200)
@@ -88,11 +107,11 @@ def test_desktop_select_and_dropdown_styles(browser, url):
         assert style["shadow"] != "none", style
         menu.get_by_role("button", name="编辑项目").click()
         page.wait_for_selector(".modal", timeout=5000)
-        modal_styles = select_styles(page, ".modal select")
+        modal_styles = trigger_styles(page, ".modal .select-trigger")
         assert modal_styles
         for style in modal_styles:
-            assert style["height"] == "36px" and style["appearance"] == "none", style
-            assert "svg" in style["backgroundImage"], style
+            assert style["height"] == 36 and style["radius"] == "9px", style
+            assert style["arrow"], style
         page.locator(".modal").get_by_role("button", name="取消").click()
 
         page.locator(".global-search input").fill("UI")
@@ -136,11 +155,11 @@ def test_scrollbars_desktop_and_mobile(browser, url):
         seed_local_projects(page, url, [valid_project("mobile-ui", "手机 UI 项目")])
         page.locator('.mobile-bottom-nav button[data-page="projects"]').click()
         page.wait_for_selector(".project-list-toolbar", timeout=5000)
-        mobile_styles = select_styles(page, ".project-list-toolbar select")
+        mobile_styles = trigger_styles(page, ".project-list-toolbar .select-trigger")
         assert mobile_styles
         for style in mobile_styles:
-            assert style["height"] == "40px", style
-            assert style["appearance"] == "none", style
+            assert style["height"] == 44, style
+            assert style["arrow"], style
 
         card = page.locator(".project-list-grid .project-card").first
         card.locator('button[aria-label="项目操作"]').click()
@@ -170,11 +189,11 @@ def test_data_page_filters_style(browser, url):
         page.wait_for_selector('[data-page="data-management"]', timeout=5000)
         page.locator('button[data-data-tab="history"]').click()
         page.wait_for_selector('[data-data-panel="history"]', timeout=5000)
-        styles = select_styles(page, '[data-data-panel="history"] select')
+        styles = trigger_styles(page, '[data-data-panel="history"] .select-trigger')
         assert styles
         for style in styles:
-            assert style["height"] == "36px" and style["radius"] == "9px", style
-            assert style["appearance"] == "none" and "svg" in style["backgroundImage"], style
+            assert style["height"] == 36 and style["radius"] == "9px", style
+            assert style["borderWidth"] == "1px" and style["arrow"], style
         page.locator('button[data-history-kind="checkinRecords"]').click()
         page.wait_for_timeout(150)
         assert "active" in (page.locator('button[data-history-kind="checkinRecords"]').get_attribute("class") or "")

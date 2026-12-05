@@ -421,7 +421,8 @@ def test_checkin_meta_sync_real(browser, app_url, tmp_dir):
         assert page_2.locator(".checkin-card", has_text=marker).locator(".checkin-count-number").inner_text() == "2"
 
         open_checkin(page_2)
-        page_2.locator(".checkin-card", has_text=marker).get_by_role("button", name="记录").click()
+        page_2.locator(".checkin-card", has_text=marker).locator(".checkin-menu-btn").click()
+        page_2.locator(".checkin-menu").get_by_role("button", name="记录详情", exact=True).click()
         page_2.wait_for_selector(".checkin-detail", timeout=10000)
         page_2.locator(".checkin-detail").get_by_role("button", name="编辑任务").click()
         page_2.wait_for_selector(".checkin-form", timeout=10000)
@@ -434,7 +435,8 @@ def test_checkin_meta_sync_real(browser, app_url, tmp_dir):
         open_checkin(page_1)
         page_1.wait_for_selector(f".checkin-card:has-text('{marker}-改')", timeout=25000)
 
-        page_1.locator(".checkin-card", has_text=marker + "-改").get_by_role("button", name="记录").click()
+        page_1.locator(".checkin-card", has_text=marker + "-改").locator(".checkin-menu-btn").click()
+        page_1.locator(".checkin-menu").get_by_role("button", name="记录详情", exact=True).click()
         page_1.wait_for_selector(".checkin-detail", timeout=10000)
         page_1.locator(".checkin-detail").get_by_role("button", name="删除任务").click()
         page_1.locator(".modal").get_by_role("button", name="删除常驻任务").click()
@@ -565,14 +567,15 @@ def test_timer_nested_note_cloud_real(browser, app_url, tmp_dir):
         first_title = page_2.locator(".stage-task-main b").first.inner_text()
         assert first_title == "云端任务二", first_title
 
-        page_1.get_by_role("button", name="归档项目", exact=True).click()
+        page_1.locator(".project-more-btn").click()
+        page_1.locator(".project-menu").get_by_role("button", name="归档项目", exact=True).click()
         page_1.locator(".modal").get_by_role("button", name="归档项目", exact=True).click()
         wait_synced(page_1, timeout=25000)
         page_2.reload(wait_until="domcontentloaded")
         wait_app(page_2)
         wait_synced(page_2)
         assert marker not in project_titles(page_2)
-        page_2.get_by_label("归档筛选").select_option("archived")
+        page_2.locator('select[aria-label="归档筛选"]').select_option("archived")
         assert marker in page_2.locator(".project-list-grid").inner_text()
 
         page_1.get_by_role("button", name="恢复归档", exact=True).click()

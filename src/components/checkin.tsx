@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CalendarCheck, CalendarDays, Check, Clock3, History, Pencil, Plus, Repeat, Trash2 } from 'lucide-react'
+import { CalendarCheck, CalendarDays, Check, Clock3, History, MoreHorizontal, Pencil, Plus, Repeat, Trash2 } from 'lucide-react'
 import type { CheckinRecord, CheckinTask } from '../types'
 import { dateRangeError, fmt } from '../lib/plan'
 import { checkinRange, checkinValidityText, countDays, countRecords, isCheckinActive, recordsInRange } from '../lib/checkin'
@@ -12,22 +12,28 @@ export function CheckinPage({tasks,records,today,onSave,onDeleteTask,onCheckIn,o
   const [editing,setEditing] = useState<CheckinTask|null>(null)
   const [detailId,setDetailId] = useState<string|null>(null)
   const [historyOpen,setHistoryOpen] = useState(false)
+  const [menuTaskId,setMenuTaskId] = useState<string|null>(null)
   useEffect(()=>{window.scrollTo({top:0,behavior:'auto'})},[])
+  useEffect(()=>{
+    if(!menuTaskId)return
+    const close=(event:PointerEvent)=>{const target=event.target as HTMLElement;if(!target.closest('.checkin-menu')&&!target.closest('.checkin-menu-btn'))setMenuTaskId(null)}
+    document.addEventListener('pointerdown',close)
+    return()=>document.removeEventListener('pointerdown',close)
+  },[menuTaskId])
   const todayRecords = records.filter(record => record.date === today)
   const activeToday = tasks.filter(task => isCheckinActive(task, today))
   const detailTask = detailId ? tasks.find(task => task.id === detailId) ?? null : null
   const openCreate = () => { setEditing(null); setFormOpen(true) }
   const openEdit = (task: CheckinTask) => { setDetailId(null); setEditing(task); setFormOpen(true) }
   return <>
-    <div className="page-heading"><div><div className="eyebrow">DAILY CHECK-IN</div><h1>常驻打卡</h1><p>今天已打卡 <b>{todayRecords.length}</b> 次 · {activeToday.length} 个任务在有效期内。同一天可多次打卡，每次都会保留独立记录。</p></div><div className="page-actions"><button type="button" className="secondary-btn" onClick={()=>setHistoryOpen(true)}><History size={15}/> 历史与统计</button><button type="button" className="primary-btn" onClick={openCreate}><Plus size={16}/> 新建常驻任务</button></div></div>
+    <div className="page-heading checkin-heading"><div><div className="eyebrow">DAILY CHECK-IN</div><h1>常驻打卡</h1><p>今天已打卡 <b>{todayRecords.length}</b> 次 · {activeToday.length} 个任务在有效期内</p></div><div className="page-actions"><button type="button" className="secondary-btn" onClick={()=>setHistoryOpen(true)}><History size={15}/> 历史与统计</button><button type="button" className="primary-btn" onClick={openCreate}><Plus size={16}/> 新建常驻任务</button></div></div>
     {tasks.length === 0 ? <section className="panel"><EmptyState icon={<Repeat/>} title="还没有常驻任务" desc="创建阅读、运动、背单词等长期习惯，并在这里持续打卡。" action={<button type="button" className="primary-btn" onClick={openCreate}><Plus size={15}/> 新建常驻任务</button>}/></section> : <section className="checkin-board"><div className="section-heading"><div><h2>我的常驻任务</h2><p>卡片只展示今日次数与打卡入口；说明、有效期和历史记录收在详情弹窗中。</p></div><span className="small-count">{tasks.length} 个</span></div><div className="checkin-card-grid">{tasks.map(task => {
           const activeNow = isCheckinActive(task, today)
           const todayCount = records.filter(record => record.taskId === task.id && record.date === today).length
           return <article className={`checkin-card ${activeNow ? '' : 'inactive'}`} key={task.id}>
-            <div className="checkin-card-title"><span className="checkin-card-icon"><Repeat size={17}/></span><h3 title={task.title}>{task.title}</h3>{task.copiedFrom&&<span className="copied-badge">冲突副本</span>}</div>
+            <div className="checkin-card-title"><span className="checkin-card-icon"><Repeat size={17}/></span><h3 title={task.title}>{task.title}</h3>{task.copiedFrom&&<span className="copied-badge">冲突副本</span>}<div className="menu-wrap checkin-menu-wrap"><button type="button" className="icon-btn tiny checkin-menu-btn" aria-label={`${task.title} 的更多操作`} aria-expanded={menuTaskId===task.id} onClick={e=>{e.stopPropagation();setMenuTaskId(menuTaskId===task.id?null:task.id)}}><MoreHorizontal size={15}/></button>{menuTaskId===task.id&&<div className="mini-menu checkin-menu"><button type="button" onClick={()=>{setMenuTaskId(null);setDetailId(task.id)}}><CalendarCheck size={13}/> 记录详情</button><button type="button" onClick={()=>{setMenuTaskId(null);openEdit(task)}}><Pencil size={13}/> 编辑</button><button type="button" className="danger-option" onClick={()=>{setMenuTaskId(null);onDeleteTask(task)}}><Trash2 size={13}/> 删除</button></div>}</div></div>
             <div className="checkin-count"><b className="checkin-count-number" aria-label={`今日已打卡 ${todayCount} 次`}>{todayCount}</b><span>{activeNow ? '今日打卡' : '今日不在有效期'}</span></div>
-            <div className="checkin-card-actions"><button type="button" className="primary-btn" disabled={!activeNow} onClick={()=>onCheckIn(task)} title={activeNow ? '记录一次今天的打卡' : '今天不在有效日期范围'}><Check size={15}/> {activeNow ? '打卡 +1' : '今日不可打卡'}</button><button type="button" className="secondary-btn" onClick={()=>setDetailId(task.id)}><CalendarCheck size={14}/> 记录</button></div>
-            <small className="checkin-card-note">{activeNow ? '同一天可重复打卡，次数会立即累计' : checkinValidityText(task)}</small>
+            <div className="checkin-card-actions"><button type="button" className="primary-btn" disabled={!activeNow} onClick={()=>onCheckIn(task)} title={activeNow ? '记录一次今天的打卡' : '今天不在有效日期范围'}><Check size={15}/> {activeNow ? '打卡 +1' : '今日不可打卡'}</button></div>
           </article>
         })}</div></section>}
     {detailTask && <CheckinDetailModal task={detailTask} records={records.filter(record => record.taskId === detailTask.id)} today={today} onClose={()=>setDetailId(null)} onEdit={()=>openEdit(detailTask)} onDelete={()=>onDeleteTask(detailTask)} onDeleteRecord={onDeleteRecord}/>}
@@ -44,7 +50,7 @@ function CheckinDetailModal({task,records,today,onClose,onEdit,onDelete,onDelete
   const totalDays = new Set(records.map(record => record.date)).size
   return <Modal title={`打卡详情：${task.title}`} onClose={onClose}><div className="checkin-detail">
     <p className="checkin-detail-desc">{task.description || '暂无说明。'}</p>
-    <div className="checkin-detail-meta"><span><CalendarDays size={13}/>{checkinValidityText(task)}</span><span><CalendarCheck size={13}/>同一天可多次打卡</span><span>日期按打卡时设备本地日记录</span></div>
+    <div className="checkin-detail-meta"><span><CalendarDays size={13}/>{checkinValidityText(task)}</span><span>日期按打卡时设备本地日记录</span></div>
     <div className="checkin-detail-stats"><div><b>{todayCount}</b><span>今日次数</span></div><div><b>{weekCount}</b><span>本周次数</span></div><div><b>{records.length}</b><span>累计次数</span></div><div><b>{totalDays}</b><span>累计天数</span></div></div>
     <div className="checkin-detail-history"><div className="checkin-detail-subhead"><b>全部打卡记录</b><span>{sorted.length} 条</span></div>{sorted.length === 0 ? <p className="muted-paragraph">还没有打卡记录。</p> : <div className="checkin-record-list checkin-detail-record-list">{sorted.map(record => <div className="checkin-record" key={record.id}><span className="checkin-record-time">{fmt(record.date)}</span><b>{new Date(record.checkedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</b><button type="button" className="icon-btn tiny danger-icon" onClick={()=>onDeleteRecord(record)} aria-label="删除这条打卡记录"><Trash2 size={12}/></button></div>)}</div>}</div>
     <div className="modal-actions checkin-detail-actions"><button type="button" className="danger-text" onClick={onDelete}><Trash2 size={14}/> 删除任务</button><button type="button" className="secondary-btn" onClick={onEdit}><Pencil size={14}/> 编辑任务</button><button type="button" className="primary-btn" onClick={onClose}>关闭</button></div>

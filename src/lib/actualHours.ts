@@ -18,3 +18,14 @@ export function manualActualHours(task: Pick<Task, 'id' | 'actualHours' | 'manua
 export function totalActualHours(manual: number, timed: number): number {
   return Math.max(0, round(manual + timed))
 }
+
+/**
+ * Display-only formatting for hour values. Stored values keep full precision;
+ * this only avoids meaningless tails such as 0.009000000000000001.
+ */
+export function formatHours(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0'
+  const rounded = Math.round(value * 100) / 100
+  if (rounded === 0) return '<0.01'
+  return rounded.toFixed(2).replace(/\.?0+$/, '')
+}

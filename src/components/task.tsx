@@ -6,9 +6,9 @@ import {
 import type { ActiveTimer, Project, Stage, Status, Task, TimeEntry } from '../types'
 import { fmt, priorityLabel, safeResourceHref, statusLabel, taskTimeError, uid } from '../lib/plan'
 import { countSubtasks, subtaskBoxState, taskBoxState } from '../lib/checklist'
-import { manualActualHours, timedHours } from '../lib/actualHours'
+import { formatHours, manualActualHours, timedHours } from '../lib/actualHours'
 import { formatDuration } from '../lib/meta'
-import { Modal, PriorityDot, Progress } from './common'
+import { Modal, PriorityDot, Progress, Select } from './common'
 
 export function TaskLine({p,s,t,today,onOpen,onDone,accentColor}:{p:Project;s:Stage;t:Task;today:string;onOpen:()=>void;onDone?:()=>void;accentColor?:string}) {
   const box=taskBoxState(t)
@@ -38,12 +38,12 @@ export function TaskModal({task,tagOptions,dateBounds,manualActualHours: manualH
     {error&&<div className="form-error" role="alert">{error}</div>}
     <label>任务名称<input name="title" required defaultValue={task?.title} placeholder="例如：整理实验数据"/></label>
     <label>任务描述<textarea name="description" rows={2} defaultValue={task?.description} placeholder="这项任务需要完成什么？"/></label>
-    <div className="form-two"><label>优先级<select name="priority" defaultValue={task?.priority||'medium'}><option value="high">高</option><option value="medium">中</option><option value="low">低</option></select></label><label>任务状态<select name="status" defaultValue={task?.status||'todo'}><option value="todo">待开始</option><option value="doing">进行中</option><option value="paused">已暂停</option><option value="done">已完成</option></select></label></div>
+    <div className="form-two"><label>优先级<Select name="priority" defaultValue={task?.priority||'medium'}><option value="high">高</option><option value="medium">中</option><option value="low">低</option></Select></label><label>任务状态<Select name="status" defaultValue={task?.status||'todo'}><option value="todo">待开始</option><option value="doing">进行中</option><option value="paused">已暂停</option><option value="done">已完成</option></Select></label></div>
     <div className="form-two"><label>开始日期<input name="startDate" type="date" defaultValue={task?.startDate}/></label><label>截止日期<input name="dueDate" type="date" defaultValue={task?.dueDate}/></label></div>
     <div className="form-two"><label>预计耗时（小时）<input name="hours" type="number" min="0" step="0.5" defaultValue={task?.estimatedHours||2}/></label><label>手工实际耗时（小时）<input name="manualActualHours" type="number" min="0" step="0.25" defaultValue={manualHours}/></label></div>
     <div className="form-two"><label>计划开始<input name="plannedStart" type="datetime-local" defaultValue={task?.plannedStart}/></label><label>计划结束<input name="plannedEnd" type="datetime-local" defaultValue={task?.plannedEnd}/></label></div>
     <p className="form-hint">计划开始/结束用于“每日计划”的小时时间轴；必须同时填写，且结束时间晚于开始时间。手工实际耗时是未计时的补录时间，计时记录会额外累计。</p>
-    <div className="form-two"><label>重要程度<select name="importance" defaultValue={task?.importance??''}><option value="">未设置（按优先级与截止日期）</option><option value="high">重要</option><option value="low">不重要</option></select></label><label>紧急程度<select name="urgency" defaultValue={task?.urgency??''}><option value="">未设置（按优先级与截止日期）</option><option value="high">紧急</option><option value="low">不紧急</option></select></label></div>
+    <div className="form-two"><label>重要程度<Select name="importance" defaultValue={task?.importance??''}><option value="">未设置（按优先级与截止日期）</option><option value="high">重要</option><option value="low">不重要</option></Select></label><label>紧急程度<Select name="urgency" defaultValue={task?.urgency??''}><option value="">未设置（按优先级与截止日期）</option><option value="high">紧急</option><option value="low">不紧急</option></Select></label></div>
     <p className="form-hint">未显式设置时：中/高优先级视为重要；高优先级或 3 天内到期视为紧急。</p>
     <div className="form-field"><span className="form-field-label">标签 <small>可搜索已有标签，也可直接创建</small></span><TagEditor initial={task?.tags??[]} options={tagOptions}/></div>
     <div className="form-field"><span className="form-field-label">执行步骤 <small>添加后可编辑、删除和排序</small></span><StepEditor initial={task?.steps??[]}/></div>
@@ -127,7 +127,7 @@ export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,
           <span className={`priority-label ${task.priority}`}><Flag size={12}/>{priorityLabel[task.priority]}</span>
           {task.startDate&&<span className="tag-muted"><CalendarDays size={13}/>{fmt(task.startDate)} 开始</span>}
           {task.dueDate&&<span className="tag-muted"><CalendarDays size={13}/>{fmt(task.dueDate)} 截止</span>}{task.plannedStart&&<span className="tag-muted"><Clock size={13}/>{task.plannedStart.replace('T',' ')} 开始计划</span>}
-          {task.estimatedHours>0&&<span className="tag-muted"><Clock size={13}/>预计 {task.estimatedHours}h · 实际 {task.actualHours??0}h（手工 {taskManual}h + 计时 {taskTimed}h）</span>}
+          {task.estimatedHours>0&&<span className="tag-muted"><Clock size={13}/>预计 {formatHours(task.estimatedHours)}h · 实际 {formatHours(task.actualHours??0)}h（手工 {formatHours(taskManual)}h + 计时 {formatHours(taskTimed)}h）</span>}
           {task.tags?.map(tag=><span className="task-tag" key={tag}><Tag size={11}/>{tag}</span>)}
         </div>
         <div className="drawer-progress"><div><b>执行进度</b><span>{completed}/{counts.total} 项子任务 · {subtaskPercent}%</span></div><Progress value={subtaskPercent}/></div>
