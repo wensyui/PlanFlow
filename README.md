@@ -28,15 +28,16 @@ npm run preview
 
 1. 在 <https://supabase.com> 创建项目。
 2. 打开 Supabase 的 SQL Editor，将 `supabase/schema.sql` 全部执行。
-3. 在 Supabase 项目设置中找到 Project URL 和 anon/public key。
+3. 在 Supabase 项目设置中找到 Project URL 和 publishable/anon 公钥。
 4. 复制 `.env.example` 为 `.env`，填写：
 
 ```env
 VITE_SUPABASE_URL=https://你的项目ID.supabase.co
-VITE_SUPABASE_ANON_KEY=你的anon或publishable公钥
+VITE_SUPABASE_PUBLISHABLE_KEY=你的publishable公钥
+# 旧项目也可使用 VITE_SUPABASE_ANON_KEY；代码兼容两者，但不要混填不同值。
 ```
 
-5. 重新启动开发服务。侧边栏出现「登录 / 注册」，注册并登录后会在云端创建用户项目数据。
+5. 重新启动开发服务。在 Supabase Dashboard → Authentication → Users 中由管理员预先创建账号；产品不提供公开注册。使用该账号登录后，会在云端创建用户项目数据。
 6. 将同一账号用于手机和电脑，即可读取同一份项目数据。数据库 Realtime 需要在 SQL 中启用，脚本已包含 publication 配置。
 
 **安全提示：** 前端只允许使用 Supabase anon/public key。绝对不要把 `service_role` / secret key 放入 `.env`、前端代码或 Git 仓库。RLS 是用户数据隔离的关键，不要关闭。
@@ -55,7 +56,7 @@ VITE_SUPABASE_ANON_KEY=你的anon或publishable公钥
    - Framework preset：`Vite`
    - Build command：`npm run build`
    - Build output directory：`dist`
-4. 在 Pages 项目 Settings → Environment variables 中添加 `VITE_SUPABASE_URL` 和 `VITE_SUPABASE_ANON_KEY`。
+4. 在 Pages 项目 Settings → Environment variables 中添加 `VITE_SUPABASE_URL` 和 `VITE_SUPABASE_PUBLISHABLE_KEY`（旧项目也可用 `VITE_SUPABASE_ANON_KEY`，代码兼容两者）。
 5. 触发部署，使用 Cloudflare 分配的 `*.pages.dev` 地址访问。
 
 不配置 Supabase 环境变量也可以部署本地模式演示，但数据只存在于当前浏览器，不会跨设备同步。
@@ -70,20 +71,24 @@ VITE_SUPABASE_ANON_KEY=你的anon或publishable公钥
 - 多标签页/跨设备计时互斥与冲突时段保留；计时记录、番茄钟和实际耗时。
 - 每日计划：手机端同一行左右分栏（时间轴 + 按项目分组的任务板），支持鼠标与触摸拖动任务到时间轴；已完成任务隐藏，可精确调整时间。
 - 项目时间轴（甘特图）：自适应宽度、缩放、点击任务条打开详情。
-- 日历月/周/日视图与四象限 Tab，日历任务使用项目主题色。
+- 日历月/周/日视图与四象限 Tab，日历任务使用项目主题色；桌面支持拖动改期，移动端提供“改期”日期选择。
 - 常驻打卡：可选起止日期、同一天多次打卡、按日/周统计、单次记录删除。
-- 任务计时、自动循环番茄钟（专注/短休/长休、轮次与长休间隔、阶段提示音/系统通知）、复盘统计与独立复盘历史。
+- 任务计时、自动循环番茄钟（专注/短休/长休、轮次与长休间隔、阶段提示音/系统通知）、复盘统计、独立复盘历史、自动汇总与导出。
+- 站内提醒：到期、逾期、高优先级任务（含无截止日期）与即将到期列表。
 - 项目模板：内置模板、缩略图、编辑副本、保存为我的模板。
 - JSON 数据导入与导出、离线草稿、云端冲突合并、Realtime 同步和恢复示例数据。
 - 桌面、平板和手机响应式布局；手机端使用底部导航，二级页隐藏底部导航并提供返回，页面状态支持刷新与浏览器历史。
+- PWA：manifest、192/512 PNG 图标、apple-touch-icon、Service Worker 预缓存和更新提示；Service Worker 仅在生产构建注册。
 
 ## 5. 当前版本边界
 
 - 本地模式只在当前浏览器保存数据；清理浏览器存储会导致数据丢失，务必定期导出备份。
-- 云端模式需要用户自行创建 Supabase 项目并填写环境变量。注册邮件验证策略由 Supabase Auth 设置决定。
-- 任务提醒目前为页面内展示，尚未接入邮件、短信或系统推送。
-- PWA manifest、图标和 Service Worker 已配置；浏览器系统级推送尚未接入，提醒目前为站内展示。
-- 日历中的“拖动任务调整日期”仍是原需求标注的可选后续项，尚未实现。
+- 云端模式需要用户自行创建 Supabase 项目并填写环境变量。产品不提供公开注册；账号由管理员在 Supabase Auth 中预建，用户只登录。密码重置/账号恢复尚未实现。
+- 任务提醒目前为页面内展示，已覆盖到期、逾期和高优先级任务（含无截止日期）；系统级推送、邮件/短信、未来 N 天窗口与提醒分组尚未实现。
+- PWA manifest、192/512 PNG 图标、apple-touch-icon、Service Worker 预缓存和更新提示已配置；首次在线后的离线打开已实现预缓存。浏览器系统级推送尚未接入，真实 iOS/Android 安装、更新和离线仍待真机验收。
+- 日历已支持桌面拖动改期和移动端“改期”日期选择；看板触屏拖动、任务跨阶段移动尚未实现。
+- 复盘已支持自动汇总与单独导出；更丰富的统计趋势/周期对比尚未实现。
+- 真实 Supabase 已验收：Phase 26 C1–C8 合并/冲突/恢复、A 账号重置、A/B 只读隔离、Phase 27A reviews/checkin/timer；双设备 Realtime、中国大陆网络和真机 PWA 仍待验收。
 - 当前项目数据采用单个 JSONB 文档保存，云端同步以整份项目集合为单位；产品定位为个人单用户，不追求多人协作或大规模分析。
 - P2 Sidecar 和 P3 项目树关系化已暂停；仅当出现可测量瓶颈并满足重启条件时才重新评估，详见 [`docs/technical-roadmap.md`](docs/technical-roadmap.md)。
 - 请勿将私密文件上传到公开仓库。`.env` 已建议加入 `.gitignore`。

@@ -1,5 +1,7 @@
 # Cloudflare Pages 首次部署前检查报告
 
+> **历史快照说明：** 本文件正文记录 2026-12-04 首次部署前状态，其中的提交号、测试数量和“未 commit/未 push”结论仅代表当时。当前状态见下方「0. 当前状态（2026-12-06）」。
+
 - 日期：2026-12-04
 - 目标：首次部署当前版本到 Cloudflare Pages，进行真实环境验证；**不代表产品需求已全部完成**
 - 状态：检查完成；**未 commit、未 push、未执行 SQL、未修改 Supabase、未修改业务代码**
@@ -7,6 +9,34 @@
 - 部署清单：[`docs/cloudflare-deployment.md`](cloudflare-deployment.md)
 
 ---
+
+## 0. 当前状态（2026-12-06）
+
+| 检查项 | 当前结果 |
+|---|---|
+| 本地 `HEAD`（本阶段开始时） | `fcac4bf feat: complete phase 1 reliability, PWA and sync fixes`；提交后以 `git log` 为准 |
+| `origin/main` | `e2e946a`（开始时 ahead 1 / behind 0） |
+| 线上部署 | `https://planflow-c6a.pages.dev` 运行 `e2e946a` |
+| 工作区 | 提交前有未提交修改；提交后仅保留明确排除的未跟踪文件 |
+| `npm run build` | **通过**；JS 778.65KB（gzip 219.29KB），CSS 145.21KB；仅有 >500KB chunk 警告 |
+| 单元测试 | **75/75 通过** |
+| 安全闸门 | `real_supabase_guard_test.py` **通过** |
+| 真实 Supabase | Phase 26 C1–C8、A 账号重置、A/B 只读隔离、Phase 27A reviews/checkin/timer **已通过** |
+| 完整 Playwright E2E | 本轮未全量重跑 |
+| `.env.example` | 空占位；测试变量均为空 |
+| PWA | PNG 图标、预缓存、更新提示已在 `fcac4bf` 实现；线上 `e2e946a` 尚未包含这些修复 |
+| 部署结论 | 代码/构建/安全无阻塞；完成文档与提交范围确认后可 commit；push 前需确认 Cloudflare 自动部署策略 |
+
+**当前最重要的变化：**
+
+1. 2026-12-04 报告中的“本地 main 为 `a368753`、构建必需文件未跟踪”已经过期；这些文件现已提交到 `fcac4bf`。
+2. `a368753` 之后的 `e2e946a` 已部署到生产；`fcac4bf` 仍只在本地。
+3. 日历拖动、PWA 首次离线、提醒补全、复盘导出/自动汇总等已在 `fcac4bf` 完成；本文第 10 节的旧缺口清单仅作历史记录。
+4. 真实 Supabase 验收结果见 [`docs/phase26-real-merge-acceptance.md`](phase26-real-merge-acceptance.md)、[`docs/phase27-a-account-reset.md`](phase27-a-account-reset.md)、[`docs/phase27a-reviews-checkin-timer.md`](phase27a-reviews-checkin-timer.md)。
+
+---
+
+> 以下第 1–11 节为 2026-12-04 历史正文，提交号、测试数量、PWA 状态和“未部署”结论不代表当前状态；当前结论以第 0 节为准。
 
 ## 1. 结论摘要
 
@@ -249,7 +279,7 @@ const SUPABASE_KEY =
    - `http://localhost:5173/**`
    - `https://*.pages.dev/**`（如 Supabase 版本支持通配符；否则逐条加 Preview 域名）
    - 自定义域名（如绑定）
-4. 根据产品策略确认邮箱确认、密码长度、注册限制。
+4. 关闭公开 Signup，由管理员在 Supabase Auth → Users 预建账号；确认密码长度和邮箱确认策略。
 5. 确认 `user_projects` 的 RLS 仍基于 `auth.uid() = user_id`；不要关闭 RLS。
 6. 不在本轮执行 `supabase/schema.sql` 或任何 SQL；如现有项目尚未建表，需要你另行授权。
 
@@ -266,7 +296,7 @@ const SUPABASE_KEY =
 
 ### 9.2 登录与云同步
 
-- [ ] 注册/登录成功；如启用邮箱确认，确认邮件链接能回到部署域名。
+- [ ] 管理员预建账号登录成功；公开注册已关闭；退出正常。
 - [ ] 登录后显示云端状态；新建项目/任务，刷新后仍存在。
 - [ ] 第二台设备/隐身窗口登录同一账号，能看到相同数据。
 - [ ] 一台设备修改任务，另一台通过 Realtime 或刷新看到更新。
@@ -292,7 +322,9 @@ const SUPABASE_KEY =
 
 ---
 
-## 10. 当前未实现需求与优先级
+## 10. 历史未实现需求与优先级（2026-12-04 快照）
+
+> 本表仅保留首次部署前记录；其中“日历拖动任务改日期”已在 `fcac4bf` 实现，PWA 首次离线、复盘导出/自动汇总、高优先级无截止日期提醒已完成；未来 N 天提醒窗口/分组仍未实现。当前状态以第 0 节和路线图为准。
 
 > 首次部署不代表产品完成。完整路线见 [`docs/technical-roadmap.md`](technical-roadmap.md)。
 
