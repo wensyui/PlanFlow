@@ -190,6 +190,19 @@ function isMeaningfulProjects(list: Project[]): boolean {
   return stableStringify(list) !== stableStringify(cloneDemo())
 }
 
+function isPristineDemoProjects(list: Project[]): boolean {
+  return valuesEqual(list, cloneDemo())
+}
+
+function sameProjectDocument(a: Project[], b: Project[]): boolean {
+  if (a.length !== b.length) return false
+  const byId = new Map(b.map(project => [project.id, project]))
+  return a.every(project => {
+    const other = byId.get(project.id)
+    return Boolean(other) && valuesEqual(project, other)
+  })
+}
+
 
 function App() {
   const [initialLoad] = useState(loadInitialProjects)
@@ -715,6 +728,18 @@ function App() {
             remoteLabel: '云端',
           })
         })
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_projects', filter: `user_id=eq.${userId}` }, payload => {
+          if (userRef.current.id !== userId) return
+          if (cloudLoadStatusRef.current !== 'ready') return
+          if (savePausedRef.current || conflict || tabConflict) return
+          const row = payload.new as { projects?: unknown; version?: unknown }
+          if (!Array.isArray(row.projects)) return
+          if (typeof row.version !== 'number' || !Number.isFinite(row.version)) return
+          // INSERT only marks that a cloud row now exists. Reuse the normal GET
+          // and decision path so local unsynced data is still protected.
+          if (row.version <= cloudBaseVersionRef.current) return
+          void resumeSync('realtime')
+        })
         .subscribe(status => {
           if (status === 'SUBSCRIBED') void resumeSync('subscribed')
           else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -1205,19 +1230,30 @@ function App() {
     remoteLabel: string
     otherDraft?: CloudDraft | null
   }) {
-    const merge = mergeProjectDocuments(args.base, args.local, args.remote)
+    const merge = mergeProjectDocuments(args.base, args.local, args.remote, undefined, true)
     const canAutoMerge = args.reason !== 'load' && args.reason !== 'tab' && merge.conflicts.length === 0
     if (canAutoMerge) {
+      const mergedEqualsRemote = sameProjectDocument(merge.merged, args.remote)
+      const mergedEqualsStableBase = args.base !== null
+        && sameProjectDocument(merge.merged, args.base)
+        && sameProjectDocument(args.remote, args.base)
+      const noOp = mergedEqualsRemote || mergedEqualsStableBase
       persistAck(args.remoteVersion, args.updatedAt, args.remote)
-      applyLocalProjects(merge.merged, { baseVersion: args.remoteVersion, bumpRev: true, writeDraft: true, status: 'saved' })
+      if (noOp) {
+        applyCloudSnapshot(args.remote, args.remoteVersion, args.updatedAt)
+      } else {
+        applyLocalProjects(merge.merged, { baseVersion: args.remoteVersion, bumpRev: true, writeDraft: true, status: 'saved' })
+      }
       savePausedRef.current = false
       setRemoteUpdateAvailable(false)
-      queueCloudSave(merge.merged, args.remoteVersion, { bumpRev: false })
+      if (!noOp) queueCloudSave(merge.merged, args.remoteVersion, { bumpRev: false })
       const mergeNotes = [
         merge.metaCopies ? `${merge.metaCopies} 条复盘/打卡冲突副本` : '',
         merge.timerConflicts ? `${merge.timerConflicts} 段并发计时记录` : '',
       ].filter(Boolean)
-      notify(mergeNotes.length ? `已自动合并云端更新，并保留 ${mergeNotes.join('、')}` : '已自动合并云端更新')
+      notify(noOp
+        ? '已自动合并云端更新，结果无变化，未产生上传'
+        : mergeNotes.length ? `已自动合并云端更新，并保留 ${mergeNotes.join('、')}` : '已自动合并云端更新')
       return
     }
     savePausedRef.current = true
@@ -1249,6 +1285,9 @@ function App() {
     }
     const sources: LocalSource[] = []
     const add = (source: LocalSource) => {
+      // A pristine demo document is not user data and must never be uploaded or
+      // merged into an account. Modified demo data remains meaningful.
+      if (isPristineDemoProjects(source.projects)) return
       if (ack && valuesEqual(source.projects, ack.projects)) return
       if (sources.some(item => valuesEqual(item.projects, source.projects))) return
       sources.push(source)
@@ -1405,6 +1444,14 @@ function App() {
       setCloudLoadStatus('ready')
       return
     }
+    if (isPristineDemoProjects(candidate.projects)) {
+      // Ignore stale demo drafts; never let sample data overwrite an account.
+      discardLocalCloudDrafts()
+      applyCloudSnapshot(remote, version, updatedAt)
+      cloudLoadStatusRef.current = 'ready'
+      setCloudLoadStatus('ready')
+      return
+    }
     if (valuesEqual(candidate.projects, remote)) {
       if (normalized.report.changed) applyRepairedCloud(remote, JSON.stringify(row.projects), version, updatedAt)
       else applyCloudSnapshot(remote, version, updatedAt)
@@ -1463,7 +1510,7 @@ function App() {
     await continueCloudLoad(userId, epoch, sources[0] ?? null, ack)
   }
 
-  async function resumeSync(reason: 'online' | 'visible' | 'subscribed' | 'manual' | 'ack') {
+  async function resumeSync(reason: 'online' | 'visible' | 'subscribed' | 'manual' | 'ack' | 'realtime') {
     if (!supabase || !userRef.current.id) return
     if (resyncRef.current) return
     if (savePausedRef.current || conflict || tabConflict || localSourceConflict) return
@@ -1743,11 +1790,6 @@ function App() {
     e.preventDefault(); if (!supabase) return
     const { error } = await supabase.auth.signInWithPassword({ email: authEmail, password: authPassword })
     if (error) notify(error.message); else { setAuthOpen(false); notify('登录成功') }
-  }
-  async function signUp() {
-    if (!supabase) return
-    const { error } = await supabase.auth.signUp({ email: authEmail, password: authPassword })
-    if (error) notify(error.message); else notify('注册请求已提交，请检查邮箱确认邮件')
   }
   async function performSignOut() {
     await supabase?.auth.signOut()
@@ -3215,6 +3257,17 @@ function App() {
     if (!backupConflictSource(remoteRaw, 'cloud', '云端')) return
     const version = conflict.remoteVersion ?? cloudBaseVersionRef.current
     const merged = mergeKeepingBoth(conflict.base, conflict.local, conflict.remote, uid, `（副本 ${today}）`)
+    const mergedEqualsRemote = sameProjectDocument(merged, conflict.remote)
+    const mergedEqualsStableBase = Boolean(conflict.base)
+      && sameProjectDocument(merged, conflict.base!)
+      && sameProjectDocument(conflict.remote, conflict.base!)
+    if (mergedEqualsRemote || mergedEqualsStableBase) {
+      if (!backupAndDiscardDrafts(conflict.local)) return
+      applyCloudSnapshot(conflict.remote, version, conflict.remoteUpdatedAt)
+      closeConflictUi()
+      notify('合并结果与云端一致，未产生上传')
+      return
+    }
     const userId = userRef.current.id
     if (userId) adoptDraftStamp(userId)
     persistAck(version, conflict.remoteUpdatedAt, conflict.remote)
@@ -3386,7 +3439,7 @@ function App() {
         <button type="button" className="sidebar-toggle" onClick={()=>setCollapsed(!collapsed)} title={collapsed?'展开导航':'收起导航'} aria-label={collapsed?'展开导航':'收起导航'}>{collapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}{!collapsed&&<span>收起导航</span>}</button>
         <div className="account-card"><div className="sync-icon"><Cloud size={16}/></div><div><b>{userEmail || (supabase ? '未登录账号' : '本地体验模式')}</b><span>{supabase ? (userEmail ? '云端同步已开启' : '登录后开启多端同步') : '数据保存在当前浏览器'}</span></div></div>
         <NavButton icon={<Settings size={18}/>} label="设置与数据" active={page === 'settings' || page === 'data-management'} collapsed={collapsed} onClick={() => {setPage('settings')}}/>
-        {userEmail ? <NavButton icon={<LogOut size={18}/>} label="退出登录" collapsed={collapsed} onClick={signOut}/> : supabase ? <NavButton icon={<LogIn size={18}/>} label="登录 / 注册" collapsed={collapsed} onClick={() => setAuthOpen(true)}/> : null}
+        {userEmail ? <NavButton icon={<LogOut size={18}/>} label="退出登录" collapsed={collapsed} onClick={signOut}/> : supabase ? <NavButton icon={<LogIn size={18}/>} label="登录" collapsed={collapsed} onClick={() => setAuthOpen(true)}/> : null}
       </div>
     </aside>
     <main className="main-area">
@@ -3417,7 +3470,7 @@ function App() {
     {focusPanelOpen && <FocusCenter activeTimer={activeTimer} timerTask={activeTimerRef} timerSeconds={timerSeconds} activePomodoro={activePomodoro} pomodoroRemaining={pomodoroRemaining} settings={planMeta.pomodoroSettings} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} tasks={liveProjects.flatMap(p=>p.stages.flatMap(s=>s.tasks.filter(t=>t.status!=='done').map(t=>({id:t.id,title:`${t.title} · ${p.title}`}))))} taskLabel={id=>findTaskRef(projects,id)?.task.title||'任务已删除'} onStartTimer={id=>{const ref=findTaskRef(projects,id);if(ref)startTimer(ref)}} onPauseTimer={pauseTimer} onResumeTimer={resumeTimer} onFinishTimer={finishTimer} onStartPomodoro={taskId=>{const ref=taskId?findTaskRef(projects,taskId):null;startPomodoro(ref?.task)}} onPausePomodoro={pausePomodoro} onResumePomodoro={resumePomodoro} onFinishEarly={()=>endPomodoro('early')} onSkipPomodoro={()=>endPomodoro('skip')} onResetPomodoro={resetPomodoro} notificationPermission={notificationPermission} onRequestNotifications={()=>void requestPomodoroNotifications()} onSaveSettings={updatePomodoroSettings} onDeleteTimeEntry={deleteTimeEntry} onDeleteFocusSession={deleteFocusSession} onOpenTask={id=>{const ref=findTaskRef(projects,id);if(ref){setActiveProjectId(ref.project.id);setSelectedTask({projectId:ref.project.id,stageId:ref.stage.id,taskId:id});setFocusPanelOpen(false)}}} onClose={()=>setFocusPanelOpen(false)}/>}
     {showStageModal && (()=>{const p=templateDraft?.draft.id===showStageModal.projectId?templateDraft.draft:projects.find(item=>item.id===showStageModal.projectId);return <StageModal stage={showStageModal.stage} bounds={p?{projectStart:p.startDate,projectEnd:p.endDate}:undefined} onClose={()=>setShowStageModal(null)} onSubmit={saveStage}/>})()}
     {confirmDialog && <ConfirmDialog title={confirmDialog.title} message={confirmDialog.message} confirmLabel={confirmDialog.confirmLabel} danger={confirmDialog.danger} onClose={()=>setConfirmDialog(null)} onConfirm={()=>{const action=confirmDialog.onConfirm;setConfirmDialog(null);void action()}}/>}
-    {authOpen && <Modal title="登录 PlanFlow" onClose={()=>setAuthOpen(false)}><form className="form-stack" onSubmit={signIn}><p className="form-hint">使用 Supabase 账号在不同设备间同步你的项目。</p><label>邮箱<input type="email" value={authEmail} onChange={e=>setAuthEmail(e.target.value)} required placeholder="name@example.com"/></label><label>密码<input type="password" value={authPassword} onChange={e=>setAuthPassword(e.target.value)} required minLength={6} placeholder="至少 6 位"/></label><div className="modal-actions"><button type="button" className="secondary-btn" onClick={signUp}>注册账号</button><button className="primary-btn" type="submit"><LogIn size={15}/> 登录</button></div></form></Modal>}
+    {authOpen && <Modal title="登录 PlanFlow" onClose={()=>setAuthOpen(false)}><form className="form-stack" onSubmit={signIn}><p className="form-hint">使用管理员分配的 Supabase 账号登录，在不同设备间同步你的项目。</p><label>邮箱<input type="email" value={authEmail} onChange={e=>setAuthEmail(e.target.value)} required placeholder="name@example.com"/></label><label>密码<input type="password" value={authPassword} onChange={e=>setAuthPassword(e.target.value)} required minLength={6} placeholder="至少 6 位"/></label><div className="modal-actions"><button className="primary-btn" type="submit"><LogIn size={15}/> 登录</button></div></form></Modal>}
     {localTabConflict && <Modal title="另一标签页修改了数据" onClose={resolveLocalTabKeepLocal}><div className="form-stack"><p className="form-hint">检测到另一个标签页写入了不同的本地数据。本标签页已暂停自动保存；关闭窗口将保留本标签页数据。</p><div className="criteria-box">本标签页：{projectStats(projects).projects} 个项目 · {projectStats(projects).stages} 个阶段 · {projectStats(projects).tasks} 个任务<br/>另一标签页：{projectStats(localTabConflict.incoming).projects} 个项目 · {projectStats(localTabConflict.incoming).stages} 个阶段 · {projectStats(localTabConflict.incoming).tasks} 个任务</div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={resolveLocalTabUseIncoming}>使用另一标签页</button><button type="button" className="secondary-btn" onClick={resolveLocalTabKeepBoth}>保留双方</button><button type="button" className="primary-btn" onClick={resolveLocalTabKeepLocal}>保留本标签页</button></div></div></Modal>}
     {conflict && conflictOpen && <Modal title="检测到同步冲突" onClose={dismissConflict}><div className="form-stack"><p className="form-hint">{conflict.reason === 'load' ? '云端已有数据，本地也存在未同步的数据。' : conflict.reason === 'save' ? '保存时发现云端已被其他设备更新。' : '收到云端更新，与本地修改重叠。'}请选择保留方式；继续前会自动备份将被放弃的数据。</p><div className="criteria-box">{conflict.remoteLabel}：{projectStats(conflict.remote).projects} 个项目 · {projectStats(conflict.remote).stages} 个阶段 · {projectStats(conflict.remote).tasks} 个任务{conflict.remoteVersion !== null && <> · 版本 {conflict.remoteVersion}</>}<br/>本地：{projectStats(conflict.local).projects} 个项目 · {projectStats(conflict.local).stages} 个阶段 · {projectStats(conflict.local).tasks} 个任务</div>{conflict.conflicts.length > 0 && <div className="conflict-warning">重叠项目：{conflict.conflicts.map(c => conflict.local.find(p => p.id === c.id)?.title || conflict.remote.find(p => p.id === c.id)?.title || c.id).join('、')}。选择「保留双方」会为重叠项目生成副本。</div>}{conflictConfirm ? <><div className="conflict-warning">使用云端数据将丢弃本地未保存的修改（含未同步内容），且无法从本地恢复。确定继续吗？</div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>setConflictConfirm(false)}>取消</button><button type="button" className="danger-btn" onClick={resolveUseCloud}>确认使用云端数据（丢弃本地修改）</button></div></> : <div className="modal-actions"><button type="button" className="secondary-btn" onClick={dismissConflict}>稍后处理</button><button type="button" className="secondary-btn" onClick={()=>setConflictConfirm(true)}>使用云端数据</button><button type="button" className="secondary-btn" onClick={resolveKeepBoth}>保留双方</button><button type="button" className="primary-btn" onClick={resolveKeepLocal}>保留本地修改</button></div>}</div></Modal>}
     {tabConflict && tabConflictOpen && <Modal title="另一标签页也在修改" onClose={dismissTabConflict}><div className="form-stack"><p className="form-hint">检测到另一个标签页写入了不同的草稿，本标签页已暂停自动同步。继续前会自动备份将被放弃的数据。</p><div className="criteria-box">本标签页：{projectStats(tabConflict.localProjects).projects} 个项目 · {projectStats(tabConflict.localProjects).tasks} 个任务<br/>另一标签页：{projectStats(tabConflict.other.projects).projects} 个项目 · {projectStats(tabConflict.other.projects).tasks} 个任务</div>{tabConflictConfirm ? <><div className="conflict-warning">使用另一标签页的数据会丢弃本标签页当前修改。确定继续吗？</div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>setTabConflictConfirm(false)}>取消</button><button type="button" className="danger-btn" onClick={resolveTabUseOther}>确认使用另一标签页数据</button></div></> : <div className="modal-actions"><button type="button" className="secondary-btn" onClick={dismissTabConflict}>稍后处理</button><button type="button" className="secondary-btn" onClick={()=>setTabConflictConfirm(true)}>使用另一标签页</button><button type="button" className="secondary-btn" onClick={resolveTabKeepBoth}>保留双方</button><button type="button" className="primary-btn" onClick={resolveTabKeepLocal}>保留本标签页</button></div>}</div></Modal>}

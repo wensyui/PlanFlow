@@ -96,7 +96,7 @@ export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout}:{userEmai
   ]
   return <>
     <div className="page-heading mobile-my-heading"><div><h1>我的</h1></div></div>
-    <section className="panel mobile-account-panel"><div className="mobile-account-avatar">{(userEmail?.[0] || 'P').toUpperCase()}</div><div><b>{userEmail || '本地体验模式'}</b><small>{userEmail ? '云端同步已开启' : '数据保存在当前浏览器'}</small></div>{userEmail ? <button type="button" className="secondary-btn small" onClick={onLogout}><LogOut size={14}/> 退出登录</button> : <button type="button" className="primary-btn small" onClick={onLogin}><LogIn size={14}/> 登录 / 注册</button>}</section>
+    <section className="panel mobile-account-panel"><div className="mobile-account-avatar">{(userEmail?.[0] || 'P').toUpperCase()}</div><div><b>{userEmail || '本地体验模式'}</b><small>{userEmail ? '云端同步已开启' : '数据保存在当前浏览器'}</small></div>{userEmail ? <button type="button" className="secondary-btn small" onClick={onLogout}><LogOut size={14}/> 退出登录</button> : <button type="button" className="primary-btn small" onClick={onLogin}><LogIn size={14}/> 登录</button>}</section>
     <section className="panel mobile-more-list mobile-more-grid">{links.map(([page,icon,title,desc])=><button type="button" key={page} data-page={page} onClick={()=>onNavigate(page)}><span className="mobile-more-icon">{icon}</span><span><b>{title}</b><small>{desc}</small></span><ChevronRight size={15}/></button>)}</section>
   </>
 }

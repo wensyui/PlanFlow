@@ -580,16 +580,128 @@ try {
       assert.equal(new Set(merged.map(item => item.id)).size, merged.length)
       assert.equal(copy.isDemo, false)
     }],
-    ['deletion vs remote change preserves remote data in keep-both', () => {
+    ['keep-both preserves a cloud-only project when local lacks it', () => {
       const base = demo()
-      const local = demo().filter(item => item.id !== 'demo-thesis')
       const remote = demo()
-      remote[0].title = '远端修改'
-      const result = mergeProjectDocuments(base, local, remote)
-      assert.equal(result.conflicts.length, 1)
+      const local = demo().filter(item => item.id !== 'demo-thesis')
       let counter = 0
       const merged = mergeKeepingBoth(base, local, remote, () => `copy-${++counter}`, '（副本）')
-      assert.ok(merged.some(item => item.title === '远端修改（副本）'))
+      assert.ok(merged.some(item => item.id === 'demo-thesis'), 'cloud-only project must survive')
+      assert.ok(merged.some(item => item.id === 'demo-learning'))
+      assert.equal(merged.length, demo().length)
+    }],
+    ['keep-both can yield the unchanged remote document', () => {
+      const base = demo()
+      const remote = demo()
+      const local = demo().filter(item => item.id !== 'demo-thesis')
+      let counter = 0
+      const merged = mergeKeepingBoth(base, local, remote, () => `copy-${++counter}`, '（副本）')
+      assert.deepEqual(merged.map(item => item.id).sort(), remote.map(item => item.id).sort())
+      assert.equal(merged.length, remote.length)
+    }],
+    ['keep-both combines one-sided additions, explicit deletion and a real conflict', () => {
+      const clone = value => JSON.parse(JSON.stringify(value))
+      const base = demo()
+      const extra = clone(demo()[0])
+      extra.id = 'merge-c'
+      extra.title = '项目C'
+      base.push(extra)
+      const localBase = clone(base).filter(item => item.id !== 'merge-c')
+      localBase[0].title = '本地项目A'
+      const localOnly = clone(demo()[0])
+      localOnly.id = 'local-only'
+      localOnly.title = '本地新增'
+      localBase.push(localOnly)
+      const local = upsertPlanMeta(localBase, {
+        ...defaultPlanMeta(),
+        tombstones: [{ id: 'merge-c', kind: 'project', deletedAt: '2026-12-01T00:00:00Z' }],
+      })
+      const remote = clone(base)
+      remote[0].title = '远端项目A'
+      remote[1].description = '远端项目B'
+      const remoteOnly = clone(demo()[1])
+      remoteOnly.id = 'remote-only'
+      remoteOnly.title = '远端新增'
+      remote.push(remoteOnly)
+      let counter = 0
+      const merged = mergeKeepingBoth(base, local, remote, () => `copy-${++counter}`, '（副本）')
+      const ids = new Set(merged.map(item => item.id))
+      assert.ok(ids.has('local-only'))
+      assert.ok(ids.has('remote-only'))
+      assert.ok(ids.has('demo-thesis'))
+      assert.ok(ids.has('demo-learning'))
+      assert.ok(!ids.has('merge-c'), 'explicit tombstone must remove C')
+      assert.ok(merged.some(item => item.title === '远端项目A（副本）'))
+      assert.ok(merged.some(item => item.title === '本地项目A'))
+      assert.ok(merged.some(item => item.id === 'demo-learning' && item.description === '远端项目B'))
+    }],
+    ['multiple project tombstones prevent resurrection without copies', () => {
+      const base = demo()
+      const local = upsertPlanMeta([], {
+        ...defaultPlanMeta(),
+        tombstones: [
+          { id: 'demo-thesis', kind: 'project', deletedAt: '2026-12-01T00:00:00Z' },
+          { id: 'demo-learning', kind: 'project', deletedAt: '2026-12-01T00:00:00Z' },
+        ],
+      })
+      const remote = demo()
+      let counter = 0
+      const merged = mergeKeepingBoth(base, local, remote, () => `copy-${++counter}`, '（副本）')
+      assert.ok(!merged.some(item => item.id === 'demo-thesis'))
+      assert.ok(!merged.some(item => item.id === 'demo-learning'))
+      assert.ok(!merged.some(item => item.title.endsWith('（副本）')))
+    }],
+    ['project and review tombstones both stay deleted', () => {
+      const meta = (reviews, tombstones = []) => ({
+        id: '__planflow_meta__', title: 'meta', description: '', category: '系统', color: '#6d75df',
+        priority: 'low', status: 'archived', startDate: '', endDate: '', stages: [], isSystem: true,
+        planflowMeta: { ...defaultPlanMeta(), reviews, tombstones },
+      })
+      const review = (id, done) => ({ id, weekStart: '2026-11-30', done, unfinished: '', reasons: '', next: '', createdAt: '2026-12-01T00:00:00.000Z' })
+      const base = [...demo(), meta([review('r1', 'base')])]
+      const local = upsertPlanMeta(demo().filter(item => item.id !== 'demo-thesis'), {
+        ...defaultPlanMeta(),
+        reviews: [review('r1', 'local')],
+        tombstones: [
+          { id: 'demo-thesis', kind: 'project', deletedAt: '2026-12-01T00:00:00Z' },
+          { id: 'r1', kind: 'review', deletedAt: '2026-12-01T00:00:00Z' },
+        ],
+      })
+      const remote = [...demo(), meta([review('r1', 'remote')])]
+      let counter = 0
+      const merged = mergeKeepingBoth(base, local, remote, () => `copy-${++counter}`, '（副本）')
+      assert.ok(!merged.some(item => item.id === 'demo-thesis'))
+      assert.equal(getPlanMeta(merged).reviews.length, 0)
+    }],
+    ['keep-both preserves one-sided meta and copies a conflicting review', () => {
+      const meta = reviews => ({
+        id: '__planflow_meta__', title: 'meta', description: '', category: '系统', color: '#6d75df',
+        priority: 'low', status: 'archived', startDate: '', endDate: '', stages: [], isSystem: true,
+        planflowMeta: { ...defaultPlanMeta(), reviews },
+      })
+      const review = (id, done) => ({ id, weekStart: '2026-11-30', done, unfinished: '', reasons: '', next: '', createdAt: '2026-12-01T00:00:00.000Z' })
+      const base = [...demo(), meta([review('same', 'base')])]
+      const local = [...demo(), meta([review('same', 'local'), review('local-only', 'L')])]
+      const remote = [...demo(), meta([review('same', 'remote'), review('remote-only', 'R')])]
+      let counter = 0
+      const merged = mergeKeepingBoth(base, local, remote, () => `copy-${++counter}`, '（副本）')
+      const reviews = getPlanMeta(merged).reviews
+      assert.deepEqual(reviews.map(item => item.id).sort(), ['copy-1', 'local-only', 'remote-only', 'same'])
+      assert.equal(reviews.find(item => item.id === 'same').done, 'local')
+      assert.equal(reviews.find(item => item.id === 'copy-1').copiedFrom, 'same')
+    }],
+    ['cross-missing local and remote projects are all preserved', () => {
+      const clone = value => JSON.parse(JSON.stringify(value))
+      const base = demo()
+      const local = [clone(base[0])]
+      const localExtra = clone(base[0]); localExtra.id = 'local-c'; localExtra.title = '本地C'
+      local.push(localExtra)
+      const remote = [clone(base[1])]
+      const remoteExtra = clone(base[1]); remoteExtra.id = 'remote-d'; remoteExtra.title = '远端D'
+      remote.push(remoteExtra)
+      const merged = mergeKeepingBoth(base, local, remote, (() => { let i = 0; return () => `copy-${++i}` })(), '（副本）')
+      const ids = merged.map(item => item.id).sort()
+      assert.deepEqual(ids, ['demo-learning', 'demo-thesis', 'local-c', 'remote-d'])
     }],
     ['remote-only addition is merged', () => {
       const base = demo()

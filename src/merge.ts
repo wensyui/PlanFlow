@@ -54,6 +54,7 @@ function mergeById<T extends { id: string }>(
   local: T[] | undefined,
   remote: T[] | undefined,
   makeId: IdFactory,
+  preserveOneSided = false,
 ): { items: T[]; copies: number } {
   const baseMap = new Map((base ?? []).map(item => [item.id, item]))
   const localMap = new Map((local ?? []).map(item => [item.id, item]))
@@ -66,6 +67,11 @@ function mergeById<T extends { id: string }>(
     const baseItem = baseMap.get(id)
     const localItem = localMap.get(id)
     const remoteItem = remoteMap.get(id)
+    if (preserveOneSided && (localItem === undefined) !== (remoteItem === undefined)) {
+      const present = localItem ?? remoteItem
+      if (present) result.push(present)
+      continue
+    }
     if (sameValue(localItem, remoteItem)) {
       if (localItem) result.push(localItem)
       continue
@@ -88,7 +94,7 @@ function mergeById<T extends { id: string }>(
   return { items: result, copies }
 }
 
-function mergeMetaValue(base: PlanMeta | undefined, local: PlanMeta | undefined, remote: PlanMeta | undefined, makeId: IdFactory, tombstones: Tombstone[]) {
+function mergeMetaValue(base: PlanMeta | undefined, local: PlanMeta | undefined, remote: PlanMeta | undefined, makeId: IdFactory, tombstones: Tombstone[], preserveOneSided = false) {
   const baseMeta = base ?? defaultMeta()
   const localMeta = local ?? defaultMeta()
   const remoteMeta = remote ?? defaultMeta()
@@ -99,11 +105,11 @@ function mergeMetaValue(base: PlanMeta | undefined, local: PlanMeta | undefined,
   const checkinTaskTombstones = new Set(tombstones.filter(item => item.kind === 'checkinTask').map(item => item.id))
   const reviewTombstones = new Set(tombstones.filter(item => item.kind === 'review').map(item => item.id))
 
-  const reviews = mergeById(baseMeta.reviews, localMeta.reviews, remoteMeta.reviews, makeId)
-  const timeEntries = mergeById(baseMeta.timeEntries, localMeta.timeEntries, remoteMeta.timeEntries, makeId)
-  const focusSessions = mergeById(baseMeta.focusSessions, localMeta.focusSessions, remoteMeta.focusSessions, makeId)
-  const checkinTasks = mergeById(baseMeta.checkinTasks, localMeta.checkinTasks, remoteMeta.checkinTasks, makeId)
-  const checkinRecords = mergeById(baseMeta.checkinRecords, localMeta.checkinRecords, remoteMeta.checkinRecords, makeId)
+  const reviews = mergeById(baseMeta.reviews, localMeta.reviews, remoteMeta.reviews, makeId, preserveOneSided)
+  const timeEntries = mergeById(baseMeta.timeEntries, localMeta.timeEntries, remoteMeta.timeEntries, makeId, preserveOneSided)
+  const focusSessions = mergeById(baseMeta.focusSessions, localMeta.focusSessions, remoteMeta.focusSessions, makeId, preserveOneSided)
+  const checkinTasks = mergeById(baseMeta.checkinTasks, localMeta.checkinTasks, remoteMeta.checkinTasks, makeId, preserveOneSided)
+  const checkinRecords = mergeById(baseMeta.checkinRecords, localMeta.checkinRecords, remoteMeta.checkinRecords, makeId, preserveOneSided)
   copies += reviews.copies + timeEntries.copies + focusSessions.copies + checkinTasks.copies + checkinRecords.copies
 
   const keptReviews = reviews.items.filter(item => !isTombstoned(item, reviewTombstones))
@@ -182,13 +188,21 @@ function mergeMetaValue(base: PlanMeta | undefined, local: PlanMeta | undefined,
   return { meta: filterTombstonedMeta(meta), copies, timerConflicts: timerResolution.archived.length }
 }
 
-function mergeMetaProject(base: Project | null, local: Project | null, remote: Project | null, makeId: IdFactory, tombstones: Tombstone[]): { project: Project | null; copies: number; timerConflicts: number } {
+function mergeMetaProject(base: Project | null, local: Project | null, remote: Project | null, makeId: IdFactory, tombstones: Tombstone[], preserveOneSided = false): { project: Project | null; copies: number; timerConflicts: number } {
   const finalize = (project: Project | null): Project | null => {
     if (!project?.planflowMeta) return project
     const mergedTombstones = pruneTombstones(mergeTombstones(project.planflowMeta.tombstones, tombstones))
     return { ...project, planflowMeta: filterTombstonedMeta({ ...project.planflowMeta, tombstones: mergedTombstones }) }
   }
   if (sameProject(local, remote)) return { project: finalize(local), copies: 0, timerConflicts: 0 }
+  if (preserveOneSided) {
+    const source = local ?? remote
+    if (!source) return { project: null, copies: 0, timerConflicts: 0 }
+    const merged = mergeMetaValue(base?.planflowMeta, local?.planflowMeta, remote?.planflowMeta, makeId, tombstones, true)
+    const clone = JSON.parse(JSON.stringify(source)) as Project
+    const project = finalize({ ...clone, planflowMeta: merged.meta })
+    return { project, copies: merged.copies, timerConflicts: merged.timerConflicts }
+  }
   if (sameProject(local, base)) return { project: finalize(remote), copies: 0, timerConflicts: 0 }
   if (sameProject(remote, base)) return { project: finalize(local), copies: 0, timerConflicts: 0 }
   const source = local ?? remote
@@ -247,6 +261,7 @@ export function mergeProjectDocuments(
   local: Project[],
   remote: Project[],
   makeId: IdFactory = defaultMakeId,
+  preserveOneSided = false,
 ): MergeResult {
   const baseMap = new Map((base ?? []).map(item => [item.id, item]))
   const localMap = new Map(local.map(item => [item.id, item]))
@@ -269,7 +284,7 @@ export function mergeProjectDocuments(
     const remoteItem = remoteMap.get(id) ?? null
 
     if (id === PLAN_META_PROJECT_ID) {
-      const result = mergeMetaProject(baseItem, localItem, remoteItem, makeId, tombstones)
+      const result = mergeMetaProject(baseItem, localItem, remoteItem, makeId, tombstones, preserveOneSided)
       resolved.set(id, result.project)
       metaCopies += result.copies
       timerConflicts += result.timerConflicts
@@ -277,6 +292,11 @@ export function mergeProjectDocuments(
     }
 
     if (deletedProjectIds.has(id)) { resolved.set(id, null); continue }
+
+    if (preserveOneSided && (localItem === null) !== (remoteItem === null)) {
+      resolved.set(id, localItem ?? remoteItem)
+      continue
+    }
 
     if (sameProject(localItem, remoteItem)) { resolved.set(id, localItem); continue }
     if (sameProject(localItem, baseItem)) { resolved.set(id, remoteItem); continue }
@@ -369,7 +389,7 @@ export function mergeKeepingBoth(
   makeId: IdFactory,
   titleSuffix: string,
 ): Project[] {
-  const { merged, conflicts } = mergeProjectDocuments(base, local, remote, makeId)
+  const { merged, conflicts } = mergeProjectDocuments(base, local, remote, makeId, true)
   const used = new Set<string>(merged.map(item => item.id))
   const result = [...merged]
 
