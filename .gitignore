@@ -38,6 +38,12 @@ npm-debug.log*
 coverage
 __pycache__/
 *.pyc
+# Real Supabase account D backups (may contain full user data)
+tests/e2e/.d-backups/
+# Phase 26 C-only merge acceptance backups
+tests/e2e/.c-backups/
+# Phase 27 A account reset backups
+tests/e2e/.a-backups/
 
 # 编辑器与系统文件
 .DS_Store

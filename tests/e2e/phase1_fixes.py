@@ -275,7 +275,8 @@ class MockHandler(BaseHTTPRequestHandler):
             self._send(204)
             return
         if path.startswith("/auth/v1/signup"):
-            self._send(200, {"user": user_obj("u1")})
+            # Product has no public signup; accounts are pre-created by an admin.
+            self._send(403, {"message": "public signup is disabled"})
             return
         if path.startswith("/rest/v1/rpc/save_user_projects"):
             uid = self._uid()
@@ -400,11 +401,11 @@ def wait_app(page):
 
 
 def login(page, email: str):
-    page.get_by_role("button", name="登录 / 注册").first.click()
+    page.get_by_role("button", name="登录", exact=True).first.click()
     page.wait_for_selector("text=登录 PlanFlow", timeout=8000)
     page.locator("input[type=email]").fill(email)
     page.locator("input[type=password]").fill("password1")
-    page.get_by_role("button", name="登录", exact=True).click()
+    page.locator(".modal").get_by_role("button", name="登录", exact=True).click()
     page.wait_for_selector("text=登录 PlanFlow", state="detached", timeout=10000)
 
 
@@ -604,7 +605,7 @@ def test_b4_signout_with_unsynced_changes(browser, cloud_url):
             page.get_by_role("button", name="导出并退出").click()
         download = download_info.value
         assert download.suggested_filename.startswith("planflow-before-signout-")
-        page.wait_for_selector("text=登录 / 注册", timeout=10000)
+        page.wait_for_selector('.nav-item:has-text("登录")', timeout=10000)
         assert not errors, errors
         print("PASS B4 sign-out warns, keeps session on cancel, exports before exit")
     finally:
@@ -748,7 +749,7 @@ def test_account_switch(browser, cloud_url):
         open_project(page)
         assert "A 项目" in page.locator(".project-title-row h1").inner_text()
         page.get_by_role("button", name="退出登录").first.click()
-        page.wait_for_selector("text=登录 / 注册", timeout=8000)
+        page.wait_for_selector('.nav-item:has-text("登录")', timeout=8000)
         login(page, "ub@test.com")
         page.wait_for_selector(".sync-status:has-text('已同步')", timeout=10000)
         open_project(page)
