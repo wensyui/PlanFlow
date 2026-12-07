@@ -83,12 +83,15 @@ VITE_SUPABASE_PUBLISHABLE_KEY=你的publishable公钥
 ## 5. 当前版本边界
 
 - 本地模式只在当前浏览器保存数据；清理浏览器存储会导致数据丢失，务必定期导出备份。
-- 云端模式需要用户自行创建 Supabase 项目并填写环境变量。产品不提供公开注册；账号由管理员在 Supabase Auth 中预建，用户只登录。密码重置/账号恢复尚未实现。
-- 任务提醒目前为页面内展示，已覆盖到期、逾期和高优先级任务（含无截止日期）；系统级推送、邮件/短信、未来 N 天窗口与提醒分组尚未实现。
-- PWA manifest、192/512 PNG 图标、apple-touch-icon、Service Worker 预缓存和更新提示已配置；首次在线后的离线打开已实现预缓存。浏览器系统级推送尚未接入，真实 iOS/Android 安装、更新和离线仍待真机验收。
+- 云端模式需要用户自行创建 Supabase 项目并填写环境变量。产品不提供公开注册；账号由管理员在 Supabase Auth 中预建，用户只登录。密码重置/账号恢复**暂缓**，由管理员在 Supabase 管理端处理；不开发忘记密码/邮件重置，也不开放公开注册。
+- 任务提醒目前为页面内展示，已覆盖到期、逾期和高优先级任务（含无截止日期）；未来 N 天窗口与提醒分组尚未实现。**Web Push（P1-1）**尚未实现，依赖 PWA 真机和 Supabase Edge Function/Cron。
+- PWA manifest、192/512 PNG 图标、apple-touch-icon、Service Worker 预缓存和更新提示已配置；首次在线后的离线打开已实现预缓存。用户已在 Android 一加 Ace 5 Pro 完成 PWA 主要交互、离线修改/恢复、日历/每日计划/看板拖动；P0-2/P0-3 修复后尚未真机复测，完整物理 iPhone/Android、iOS Safari、更新和安全区报告仍待补充（iOS 本阶段非阻断）。
+- 真实设备走查中发现过：不同任务修改仍可能冲突（Bug1，暂缓）、快速连续改状态偶尔卡住（Bug2）、长时间连接后同步中断（Bug3）。Bug2/Bug3 已完成代码和 Mock 修复，但真实设备复验不能直接视为通过。
 - 日历已支持桌面拖动改期和移动端“改期”日期选择；看板触屏拖动、任务跨阶段移动尚未实现。
-- 复盘已支持自动汇总与单独导出；更丰富的统计趋势/周期对比尚未实现。
-- 真实 Supabase 已验收：Phase 26 C1–C8 合并/冲突/恢复、A 账号重置、A/B 只读隔离、Phase 27A reviews/checkin/timer；双设备 Realtime、中国大陆网络和真机 PWA 仍待验收。
+- 复盘已支持自动汇总与单独导出；**统计趋势与周期对比（P1-2）**尚未实现。现有统计是完成率、本周完成、逾期、计划/实际耗时等当前汇总，不是周/月趋势。
+- 真实 Supabase 已验收：Phase 26 C1–C8 合并/冲突/恢复、A 账号重置、A/B 只读隔离、Phase 27A reviews/checkin/timer；P0-2/P0-3 本地 Mock 已通过（Phase 28 13 项、Phase 29 8 项，单元测试 75 项）并已本地提交，但尚未 push/部署；P0-3 修复后的双设备 Realtime、中国大陆网络和生产页面仍待真实验收。当前主 JS 约 786.45KB，未拆包。
+- 2026-12-07 本地回归中，`phase14_desktop_restore.py` 的 reviews 1280px 布局断言在 HEAD 基线同样失败（既有问题，不是 P0 回归）；`phase26_c8_restore_mock.py`、`phase27a_realflow_mock.py` 已使用本地固定备份运行通过，干净 clone 仍需先准备这些被忽略的备份。
 - 当前项目数据采用单个 JSONB 文档保存，云端同步以整份项目集合为单位；产品定位为个人单用户，不追求多人协作或大规模分析。
+- **P1 最新顺序**：P1-1 Web Push → P1-2 统计趋势与周期对比 → P1-3 DeepSeek AI 助手；账号恢复/密码重置暂缓。AI 写操作必须预览确认并复用现有业务函数。
 - P2 Sidecar 和 P3 项目树关系化已暂停；仅当出现可测量瓶颈并满足重启条件时才重新评估，详见 [`docs/technical-roadmap.md`](docs/technical-roadmap.md)。
 - 请勿将私密文件上传到公开仓库。`.env` 已建议加入 `.gitignore`。

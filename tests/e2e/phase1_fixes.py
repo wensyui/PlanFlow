@@ -129,6 +129,7 @@ def count_projects(projects: list) -> tuple:
 STATE = {
     "get_delay": 0.0,
     "post_delay": 0.0,
+    "post_commit_delay": 0.0,
     "post_fail": 0,
     "posts": [],
     "successful": 0,
@@ -141,6 +142,7 @@ STATE = {
 def reset_state() -> None:
     STATE["get_delay"] = 0.0
     STATE["post_delay"] = 0.0
+    STATE["post_commit_delay"] = 0.0
     STATE["post_fail"] = 0
     STATE["posts"] = []
     STATE["successful"] = 0
@@ -303,6 +305,9 @@ class MockHandler(BaseHTTPRequestHandler):
             STATE["data"][uid] = projects
             STATE["versions"][uid] = current + 1
             STATE["successful"] += 1
+            # Test-only: simulate a committed write whose response is lost or
+            # delayed past the client's write timeout.
+            time.sleep(STATE["post_commit_delay"])
             self._send(200, {
                 "saved": True,
                 "projects": projects,

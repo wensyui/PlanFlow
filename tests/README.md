@@ -20,7 +20,7 @@ node tests/unit.test.mjs
 - 备份提醒周期、复盘自动汇总、账号切换识别、导航页面元数据
 - 云同步/keep-both/合并 no-op 相关纯逻辑
 
-当前基线：**75 个用例通过**（2026-12-06）。
+当前基线：**75 个用例通过**（2026-12-07）。
 
 测试脚本使用项目内已安装的 `typescript` 将纯逻辑模块编译到系统临时目录，运行后清理。
 
@@ -70,10 +70,28 @@ python tests/e2e/phase27_a_reset_mock.py
 python tests/e2e/phase27_ab_isolation_mock.py
 python tests/e2e/phase27a_realflow_mock.py
 python tests/e2e/phase27a_debounce_mock.py
+python tests/e2e/phase28_startup_gate.py
+python tests/e2e/phase29_sync_reliability.py
 python tests/e2e/ui_smoke.py
 ```
 
 > 备份依赖说明：`phase26_c8_restore_mock.py` 需要本地 `tests/e2e/.c-backups/` 中的固定 C v6 备份；`phase27a_realflow_mock.py` 需要固定 C v20 备份。这些目录被 `.gitignore` 忽略，干净 clone 不能直接运行这两个 Mock。真实执行器还依赖 `.a/.c/.d-backups/` 和已授权的测试账号；它们不是 CI 测试。缺少备份时必须停止，不能用猜测数据替代。
+
+## P0 收口记录（2026-12-07）
+
+本轮不连接真实 Supabase，实跑结果：
+
+- `node tests/unit.test.mjs`：**75/75 通过**。
+- `phase28_startup_gate.py`：**13/13 通过**；覆盖离线 ACK、未同步草稿、无 session、首次登录、登出、账号切换、直接 A→B、本地来源选择、无 ACK 失败、手动重试、云端加载超时、Auth 超时/迟到返回、本地模式/首次使用。
+- `phase29_sync_reliability.py`：**8/8 通过**；覆盖 Realtime 异常重建、重复订阅防护、Token 刷新、跨账号重试预算重置、GET/RPC 超时、RPC 已提交但响应丢失、迟到响应隔离、快速任务状态切换、重试耗尽、账号切换。
+- P0 相关既有回归：phase1、phase2–13、phase15–26（含 Phase 26 C8 恢复）、phase27 的 Mock（含 Phase 27A realflow）、phase28/29、`ui_smoke.py` 通过。
+- `phase8_p1.py` 的同步状态断言已从“精确等于已同步”改为“以已同步开头”，以兼容 P0-3 新增的“已同步 · 实时中断”后缀；业务断言未放宽。
+- 既有失败：`phase14_desktop_restore.py` 的 reviews 1280px 布局断言在 **HEAD `99e69ca` 基线同样失败**（clear 按钮 top 差 4.5px，超过 4px 容差），不是 P0-2/P0-3 回归；本轮未修改该 UI。
+- 未运行：真实 Supabase 执行器需单独授权，未运行。`phase26_c8_restore_mock.py`、`phase27a_realflow_mock.py` 已使用本地固定备份运行通过；干净 clone 仍不能直接运行。
+- 离线安全闸门 `real_supabase_guard_test.py` 通过；生产构建 786.45KB JS / 145.62KB CSS，Vite >500KB 提示为已知未拆包状态。
+- 本轮已完成本地 commit，未 push/deploy。
+
+真实设备记录见 [`docs/technical-roadmap.md`](../docs/technical-roadmap.md) 的 5.3.1：用户已完成 Android 一加 Ace 5 Pro PWA 主要交互、离线修改/恢复、日历/每日计划/看板拖动、双设备基础同步/断网恢复；这些属于修复前基线，P0-2/P0-3 修复后尚未真机复验。
 
 ## 真实 Supabase 测试（需单独授权）
 
@@ -150,6 +168,8 @@ python tests/e2e/real_phase27a.py --account C   # 已执行并通过；需单独
 - 恢复通过产品 UI 导入 C v20 的 `row.projects`；恢复后完整列表深比较。
 - Mock `phase27a_realflow_mock.py` 直接运行真实 flow 函数，验证 17 条分阶段事件、C v32→v49、v20 恢复 v49→v50、A/B 不变。
 - Mock `phase27a_debounce_mock.py` 验证 <500ms 合并为 1 次保存、>500ms 产生 2 次保存、CAS false/额外 RPC/版本 overshoot 拒绝，以及异常时输出事件与最后 C 行。
+- Mock `phase28_startup_gate.py` 使用本地 Mock Auth/REST，不连接真实 Supabase；覆盖云端离线重开 ACK、未同步草稿、无 session、首次登录、登出、账号切换（含同一 Auth 生命周期 A→B）、本地来源选择、无 ACK 云端失败、手动重试、云端加载超时、Auth 恢复超时/迟到返回以及本地模式/首次使用，并断言示例数据不会在启动门期间渲染、迟到请求不会覆盖当前账号数据。
+- Mock `phase29_sync_reliability.py` 使用本地 Mock Auth/REST/Realtime，不连接真实 Supabase；覆盖 Realtime 异常重建、重复订阅防护、Token 刷新、跨账号重试预算重置、GET/RPC 超时、RPC 已提交但响应丢失、迟到响应隔离、账号切换、快速连续任务状态切换、重试耗尽和手动恢复。
 
 ```bash
 python tests/e2e/real_supabase.py --account B [test ...]

@@ -2319,3 +2319,9 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
 .backup-reminder small { font-size: 10.5px; color: #9a7b45; }
 .backup-reminder-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 @media (max-width: 767px) { .backup-reminder { align-items: flex-start; flex-direction: column; gap: 8px; } .backup-reminder-actions { width: 100%; justify-content: flex-end; } }
+
+/* Startup gate: shown while auth/cloud bootstrap is pending in cloud mode */
+.boot-screen { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #f7f8fc; }
+.boot-card { display: grid; justify-items: center; gap: 10px; padding: 28px 34px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); box-shadow: var(--shadow); color: var(--muted); font-size: 13px; }
+.boot-card b { font-size: 17px; color: var(--ink); letter-spacing: -.3px; }
+.boot-card .brand-mark { width: 40px; height: 40px; }

@@ -2,19 +2,19 @@
 
 本文只描述部署步骤，不包含任何真实密钥。所有命令由项目维护者在本地执行。
 
-> 当前状态（2026-12-06）：已知生产地址 `https://planflow-c6a.pages.dev` 运行提交 `e2e946a`。开始本阶段时本地 `HEAD` 为 `fcac4bf`，领先 `origin/main` 1 个提交；本次文档/代码提交后 HEAD 会继续前进，push 前以 `git log` 为准。若 Pages 仍连接 `main` 自动部署，push 会触发生产构建；本轮未 push、未部署。
+> 当前状态（2026-12-07）：已知生产地址 `https://planflow-c6a.pages.dev`。P0-2/P0-3 代码、Phase 28/29 测试、Phase 8 测试兼容修正和文档更新已完成本地提交；Cloudflare Pages 对 `99e69ca` 的检查记录为 `success`，但**这些修改尚未 push/部署，不能写成生产已验证**。未打开控制台或生产页面核对实际运行提交，线上内容以人工核验为准。本轮只做 P0 收口核查与文档同步，未 push、未部署、未修改 Supabase。
 
 ## 0. 当前部署状态与风险
 
 | 项目 | 状态 |
 |---|---|
 | 生产地址 | `https://planflow-c6a.pages.dev` |
-| 线上提交 | `e2e946a feat: complete PlanFlow mobile UX, scheduling and desktop polish` |
-| 本地 HEAD（本阶段开始时） | `fcac4bf feat: complete phase 1 reliability, PWA and sync fixes`；提交后以 `git log` 为准 |
-| 本地与远端 | 开始时 `ahead 1 / behind 0`；可 fast-forward |
-| 工作区 | 提交前有未提交修改；提交后仅保留明确排除的未跟踪文件（`.claude/`、截图、workspace-status、P2 SQL） |
+| 线上提交 | **待核实**。Cloudflare Pages 对 `99e69ca` 的检查记录为 `success`，但未核对生产页面实际运行提交 |
+| 本地 HEAD | 本地 P0 提交（见 `git log`）；未 push |
+| 本地与远端 | 本地领先 `origin/main`；改动不在远端 |
+| 工作区 | P0-2/P0-3 源码/测试、Phase 28/29 测试、Phase 8 测试兼容修正和文档更新已本地提交；未 push/部署 |
 | 自动部署 | 若 Pages 连接 `main`，push 会触发生产部署；不希望立即上线时应先推临时分支或关闭自动部署 |
-| 本轮操作 | 未 push、未部署、未修改 Supabase |
+| 本轮操作 | P0 收口核查：unit 75、Phase 28 13、Phase 29 8 通过；本地构建 786.45KB JS；未实现 P1、未 push、未部署、未修改 Supabase |
 
 ## 1. 部署前检查
 
@@ -28,8 +28,9 @@ ls dist
 确认：
 
 - 构建成功，产物在 `dist/`。
-- `VITE_SUPABASE_URL` 和公开的 publishable/anon 公钥已准备；推荐变量名 `VITE_SUPABASE_PUBLISHABLE_KEY`，代码同时兼容 `VITE_SUPABASE_ANON_KEY`。
-- `.env`、`.env.*`、私钥文件均被 `.gitignore` 忽略。
+- 当前主 JS 786.45KB（未拆包），CSS 145.62KB；Vite 可能给出大于 500KB 的提示，这是当前已知状态，不是构建失败。
+- `VITE_SUPABASE_URL` 和公开的 publishable/anon 公钥已准备；推荐变量名 `VITE_SUPABASE_PUBLISHABLE_KEY`，代码同时兼容 `VITE_SUPABASE_ANON_KEY`，不要混填不同值。
+- `.env`、`.env.*`、私钥文件均被 `.gitignore` 忽略；不要提交 `tests/e2e/.a-backups/`、`.c-backups/`、`.d-backups/`。
 - 前端只允许使用 anon/public key，绝不能放入 `service_role` 或数据库密码。
 - `public/_redirects` 已存在，内容为 `/* /index.html 200`，用于 SPA 直接刷新。
 - `public/manifest.webmanifest`、`public/sw.js`、`public/icon.svg`、`public/icon-192.png`、`public/icon-512.png`、`public/apple-touch-icon.png` 均随构建复制到 `dist/`。
@@ -82,7 +83,8 @@ git push -u origin main
    - `http://localhost:5173/**`（本地开发）
 4. 如果使用 Preview Deployment，加入 Cloudflare 给你的预览域名；Supabase 版本支持通配符时可加入 `https://*.pages.dev/**`，否则逐条添加。
 5. 产品不提供公开注册：在 Authentication → Settings/Providers 关闭公开 Signup，由管理员在 Authentication → Users 预先创建账号；设置密码最小长度。邮箱确认策略按管理员需要配置，但不再作为产品注册流程。
-6. 不要关闭 RLS；确认 `supabase/schema.sql` 已执行过，并且 `user_projects` 的 RLS 策略基于 `auth.uid() = user_id`。
+6. 密码重置/账号自助恢复**暂缓**，由管理员在 Supabase Auth 管理端处理；不计入当前 P1。不要把登录页描述成支持注册或自助找回密码。
+7. 不要关闭 RLS；确认 `supabase/schema.sql` 已执行过，并且 `user_projects` 的 RLS 策略基于 `auth.uid() = user_id`；修改同步逻辑后重新执行相关 migration。
 
 本项目没有独立后端服务器，认证和 Realtime 全部由 Supabase 提供。
 
@@ -104,15 +106,18 @@ git push -u origin main
 
 ## 5. 部署后验收
 
+> 以下清单是部署后必须人工完成的项目；本轮只做 P0 收口核查和文档同步，未执行部署后验收，不能视为已通过。
+
+- [ ] 生产页面实际运行提交与构建产物核对（当前只记录 Cloudflare Pages 对 `99e69ca` 的检查为 `success`，未核对页面内容）。
 - [ ] 首页能加载，刷新 `/#/...` 或任意路径不出现 404；`_redirects` 生效。
-- [ ] 登录、退出正常；管理员预建账号可登录，产品不提供公开注册。
+- [ ] 登录、退出正常；管理员预建账号可登录，产品不提供公开注册；密码重置/账号恢复仍不可用。
 - [ ] 新建/编辑/删除项目，刷新后数据仍在。
 - [ ] 两台设备登录同一账号，项目、任务、复盘、打卡、计时记录一致。
-- [ ] Realtime 更新能在另一浏览器上下文出现。
+- [ ] Realtime 更新能在另一浏览器上下文出现；断线重连和离线恢复可用。
 - [ ] RLS：第二个测试账号看不到第一个账号的数据。
 - [ ] JSON 导出/导入成功，导入前有确认。
 - [ ] 手机 390px：导航、任务编辑、每日计划、打卡、项目列表、复盘、设置可操作。
-- [ ] PWA：HTTPS 下可添加到主屏幕；首次在线加载后断网刷新仍可打开；静态资源版本更新后能提示并激活新 Service Worker。
+- [ ] PWA：HTTPS 下可添加到主屏幕；首次在线加载后断网刷新仍可打开；静态资源版本更新后能提示并激活新 Service Worker；iOS 16.4+/Android 真机、安全区、手势已验证。
 - [ ] 中国大陆网络测试（见下）。
 - [ ] 浏览器控制台无私钥、无跨域错误、无未处理异常。
 
@@ -133,3 +138,17 @@ Cloudflare Pages 在中国大陆的可用性和速度不稳定，不能仅凭海
 - Cloudflare Pages 保留历史部署，可在 Deployments 中选择上一个版本回滚。
 - Supabase 数据结构变更必须先备份；本项目当前不为部署新增 SQL。
 - 回滚前先导出用户数据 JSON，避免前端版本与数据结构不匹配。
+
+## 8. 当前功能与验收边界（2026-12-07）
+
+- 已实现：项目/阶段/任务/多级子任务、任务工作台、日历、每日计划、甘特图、四象限、复盘统计、打卡、计时/番茄钟、模板、搜索、JSON 导入/导出、归档/清理/恢复、响应式布局、PWA manifest/图标/预缓存/更新提示。
+- 已由用户实际走查（Android 一加 Ace 5 Pro，修复前基线）：PWA 主要交互、离线修改任务后恢复网络、日历、每日计划、项目看板及看板拖动、双设备基础同步/断网恢复。P0-2/P0-3 修复后尚未真机复测，不能把这些记录当作修复后通过。
+- 此前发现的 Bug1（不同任务修改仍可能冲突，暂缓）、Bug2（快速连续改状态偶尔卡住）、Bug3（长时间连接后同步中断）；Bug2/Bug3 代码 + Phase 29 Mock 已通过，真实设备复验待补。
+- 已实现但待真机/报告补充：iOS 16.4+/Android 添加到主屏幕、独立窗口、首次离线、更新、安全区、手势。iOS 不作为本阶段阻断项；缺少完整真机报告不等于从未测试。
+- 已实现但待真实网络验收：P0-3 修复后的双设备 Realtime、迟到请求、断线重连、离线恢复、中国大陆多运营商网络。
+- P0-2/P0-3 代码已通过本地 Mock（Phase 28 13 项、Phase 29 8 项；unit 75 项；Phase 26 C8/Phase 27A realflow 使用本地固定备份运行通过），但本地提交尚未 push/部署；生产不能写成已验证。`phase14_desktop_restore.py` 的 reviews 1280px 断言在 HEAD 基线同样失败，属既有布局断言，不是 P0 回归。
+- 部分实现：站内提醒（未来 N 天窗口/分组、每日汇总通知未实现）、看板（仅鼠标拖动）、统计（趋势/周期对比未实现，P1-2）。
+- 未实现：P1-1 Web Push、P1-3 DeepSeek AI 助手、任务跨阶段移动、构建拆包。
+- 暂缓：账号恢复/密码重置由管理员通过 Supabase 管理端处理，不开放公开注册；不计入当前 P1。
+- 明确不做：任务附件/对象存储、任务模板、邮件/短信、多人协作、P2 Sidecar、P3 关系化。
+- P2 Sidecar 与 P3 关系化继续暂停；`supabase/p2_sidecar_draft.sql` 是 PAUSED 草案，不执行、不提交。

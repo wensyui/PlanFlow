@@ -803,7 +803,7 @@ def test_cloud_delete_retry_cas_and_stale_draft(browser, cloud_url):
         page.wait_for_selector(".modal", state="detached", timeout=8000)
 
         wait_until(lambda: not any(item["id"] == "cloud-delete" for item in STATE["data"][uid]), 20, "cloud deletion retry")
-        wait_until(lambda: page.locator(".sync-status").inner_text().strip() == "已同步", 15, "sync saved")
+        wait_until(lambda: page.locator(".sync-status").inner_text().strip().startswith("已同步"), 15, "sync saved")
         cloud_meta = next(item for item in STATE["data"][uid] if item["id"] == "__planflow_meta__")["planflowMeta"]
         assert any(item["id"] == "cloud-delete" and item["kind"] == "project" for item in cloud_meta["tombstones"])
 
@@ -829,7 +829,7 @@ def test_cloud_delete_retry_cas_and_stale_draft(browser, cloud_url):
         page.locator('.sidebar .nav-item[data-nav="退出登录"]').click()
         page.wait_for_timeout(500)
         login(page, f"{uid}@test.com")
-        wait_until(lambda: page.locator(".sync-status").inner_text().strip() in ("已同步", "已连接"), 15, "re-login sync")
+        wait_until(lambda: page.locator(".sync-status").inner_text().strip().startswith(("已同步", "已连接")), 15, "re-login sync")
         open_data_page(page)
         assert page.locator('[data-archive-project="cloud-delete"]').count() == 0
         assert not errors

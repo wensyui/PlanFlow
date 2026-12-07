@@ -4,10 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目现状
 
-PlanFlow v1 已是一个可本地运行、可部署的 MVP，实现了项目/阶段/任务管理、任务工作台、日历、统计、JSON 备份、响应式布局，以及可选的 Supabase 云端同步。
+PlanFlow v1 已是一个可本地运行、可部署的个人项目规划与任务管理 Web 应用，实现了项目/阶段/任务管理、任务工作台、日历、每日计划、复盘统计、打卡、计时、模板、JSON 备份、响应式布局，以及可选的 Supabase 云端同步。
 
 - 根目录 `需求文档.md` 是最初需求来源，但**实现已偏离其技术栈与数据结构**，两者冲突时以现有代码为准（差异见文末）。
-- 当前目录**不是 git 仓库**，部署链路规划为 GitHub → Cloudflare Pages。
+- **当前目录是 Git 仓库**：主分支 `main`，远程 `origin` 指向 GitHub（`https://github.com/wensyui/PlanFlow.git`）。截至 2026-12-07，HEAD 为本地 P0 提交（`99e69ca` 之后），`origin/main` 仍为 `99e69ca`；实际状态以 `git status` / `git log` 为准。
+- 部署链路为 GitHub → Cloudflare Pages；已知生产地址 `https://planflow-c6a.pages.dev`。Cloudflare Pages 对 `99e69ca` 的检查记录为成功，但生产页面实际内容仍需人工核验。
+- 工作区通常只应保留明确排除的未跟踪项：`.claude/`、`docs/mobile-ui-shots/`、`docs/workspace-status-round3.md`、`supabase/p2_sidecar_draft.sql`。P0-2/P0-3 源码/测试、Phase 28/29 新测试和 P1 文档修改已本地提交；提交前以 `git status` 为准，不要使用 `git add .` / `git add -A`。
+- **P0-2 离线启动门和 P0-3 同步可靠性已完成本地代码/Mock 验收，但不等于真实环境验收**。2026-12-07 本地实跑：单元测试 75 项、Phase 28 13 项、Phase 29 8 项通过；P0-2/P0-3 修改已本地提交，尚未 push/部署。PWA 真机、双设备 Realtime、中国网络、生产页面仍未形成完整证据。P1 最新顺序为 **P1-1 Web Push → P1-2 统计趋势与周期对比 → P1-3 DeepSeek AI 助手**；账号恢复/密码重置暂缓，由管理员通过 Supabase 管理端处理。完整边界见「功能边界与未完成事项」。
 
 ## 常用命令
 
@@ -16,87 +19,217 @@ npm install          # 安装依赖
 npm run dev          # 本地开发，默认 http://localhost:5173
 npm run build        # 生产构建（先 tsc -b，类型错误会中断构建）
 npm run preview      # 预览 dist
+node tests/unit.test.mjs   # 单元测试，不连接 Supabase
 ```
 
-没有配置 lint、测试或格式化脚本，不要臆造 `npm test` / `npm run lint`。`tsconfig.app.json` 开启了 `strict` 和 `verbatimModuleSyntax`，类型导入必须写成 `import type`。
+没有配置 lint、测试或格式化 npm 脚本，不要臆造 `npm test` / `npm run lint` / `npm run format`。浏览器回归和真实 Supabase 测试是独立 Python 脚本，完整列表与运行条件见 `tests/README.md`。`tsconfig.app.json` 开启了 `strict` 和 `verbatimModuleSyntax`，类型导入必须写成 `import type`。
+
+离线安全闸门（不连接 Supabase）：
+
+```bash
+python tests/e2e/real_supabase_guard_test.py
+```
+
+真实 Supabase 测试必须单独授权，默认不运行；不要直接执行 `real_supabase.py`、`real_merge_fix.py`、`real_phase27a.py`、`a_account_reset.py` 等脚本。运行前必须只读核对 A/B/C/D 账号、version、active 状态和备份，遵守 `tests/README.md` 的账号边界。
 
 ## 实际技术栈
 
-- React 18 + TypeScript 5.6 + Vite 6
-- `lucide-react` 图标、`@supabase/supabase-js` 云端同步
-- 样式是**单个全局 `src/styles.css`**（手写 CSS 变量与类名），**没有** Tailwind / shadcn/ui
-- **没有** Recharts / FullCalendar / react-router / IndexedDB —— 图表用原生 DOM，页面切换用 `useState` 枚举
-- PWA：`public/manifest.webmanifest` + `public/sw.js`，Service Worker 仅在 PROD 注册
+- React 18 + TypeScript 5.6 + Vite 6。
+- `lucide-react` 图标、`@supabase/supabase-js` 云端同步。
+- 样式是**单个全局 `src/styles.css`**（手写 CSS 变量与类名），**没有** Tailwind / shadcn/ui。
+- **没有** Recharts / FullCalendar / react-router / IndexedDB；图表用原生 DOM，页面切换用 `useState` + URL hash，没有路由库。
+- PWA：`public/manifest.webmanifest` + `public/sw.js` + 192/512 PNG + apple-touch-icon；Service Worker 仅在 PROD 注册。
+- 环境变量：推荐 `VITE_SUPABASE_URL` + `VITE_SUPABASE_PUBLISHABLE_KEY`；代码同时兼容旧名 `VITE_SUPABASE_ANON_KEY`，但不要混填不同值。
 
 不要按需求文档擅自引入上述未安装的库，除非用户明确要求。
 
 ## 代码结构
 
-这是一个**单文件前端**：
+应用已从单文件拆分为 `App.tsx` 编排 + `components/` + `lib/`，**不再把所有页面都写在 `App.tsx`**：
 
-- `src/App.tsx` —— 全部页面与组件都在这里：`App` 及 `NavButton`、`Metric`、`Progress`、`ProjectCard`、`TaskLine`、`StageBlock`、`Modal`/`ProjectModal`/`TaskModal`、`TaskDrawer`、`CalendarPage`、`StatsPage`。没有路由，靠 `page: 'home' | 'projects' | 'calendar' | 'stats'` 切换。
-- `src/types.ts` —— 领域类型 `Project / Stage / Task / Subtask`、`Status`、`Priority`。
+- `src/App.tsx` —— 应用状态、持久化、云同步、页面编排和大部分业务写入函数；JSX 写法仍然紧凑（长行、内联处理函数），编辑时沿用现有风格，不要大规模重构格式。
+- `src/components/` —— UI 页面与组件：
+  - `common.tsx`（Modal、NavButton、Progress、Metric 等）
+  - `home.tsx`、`project-list.tsx`、`project-page.tsx`、`project.tsx`（项目/阶段/任务表单）
+  - `task.tsx`（TaskLine、TaskModal、TaskDrawer、子任务树、步骤/资源编辑）
+  - `pages.tsx`（今日、日历/四象限、复盘统计、复盘历史、模板、设置、移动端「我的」）
+  - `checkin.tsx`、`focus.tsx`、`schedule.tsx`、`gantt.tsx`
+  - `dataManagement.tsx`（归档、历史清理、存储副本、恢复）
+- `src/lib/` —— 纯逻辑模块：`plan`、`meta`、`navigation`、`pomodoro`、`actualHours`、`checkin`、`reviews`、`validation`、`storage`、`storageStats`、`template`、`dataCleanup`、`tombstones`、`checklist`、`account` 等。
+- `src/merge.ts`、`src/normalize.ts`、`src/syncDecision.ts`、`src/cloudDraft.ts`、`src/storage.ts` —— 合并、规范化、远端更新决策、云端草稿/ACK、localStorage。
+- `src/types.ts` —— 领域类型 `Project / Stage / Task / Subtask`、`Status`、`ProjectStatus`、`Priority` 及 `PlanMeta`。
 - `src/data.ts` —— 内置示例数据 `demoProjects` 与深拷贝函数 `cloneDemo()`。
-- `src/main.tsx` —— 注册 SW 并挂载；`src/sw-register.ts` —— 仅 `import.meta.env.PROD` 时注册。
-- `supabase/schema.sql` —— 建表、RLS、Realtime 配置。
-- 持久化与同步逻辑内联在 `App.tsx` 中，**没有独立的数据层或 store**。
+- `src/main.tsx` —— 注册 SW 并挂载；`src/sw-register.ts` —— 仅 `import.meta.env.PROD` 时注册，并处理更新提示。
+- `supabase/schema.sql` —— 新库建表、RLS、`save_user_projects` RPC、Realtime publication；`supabase/migrations/20261202_phase2_sync.sql` —— 旧库升级。
+- `supabase/p2_sidecar_draft.sql` —— **PAUSED 草案，不执行、不提交**，且不在 migrations 目录，不会被自动迁移。
+- `tests/unit.test.mjs` —— 单元测试；`tests/e2e/*` —— Playwright Mock/真实验收脚本；`tests/README.md` —— 测试说明与真实测试边界。
 
-`App.tsx` 的 JSX 写法很紧凑（长行、内联处理函数），编辑时沿用现有风格，不要大规模重构格式。
+页面切换使用 `src/lib/navigation.ts` 的 `AppPage` 枚举，没有路由库：
+
+```text
+AppPage = 'home' | 'project-list' | 'projects' | 'today' | 'calendar'
+        | 'schedule' | 'checkin' | 'stats' | 'reviews' | 'templates'
+        | 'settings' | 'data-management' | 'more'
+```
+
+页面状态写入 URL hash，并接入 `history.pushState/popstate`，刷新和浏览器返回可恢复。
 
 ## 数据模型与关键规则
 
 层级是**内嵌（嵌套 JSON）**，不是需求文档里的扁平关系表：
 
-```
+```text
 Project { stages: Stage[] }
 Stage   { tasks: Task[] }
 Task    { subtasks: Subtask[], steps: string[], cautions: string[], notes, resources }
+Subtask { children?: Subtask[] }
 ```
 
 - 字段名用 `title`（不是 `name`），项目颜色是 `color`，示例数据用 `isDemo` 标记。
 - 枚举（实际值）：
   - `Status`：`todo` / `doing` / `done` / `paused`
   - `Priority`：`high` / `medium` / `low`
-  - `Project.status`：`active` / `paused` / `done`
+  - `ProjectStatus`：`todo` / `active` / `paused` / `done` / `archived`
+- `__planflow_meta__` 系统项目承载 `PlanMeta`：reviews、timeEntries、focusSessions、checkinTasks/checkinRecords、activeTimer/activePomodoro、pomodoroSettings、tombstones、hourlySummaries、checkinSummaries。
 - **进度按任务数量计算**：`projectProgress = 已完成任务数 / 总任务数`；阶段同理，不看阶段比例。
-- 级联规则（都在 `App.tsx` 中实现）：
+- 级联规则：
   - 勾选全部子任务 → 任务自动置为 `done`；取消任一子任务时，若任务原本是 `done` 则降为 `doing`。
   - 任务标记为 `done` → 勾选其全部子任务；重新打开不会自动取消子任务。
+- 任务支持多级子任务（`Subtask.children`），模板应用会递归重置完成状态、重新生成嵌套 ID，并清除 `manualActualHours` / `actualHours` / `focusSeconds`。
 
 ## 写入与持久化（改动数据前必读）
 
-所有写操作都必须走单一入口 `updateProjects(updater)`，它负责更新 React state 并持久化。不要绕过它直接 `setProjects` 写数据，否则不会保存。
+所有业务写操作都必须走单一入口 `updateProjects(updater)`，它负责更新 React state 并持久化。不要绕过它直接 `setProjects` 写数据，否则不会保存、不会进入草稿/ACK/CAS 链路。
 
-两种模式由环境变量决定（`App.tsx` 顶部）：
+两种模式由环境变量决定（`src/App.tsx` 顶部）：
 
 - **本地模式**（未配置 Supabase）：状态存 `localStorage`，key 为 `planflow-v1-projects`；首次启动用 `cloneDemo()`。
-- **云端模式**（配置了 `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`）：登录后读写 Supabase 表 `user_projects`；**整个项目数组作为一份 JSONB 文档** upsert（`user_id` 为主键），并用 Realtime 订阅 `UPDATE`，收到推送时直接 `setProjects(incoming)`。云端是整份覆盖，不适合多人并发编辑同一账号。
+- **云端模式**（配置了 `VITE_SUPABASE_URL` 和 publishable/anon key）：登录后读写 Supabase 表 `user_projects`；**整个项目数组作为一份 JSONB 文档**保存，`user_id` 为主键，`version` 做 CAS。保存 RPC 为 `save_user_projects(p_projects, p_base_version)`，成功才递增 version。
 - 配置了 Supabase 但未登录时，仍回退到 localStorage。
-- 登录后 `loadCloud` 若发现无记录，会写入示例数据。
+- 登录后加载云端时若发现无记录，会写入示例数据。
+
+云端保存与恢复链路：
+
+- 本地草稿：`planflow-v2-cloud-draft:<uid>`；ACK：`planflow-v2-cloud-ack:<uid>`；另有本标签页应急草稿。
+- 保存有约 500ms 防抖；`scheduleCloudFlush` 负责合并连续修改。
+- CAS 失败时返回当前远端文档，客户端进入冲突合并，不是静默覆盖。
+
+Realtime 行为（以 `src/App.tsx`、`src/syncDecision.ts`、`src/merge.ts` 为准）：
+
+- 订阅 `user_projects` 的 `UPDATE` 和 `INSERT`。
+- `UPDATE` 不是直接 `setProjects(incoming)`：先由 `decideRemoteUpdate` 根据版本、内容相等和本地是否有未保存修改，决定 `ignore` / `ack` / `apply` / `conflict`；需要时走 `mergeProjectDocuments`、`mergeKeepingBoth`、tombstone 防复活和 keep-both 副本。
+- `INSERT` 通过 `resumeSync('realtime')` 重新拉取，不把 Realtime payload 直接当作最终数据。
+- 云端是整份文档覆盖，不适合多人同时编辑同一账号；个人单用户多标签/多设备依靠 CAS、草稿、合并、tombstone 保证不丢数据。
 
 ## Supabase 与安全
 
-- `supabase/schema.sql` 创建 `user_projects`，开启 RLS，策略基于 `auth.uid() = user_id`，并加入 `supabase_realtime` publication。
-- 前端只允许使用 anon/public key；**绝不能**把 `service_role` / secret key 写进 `.env`、代码或仓库。`.env.example` 里两个变量留空即本地模式。
-- 修改云端同步逻辑后，需重新在 Supabase SQL Editor 执行相关 schema 变更。
+- `supabase/schema.sql` 创建 `user_projects`，开启 RLS，策略基于 `auth.uid() = user_id`，并加入 `supabase_realtime` publication；`save_user_projects` 使用 `security invoker`，只允许 `authenticated` 执行。
+- 前端只允许使用 anon/publishable key；**绝不能**把 `service_role` / secret key 写进 `.env`、代码或仓库。`.env.example` 里两个变量留空即本地模式。
+- 产品**不提供公开注册**；账号由管理员在 Supabase Auth 预建，用户只登录。密码重置/账号自助恢复**暂缓**，由管理员通过 Supabase 管理端处理，未来可选；不要把它当作当前 P1。
+- 修改云端同步逻辑后，需重新在 Supabase SQL Editor 执行相关 schema/migration 变更；不要执行 `supabase/p2_sidecar_draft.sql`。
+- 真实 Supabase 测试边界：
+  - A/B/C 为测试账号，D 为可选破坏性测试账号；D 未创建时不要创建。
+  - B 只读；A/B/C/D 数据不得随意修改；禁止 `service_role` 和 SQL 直写。
+  - 真实测试会整份覆盖参与账号，必须先只读核对 version、active 状态和备份。
+  - 备份目录 `tests/e2e/.a-backups/`、`.c-backups/`、`.d-backups/` 已被 `.gitignore` 忽略，不要提交。
 
 ## 样式与响应式
 
 - 全部样式在 `src/styles.css`，采用 CSS 变量（`--accent`、`--line`、`--panel` 等）和语义类名（`.panel`、`.project-card`、`.stage-card`、`.task-drawer` 等）。新增 UI 优先复用现有类名。
 - 实际断点：`max-width: 1100px`、`max-width: 767px`、`768px–1023px`。
-- 桌面侧边栏 248px，可收起为 78px；手机端**隐藏桌面侧边栏**，只保留底部 5 项导航。从「我的」进入的二级页（今日、每日计划、模板、统计、复盘历史、设置、数据管理）隐藏底部导航并在顶部显示返回按钮；页面状态写入 URL hash 并接入 `history.pushState/popstate`，刷新与浏览器返回可恢复。移动端顶部栏为**单行**：返回/品牌 + 直接可输入搜索 + 计时/同步/提醒；页面标题在内容区。「我的」一行一个模块；模板卡两列，预览/编辑/删除在三点菜单；打卡卡右上角三点菜单；项目详情低频操作在三点菜单。每日计划手机端为同一行左右分栏（时间轴 34%，任务板 1fr），触摸安排使用 Pointer Events，桌面保留 HTML5 鼠标拖动。弹窗变底部弹层，任务抽屉变全屏。`index.html` 使用 `viewport-fit=cover`，固定底栏/弹窗使用安全区变量。
-- 耗时显示统一走 `src/lib/actualHours.ts` 的 `formatHours()`，不要在页面里直接拼接 `actualHours`/`estimatedHours` 原始浮点数。
+- 桌面侧边栏 248px，可收起为 78px；手机端**隐藏桌面侧边栏**，只保留底部 5 项导航：首页、项目、日历、打卡、我的。
+- 从「我的」进入的二级页（今日、每日计划、模板、统计、复盘历史、设置、数据管理）隐藏底部导航并在顶部显示返回按钮；页面状态写入 URL hash 并接入 `history.pushState/popstate`，刷新与浏览器返回可恢复。
+- 移动端顶部栏为**单行**：返回/品牌 + 直接可输入搜索 + 计时/同步/提醒；页面标题在内容区。「我的」一行一个模块；模板卡两列，预览/编辑/删除在三点菜单；打卡卡右上角三点菜单；项目详情低频操作在三点菜单。
+- 每日计划手机端为同一行左右分栏（时间轴 34%，任务板 1fr），触摸安排使用 Pointer Events，桌面保留 HTML5 鼠标拖动。弹窗变底部弹层，任务抽屉变全屏。`index.html` 使用 `viewport-fit=cover`，固定底栏/弹窗使用安全区变量。
+- 耗时显示统一走 `src/lib/actualHours.ts` 的 `formatHours()`，不要在页面里直接拼接 `actualHours` / `estimatedHours` 原始浮点数。
 
 ## 示例数据
 
 `src/data.ts` 内置两个示例项目：`demo-thesis`（毕业设计，6 阶段 22 任务）和 `demo-learning`。二者都带 `isDemo: true`。项目可「复制为自己的项目」（会重新生成所有 id 并去掉 `isDemo`），也可「恢复示例数据」（`cloneDemo()` 覆盖当前数据）。`App` 初始 `activeProjectId` 为 `demo-thesis`，默认展开 `st2`、`st3`。
 
+## 测试与验收边界
+
+- 单元测试：`node tests/unit.test.mjs`；2026-12-07 基线为 **75 个用例通过**。测试脚本使用项目内已安装的 `typescript` 编译纯逻辑到系统临时目录，不连接 Supabase。
+- 浏览器回归：`tests/e2e/phase*.py`、`tests/e2e/ui_smoke.py` 等，使用 Playwright 和本地 Mock；完整列表见 `tests/README.md`。这些不是 npm 脚本，也不是 CI。
+- 2026-12-07 P0 收口实跑：`phase28_startup_gate.py` 13 项、`phase29_sync_reliability.py` 8 项通过；phase1、phase2–13、phase15–26（已运行的 Mock）、phase27 的 Mock、phase28/29 和 `ui_smoke.py` 通过。`phase8_p1.py` 已把“已同步”精确等值断言改为前缀断言，以兼容 P0-3 新增的“已同步 · 实时中断”状态后缀；这是测试兼容修正，不是放宽业务结果。
+- 既有失败：`phase14_desktop_restore.py` 的 reviews 1280px 布局断言在 **HEAD 基线同样失败**（clear 按钮 top 差 4.5px，超过 4px 容差），属于既有布局断言问题，不是 P0-2/P0-3 回归。`phase26_c8_restore_mock.py` 和 `phase27a_realflow_mock.py` 使用本地已存在的固定备份运行通过；干净 clone 仍不能直接运行。真实 Supabase 测试未运行；离线安全闸门 `real_supabase_guard_test.py` 通过。
+- 构建：`npm run build` 通过；主 JS 786.45KB、CSS 145.62KB，Vite 的 >500KB 提示是当前已知未拆包状态。
+- 本地同步可靠性回归：`phase28_startup_gate.py`（13 项）覆盖离线启动门/Auth 超时/账号切换；`phase29_sync_reliability.py`（8 项）覆盖 Realtime 重建、Token 刷新、跨账号重试预算重置、GET/RPC 超时、迟到响应、快速状态切换和重试恢复。两者均不连接真实 Supabase。
+- 真实 Supabase 验收：`tests/e2e/real_supabase.py`、`real_merge_fix.py`、`real_phase27a.py`、`a_account_reset.py` 等需要单独授权，且依赖本地 `.a/.c/.d-backups/` 固定备份；干净 clone 不能直接重跑。
+- 已有历史验收记录（2026-12-06）：Phase 26 C1–C8、A 账号重置、A/B 只读隔离、Phase 27A reviews/checkin/timer 通过；A v655、B v82、C v50、D 未创建。以上是历史结果，重新运行前必须只读核对。
+- 真实设备记录（用户已实际完成，具体日期未逐项记录）：Android 一加 Ace 5 Pro 的 PWA 主要交互、离线修改任务后恢复网络的数据保留观察、日历、每日计划、项目看板及看板拖动、双设备基础同步和断网恢复。上述走查中发现 Bug1（不同任务修改仍可能触发冲突）、Bug2（快速连续改状态偶尔卡住）、Bug3（长时间连接后同步中断）；Bug1 接受暂缓，Bug2/Bug3 已完成代码和 Mock 修复，但修复后的真实设备复验不能直接视为通过。P0-2 的“离线重开短暂显示示例数据”也是修复前真机观察，修复后尚未真机复测。
+- 修复前完成、修复后尚未真机复测：P0-2 启动闪示例、Bug2、Bug3、离线修改/恢复、双设备基础同步/断网恢复。尚未测试：iOS（本阶段非阻断）、完整物理 iPhone/Android PWA 安装/更新/安全区/手势、P0-3 修复后的双设备 Realtime、中国大陆网络、生产部署。仓库缺少完整真机报告不等于用户从未测试；用户提供的真机记录应追加，不应覆盖或反向推断。
+- 尚未完成的验收：P0-2/P0-3 代码未部署；PWA 真机、双设备 Realtime、中国大陆网络、生产页面实际内容。
+
+## 功能边界与未完成事项
+
+已实现的核心能力：
+
+- 项目/阶段/任务/多级子任务 CRUD、状态级联、标签、执行步骤、注意事项、完成标准、执行记录、链接型参考资料。
+- 首页、项目管理、项目详情、看板、时间轴/甘特图、日历月/周/日、四象限、每日计划。
+- 日历桌面拖动改期和移动端日期改期；每日计划鼠标/触摸拖动、15 分钟吸附、冲突/越界处理。
+- 计时、番茄钟自动循环、跨标签互斥、专注秒数回写实际工时；常驻打卡；周复盘、历史、自动汇总、单独导出。
+- 模板、全局搜索、JSON 导入/导出、备份提醒、存储体检、归档/清理/恢复。
+- 本地多标签冲突、账号切换隔离、离线 ACK/草稿恢复。
+- Supabase 登录（无公开注册）、RLS、CAS、冲突合并、keep-both、tombstone、Realtime UPDATE/INSERT 代码路径。
+- 响应式桌面/平板/手机布局、PWA manifest/图标/预缓存/更新提示。
+
+部分实现：
+
+- 提醒：已覆盖到期、逾期、高优先级（含无截止日期）；未来 N 天窗口、今日/逾期/重要分组、空状态和每日任务汇总通知未实现；「即将到期」当前是所有未来到期任务，不是可配置 N 天窗口；Web Push 为 P1-1。
+- 看板：桌面 HTML5 鼠标拖动切换状态；触屏拖动未实现。
+- PWA：代码和预缓存已实现；用户已在 Android 一加 Ace 5 Pro 完成 PWA 主要交互、离线修改/恢复、日历/每日计划/看板拖动等走查，但完整物理 iPhone/Android 安装、更新、安全区、手势报告待补；iOS 不作为本阶段阻断项；Web Push 依赖此项。
+- 云端同步：CAS/合并/恢复代码已实现；P0-2/P0-3 已通过本地 Mock，但修改未部署；用户已完成双设备基础同步/断网恢复的修复前观察，P0-3 修复后的真实双设备 Realtime、迟到请求、断线重连和中国网络未复验。
+- 统计：已有完成率、本周完成、逾期、计划/实际耗时、项目进度、最近完成、周复盘/自动汇总/导出；**周/月趋势、周期对比、历史口径未实现（P1-2）**。现有完成率/工时是当前汇总，不是趋势；现有“本周完成”缺少周期上界；历史逾期、手工实际耗时、重开/删除任务无法精确重建。
+
+P1 最新规划：
+
+- **P1-1 Web Push**：到期/逾期/重要任务提醒；授权、订阅/退订、多设备、深链、去重、失效清理；依赖 PWA 真机、VAPID、Supabase、Edge Function/Cron。
+- **P1-2 统计趋势与周期对比**：复用现有 Task/TimeEntry/FocusSession/Review；先确认周期归属、历史逾期、实际工时、归档项目口径；不新增数据库表。
+- **P1-3 DeepSeek AI 助手**：自然语言查询 + 项目/阶段/任务/多级子任务 CRUD；写操作必须预览、确认，复用现有业务函数和同步状态机；Key 仅服务端。
+- **账号恢复/密码重置：暂缓**：由管理员通过 Supabase 管理端处理；不开发忘记密码/邮件重置，不开放公开注册；保留为未来可选需求，不计入当前 P1。
+
+未实现：
+
+- 浏览器系统级推送 Web Push（VAPID、订阅表/RLS、Edge Function/Cron、`push`/`notificationclick`）。
+- DeepSeek AI 助手（自然语言查询和项目/阶段/任务/多级子任务 CRUD；后续智能拆解/复盘建议）。
+- 统计趋势/周期对比（P1-2）。
+- 任务跨阶段移动（任务编辑没有阶段切换；拖动只允许同 stage 内排序）。
+- 构建拆包（主 JS 约 786.45KB，未拆分）。
+- 测试可移植性（真实执行器和部分 Mock 依赖被忽略的固定备份）。
+- 真实使用 1–2 周后的需求冻结清单。
+
+明确不做：
+
+- 任务附件上传、图片/文件上传、本地文件路径、对象存储；参考资料仅外部链接。
+- 任务模板（项目模板保留）。
+- 邮件/短信通知。
+- 多人协作、团队权限、评论/通知中心。
+- 大规模数据分析、数据仓库、复杂 BI。
+- 用 Tailwind / shadcn/ui / Recharts / FullCalendar / IndexedDB 替换现有实现。
+- AI 直接操作数据库、绕过现有状态机/校验/同步/事务。
+- P2 Sidecar、P3 关系化。
+
 ## 已知偏差与注意点
 
 - 需求文档第八章规划了 Tailwind、shadcn/ui、Recharts、FullCalendar、IndexedDB 与规范化表结构，**均未落地**；不要把这些当成既有约定。
+- 需求文档写“用户可以注册和登录”；当前产品**有意不提供公开注册**，只允许管理员预建账号登录。密码重置/账号恢复**暂缓**，由管理员通过 Supabase 管理端处理，未来可选。
+- 需求文档中的附件/本地文件路径；当前仅支持外部链接型参考资料。
+- 需求文档提到项目封面；当前只有主题颜色，没有图片上传/对象存储。
 - 首页问候语日期已改为按 `today` 动态生成；不要再写死日期。
-- 无自动化测试；验证改动靠 `npm run build` 通过 + 手动走查主要页面。
+- 不要用“阶段 1 修复完成”代替完整需求验收；P1-1 Web Push、P1-2 统计趋势、P1-3 AI、真机/PWA、双设备 Realtime、中国网络仍未完成；账号恢复暂缓。
+- 真机记录：用户已在 Android 一加 Ace 5 Pro 完成 PWA 主要交互、离线修改/恢复、日历、每日计划、项目看板/拖动和双设备基础同步/断网恢复；但这些属于修复前基线，P0-2/P0-3 修复后尚未真机复验。完整物理 iPhone/Android 与 iOS Safari 报告未形成；不要因仓库缺少记录判定用户从未测试，用户提供的真机记录应追加保留。
+- App.tsx 仍然很大且 JSX 紧凑；新增页面/组件应优先放到 `src/components/`，新增纯逻辑放到 `src/lib/`。
+- 部分 E2E 使用固定日期；系统日期变化时需先设置计划日期，不要放宽业务断言。
+- `.env`、`.a/.c/.d-backups/`、截图、`.claude/`、workspace-status、P2 SQL 不要提交。
+- Cloudflare Pages 连接 `main` 时，push 会自动触发生产部署；push 前必须确认部署策略。
 
 ## 部署
 
-Cloudflare Pages：Framework preset 选 Vite，Build command `npm run build`，输出目录 `dist`，环境变量填 `VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY`。不配置环境变量也可部署，但数据只存在当前浏览器。
+Cloudflare Pages：Framework preset 选 Vite，Build command `npm run build`，输出目录 `dist`，环境变量填 `VITE_SUPABASE_URL` 和 `VITE_SUPABASE_PUBLISHABLE_KEY`（旧项目也可用 `VITE_SUPABASE_ANON_KEY`，不要混填不同值）。不配置环境变量也可部署，但数据只存在当前浏览器。
+
+- `public/_redirects` 内容为 `/* /index.html 200`，用于 SPA 刷新。
+- `public/manifest.webmanifest`、`public/sw.js`、`public/icon.svg`、`public/icon-192.png`、`public/icon-512.png`、`public/apple-touch-icon.png` 随构建复制到 `dist/`。
+- 生产必须使用 HTTPS；Service Worker 仅生产构建注册。
+- 当前已知生产地址 `https://planflow-c6a.pages.dev`；Cloudflare Pages 对 `99e69ca` 的检查记录为成功，但生产页面内容和真机验收仍需人工核对。
+- 部署后按 `docs/cloudflare-deployment.md` 第 5 节逐项验收；不要仅凭构建成功或 check-run 成功认定线上可用。

@@ -71,9 +71,39 @@ const SUPABASE_KEY = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.me
 const supabase: SupabaseClient | null = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null
 const MAX_CLOUD_RETRIES = 3
 const CLOUD_RETRY_DELAYS = [3000, 10000, 30000]
+const AUTH_STARTUP_TIMEOUT_MS = 5000
+const CLOUD_LOAD_TIMEOUT_MS = 10000
+const SYNC_READ_TIMEOUT_MS = 10000
+const SYNC_WRITE_TIMEOUT_MS = 15000
+const READ_RETRY_DELAYS = [3000, 10000, 30000]
+const MAX_READ_RETRIES = 3
+const REALTIME_RETRY_DELAYS = [1000, 2000, 5000, 10000, 30000, 30000]
+const MAX_REALTIME_RETRIES = 6
 let pomodoroAudio: AudioContext | null = null
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
 type CloudLoadStatus = 'idle' | 'loading' | 'ready' | 'error' | 'conflict'
+type RealtimeStatus = 'idle' | 'connecting' | 'subscribed' | 'error' | 'closed'
+
+interface CloudWriteAttempt {
+  id: number
+  epoch: number
+  rev: number
+  baseVersion: number
+  controller: AbortController
+  timedOut: boolean
+}
+
+interface CloudLoadQueryResult {
+  data: { projects?: unknown; version?: unknown; updated_at?: unknown } | null
+  error: { message: string } | null
+}
+
+interface SyncTraceEntry {
+  at: number
+  level: 'info' | 'warn' | 'error'
+  event: string
+  detail?: Record<string, unknown>
+}
 
 interface InitialLoad {
   projects: Project[]
@@ -234,6 +264,7 @@ function App() {
   const [swUpdateReady, setSwUpdateReady] = useState(false)
   const [backupReminder, setBackupReminder] = useState<{ days: number | null } | null>(null)
   const [userEmail, setUserEmail] = useState<string | null>(null)
+  const [cloudUserId, setCloudUserId] = useState<string | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
@@ -241,6 +272,8 @@ function App() {
   const [draftPending, setDraftPending] = useState(false)
   const [cloudStatus, setCloudStatus] = useState<SaveStatus>('idle')
   const [cloudLoadStatus, setCloudLoadStatus] = useState<CloudLoadStatus>('idle')
+  const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>('idle')
+  const [startupReady, setStartupReady] = useState(() => !supabase)
   const [cloudRepairPending, setCloudRepairPending] = useState(false)
   const [conflict, setConflict] = useState<ConflictState | null>(null)
   const [conflictOpen, setConflictOpen] = useState(false)
@@ -269,13 +302,19 @@ function App() {
   const cloudAckProjectsRef = useRef<Project[] | null>(null)
   const cloudAckUpdatedAtRef = useRef<string | null>(null)
   const cloudPendingRef = useRef<{ rev: number; payload: string } | null>(null)
-  const cloudInFlightRef = useRef(false)
+  const cloudWriteAttemptRef = useRef<CloudWriteAttempt | null>(null)
+  const cloudWriteAttemptSeqRef = useRef(0)
+  const cloudNeedsReconcileRef = useRef(false)
   const cloudDebounceRef = useRef<number | null>(null)
   const cloudRetryTimerRef = useRef<number | null>(null)
   const cloudRetryCountRef = useRef(0)
   const cloudRetryExhaustedRef = useRef(false)
+  const cloudReadRetryTimerRef = useRef<number | null>(null)
+  const cloudReadRetryCountRef = useRef(0)
+  const cloudReadRetryExhaustedRef = useRef(false)
   const cloudRepairPendingRef = useRef(false)
   const cloudLoadStatusRef = useRef<CloudLoadStatus>('idle')
+  const startupReadyRef = useRef(!supabase)
   const cloudLoadEpochRef = useRef(0)
   const allowLocalConflictRef = useRef(false)
   const draftRef = useRef<CloudDraft | null>(null)
@@ -288,6 +327,15 @@ function App() {
   const savePausedRef = useRef(false)
   const remotePendingRef = useRef<{ version: number; projects: Project[]; updatedAt: string | null } | null>(null)
   const resyncRef = useRef(false)
+  const resyncAttemptRef = useRef(0)
+  const realtimeChannelRef = useRef<RealtimeChannel | null>(null)
+  const realtimeGenerationRef = useRef(0)
+  const realtimeStatusRef = useRef<RealtimeStatus>('idle')
+  const realtimeRetryTimerRef = useRef<number | null>(null)
+  const realtimeRetryCountRef = useRef(0)
+  const realtimeErrorNotifiedRef = useRef(false)
+  const realtimeUserIdRef = useRef<string | null>(null)
+  const syncTraceRef = useRef<SyncTraceEntry[]>([])
   const pendingLoadRef = useRef<PendingLoad | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const draftErrorNotifiedRef = useRef(false)
@@ -298,6 +346,212 @@ function App() {
   const localWriteBlockedRef = useRef(false)
   const localTabConflictRef = useRef(false)
   const legacyCloudCleanupPendingRef = useRef(false)
+
+  function logSync(level: SyncTraceEntry['level'], event: string, detail?: Record<string, unknown>) {
+    const entry: SyncTraceEntry = { at: Date.now(), level, event, detail }
+    const trace = syncTraceRef.current
+    trace.push(entry)
+    if (trace.length > 200) trace.splice(0, trace.length - 200)
+    const method = level === 'error' ? console.error : level === 'warn' ? console.warn : console.debug
+    method('[PlanFlow sync]', event, detail ? JSON.stringify(detail) : '')
+  }
+
+  function setRealtimeStatusState(status: RealtimeStatus) {
+    realtimeStatusRef.current = status
+    setRealtimeStatus(status)
+  }
+
+  function clearRealtimeRetry() {
+    if (realtimeRetryTimerRef.current !== null) {
+      window.clearTimeout(realtimeRetryTimerRef.current)
+      realtimeRetryTimerRef.current = null
+    }
+  }
+
+  function disposeRealtime(reason: string, updateStatus = true) {
+    realtimeGenerationRef.current += 1
+    clearRealtimeRetry()
+    realtimeRetryCountRef.current = 0
+    realtimeErrorNotifiedRef.current = false
+    realtimeUserIdRef.current = null
+    const channel = realtimeChannelRef.current
+    realtimeChannelRef.current = null
+    if (channel && supabase) void supabase.removeChannel(channel)
+    if (updateStatus) setRealtimeStatusState('idle')
+    logSync('info', 'realtime-dispose', { reason })
+  }
+
+  function scheduleRealtimeReconnect(reason: string) {
+    if (!supabase || !userRef.current.id) return
+    if (realtimeRetryCountRef.current >= MAX_REALTIME_RETRIES) {
+      setRealtimeStatusState('error')
+      if (!realtimeErrorNotifiedRef.current) {
+        realtimeErrorNotifiedRef.current = true
+        notify('实时同步已中断，请点击同步状态手动重连')
+      }
+      logSync('error', 'realtime-retry-exhausted', { reason, attempts: realtimeRetryCountRef.current })
+      return
+    }
+    const delay = REALTIME_RETRY_DELAYS[Math.min(realtimeRetryCountRef.current, REALTIME_RETRY_DELAYS.length - 1)]
+    realtimeRetryCountRef.current += 1
+    if (!realtimeErrorNotifiedRef.current) {
+      realtimeErrorNotifiedRef.current = true
+      notify('实时同步连接中断，正在重连…')
+    }
+    clearRealtimeRetry()
+    realtimeRetryTimerRef.current = window.setTimeout(() => {
+      realtimeRetryTimerRef.current = null
+      if (!supabase || !userRef.current.id) return
+      setRealtimeStatusState('connecting')
+      void connectRealtime(`retry:${reason}`)
+    }, delay)
+    logSync('warn', 'realtime-retry-scheduled', { reason, delay, attempt: realtimeRetryCountRef.current })
+  }
+
+  async function connectRealtime(reason: string) {
+    if (!supabase) return
+    const userId = userRef.current.id
+    if (!userId) return
+    if (realtimeStatusRef.current === 'subscribed' || realtimeStatusRef.current === 'connecting') return
+    const generation = ++realtimeGenerationRef.current
+    clearRealtimeRetry()
+    const previous = realtimeChannelRef.current
+    realtimeChannelRef.current = null
+    if (previous) {
+      try {
+        await supabase.removeChannel(previous)
+      } catch {
+        // A stale channel may already be closed.
+      }
+    }
+    if (generation !== realtimeGenerationRef.current || userRef.current.id !== userId) return
+    realtimeUserIdRef.current = userId
+    setRealtimeStatusState('connecting')
+    logSync('info', 'realtime-connect', { reason, generation, userId })
+    const channel = supabase.channel(`planflow-${userId}`)
+    realtimeChannelRef.current = channel
+    channel
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'user_projects', filter: `user_id=eq.${userId}` }, payload => {
+        handleRealtimeUpdate(payload, userId, generation)
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_projects', filter: `user_id=eq.${userId}` }, payload => {
+        handleRealtimeInsert(payload, userId, generation)
+      })
+      .subscribe((status, error) => {
+        if (generation !== realtimeGenerationRef.current || userRef.current.id !== userId) return
+        if (status === 'SUBSCRIBED') {
+          realtimeRetryCountRef.current = 0
+          realtimeErrorNotifiedRef.current = false
+          setRealtimeStatusState('subscribed')
+          logSync('info', 'realtime-subscribed', { reason, generation })
+          void resumeSync('subscribed')
+          return
+        }
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          setRealtimeStatusState(status === 'CLOSED' ? 'closed' : 'error')
+          logSync('error', 'realtime-status', {
+            reason,
+            generation,
+            status,
+            error: error instanceof Error ? error.message : error ? String(error) : '',
+          })
+          scheduleRealtimeReconnect(`${status.toLowerCase()}:${reason}`)
+        }
+      })
+  }
+
+  function ensureRealtime(reason: string) {
+    if (!supabase || !userRef.current.id) return
+    if (realtimeStatusRef.current === 'subscribed' || realtimeStatusRef.current === 'connecting') return
+    void connectRealtime(reason)
+  }
+
+  function handleRealtimeUpdate(
+    payload: { new: { projects?: unknown; version?: unknown; updated_at?: unknown } },
+    userId: string,
+    generation: number,
+  ) {
+    if (generation !== realtimeGenerationRef.current || userRef.current.id !== userId) return
+    if (cloudLoadStatusRef.current !== 'ready') return
+    if (savePausedRef.current) return
+    const row = payload.new
+    if (!Array.isArray(row.projects)) return
+    if (typeof row.version !== 'number' || !Number.isFinite(row.version)) return
+    if (row.version <= cloudBaseVersionRef.current) return
+    const normalized = normalizeProjects(row.projects)
+    if (row.projects.length > 0 && normalized.projects.length === 0) {
+      notify('云端推送的数据无法识别，已忽略')
+      logSync('warn', 'realtime-update-invalid', { userId, version: row.version })
+      return
+    }
+    if (normalized.report.changed) {
+      const backupKey = saveRawBackup(JSON.stringify(row.projects), CORRUPT_BACKUP_PREFIX)
+      if (!backupKey) {
+        notify('云端推送的数据需要修复，但原始数据备份失败，已忽略')
+        return
+      }
+      notify('收到需要修复的云端数据，原始数据已备份')
+    }
+    const updatedAt = typeof row.updated_at === 'string' ? row.updated_at : null
+    const remote = normalized.projects
+    const decision = decideRemoteUpdate({
+      baseVersion: cloudBaseVersionRef.current,
+      incomingVersion: row.version,
+      incomingProjects: remote,
+      localProjects: projectsRef.current,
+      ackProjects: cloudAckProjectsRef.current,
+      localDirty: isCloudDirty(),
+    })
+    logSync('info', 'realtime-update', {
+      userId,
+      version: row.version,
+      decision,
+      baseVersion: cloudBaseVersionRef.current,
+    })
+    if (decision === 'ignore') return
+    if (decision === 'ack') {
+      acceptAcknowledgedRemote(row.version, updatedAt, remote)
+      return
+    }
+    if (decision === 'apply') {
+      applyCloudSnapshot(remote, row.version, updatedAt)
+      return
+    }
+    if (cloudPendingRef.current) {
+      remotePendingRef.current = { version: row.version, projects: remote, updatedAt }
+      setRemoteUpdateAvailable(true)
+      notify('云端有新版本，本地保存时会自动合并或提示冲突')
+      return
+    }
+    pendingConflictFromRemote({
+      reason: 'realtime',
+      base: cloudAckProjectsRef.current,
+      local: projectsRef.current,
+      remote,
+      remoteVersion: row.version,
+      updatedAt,
+      remoteRaw: JSON.stringify(row.projects),
+      repaired: normalized.report.changed,
+      remoteLabel: '云端',
+    })
+  }
+
+  function handleRealtimeInsert(
+    payload: { new: { projects?: unknown; version?: unknown } },
+    userId: string,
+    generation: number,
+  ) {
+    if (generation !== realtimeGenerationRef.current || userRef.current.id !== userId) return
+    if (cloudLoadStatusRef.current !== 'ready') return
+    if (savePausedRef.current) return
+    const row = payload.new
+    if (!Array.isArray(row.projects)) return
+    if (typeof row.version !== 'number' || !Number.isFinite(row.version)) return
+    // INSERT only marks that a cloud row now exists. Reuse the normal GET and
+    // decision path so local unsynced data is still protected.
+    if (row.version <= cloudBaseVersionRef.current) return
+    void resumeSync('realtime')
+  }
 
   // Page navigation is mirrored into the URL hash and browser history so the
   // mobile back gesture, internal back button and refresh all agree.
@@ -470,9 +724,25 @@ function App() {
   }, [])
 
   useEffect(() => {
-    const onOnline = () => { setOffline(false); void resumeSync('online') }
+    const onOnline = () => {
+      setOffline(false)
+      realtimeRetryCountRef.current = 0
+      realtimeErrorNotifiedRef.current = false
+      cloudReadRetryCountRef.current = 0
+      cloudReadRetryExhaustedRef.current = false
+      ensureRealtime('online')
+      void resumeSync('online')
+    }
     const onOffline = () => setOffline(true)
-    const onVisible = () => { if (document.visibilityState === 'visible') void resumeSync('visible') }
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      realtimeRetryCountRef.current = 0
+      realtimeErrorNotifiedRef.current = false
+      cloudReadRetryCountRef.current = 0
+      cloudReadRetryExhaustedRef.current = false
+      ensureRealtime('visible')
+      void resumeSync('visible')
+    }
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     document.addEventListener('visibilitychange', onVisible)
@@ -622,7 +892,17 @@ function App() {
       const id = session?.user?.id ?? null
       const email = session?.user?.email ?? null
       const previousId = userRef.current.id
-      if (id === previousId) { setUserEmail(email); return }
+      if (id === previousId) {
+        setUserEmail(email)
+        setCloudUserId(id)
+        if (!id) {
+          setStartupReady(true)
+        } else {
+          ensureRealtime(event === 'TOKEN_REFRESHED' ? 'token-refreshed' : 'auth')
+          if (event === 'TOKEN_REFRESHED') void resumeSync('token-refreshed')
+        }
+        return
+      }
       const switchedAccount = isDirectAccountSwitch(previousId, id)
       const interactive = isInteractiveInitialLogin(previousId, id, event)
       epochRef.current += 1
@@ -633,8 +913,10 @@ function App() {
       if (!id || (previousId !== null && previousId !== id)) revRef.current = 0
       userRef.current = { id, email }
       setUserEmail(email)
+      setCloudUserId(id)
       if (!id) {
         applyDemoOnLogout()
+        setStartupReady(true)
         return
       }
       if (switchedAccount) {
@@ -643,12 +925,29 @@ function App() {
         applyDemoOnLogout()
         setSelectedTask(null)
       }
+      // Only the initial boot and a direct account switch use the startup gate.
+      // An interactive first login keeps the existing UI visible so in-flight
+      // load/conflict behavior (and its regression tests) are unchanged.
+      if (event === 'INITIAL_SESSION' || switchedAccount) setStartupReady(false)
       cloudLoadStatusRef.current = 'loading'
       setCloudLoadStatus('loading')
-      void loadCloud(id, epochRef.current, interactive)
+      const loadEpoch = epochRef.current
+      void loadCloud(id, loadEpoch, interactive).catch(error => {
+        if (epochRef.current !== loadEpoch) return
+        cloudLoadStatusRef.current = 'error'
+        setCloudLoadStatus('error')
+        setStartupReady(true)
+        notify(`云端加载失败：${error instanceof Error ? error.message : String(error)}`)
+      })
     }
     const initialSeq = ++authSeqRef.current
-    supabase.auth.getSession().then(({ data }) => applySession(data.session, 'INITIAL_SESSION', initialSeq))
+    supabase.auth.getSession()
+      .then(({ data }) => applySession(data.session, 'INITIAL_SESSION', initialSeq))
+      .catch(() => {
+        if (initialSeq !== authSeqRef.current) return
+        setStartupReady(true)
+        notify('账号状态检查失败，已显示本地数据')
+      })
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       // A transient null INITIAL_SESSION must not invalidate getSession().
       if (event === 'INITIAL_SESSION' && !session) return
@@ -659,96 +958,38 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!supabase || !userEmail) return
-    let cancelled = false
-    let channel: RealtimeChannel | null = null
-    supabase.auth.getUser().then(({ data }) => {
-      if (cancelled || !data.user) return
-      const userId = data.user.id
-      channel = supabase.channel(`planflow-${userId}`)
-        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'user_projects', filter: `user_id=eq.${userId}` }, payload => {
-          if (userRef.current.id !== userId) return
-          if (cloudLoadStatusRef.current !== 'ready') return
-          if (savePausedRef.current || conflict || tabConflict) return
-          const row = payload.new as { projects?: unknown; version?: unknown; updated_at?: unknown }
-          if (!Array.isArray(row.projects)) return
-          if (typeof row.version !== 'number' || !Number.isFinite(row.version)) return
-          if (row.version <= cloudBaseVersionRef.current) return
-          const normalized = normalizeProjects(row.projects)
-          if (row.projects.length > 0 && normalized.projects.length === 0) {
-            notify('云端推送的数据无法识别，已忽略')
-            return
-          }
-          if (normalized.report.changed) {
-            const backupKey = saveRawBackup(JSON.stringify(row.projects), CORRUPT_BACKUP_PREFIX)
-            if (!backupKey) {
-              notify('云端推送的数据需要修复，但原始数据备份失败，已忽略')
-              return
-            }
-            notify('收到需要修复的云端数据，原始数据已备份')
-          }
-          const updatedAt = typeof row.updated_at === 'string' ? row.updated_at : null
-          const remote = normalized.projects
-          const dirty = isCloudDirty()
-          const decision = decideRemoteUpdate({
-            baseVersion: cloudBaseVersionRef.current,
-            incomingVersion: row.version,
-            incomingProjects: remote,
-            localProjects: projectsRef.current,
-            ackProjects: cloudAckProjectsRef.current,
-            localDirty: dirty,
-          })
-          if (decision === 'ignore') return
-          if (decision === 'ack') {
-            persistAck(row.version, updatedAt, remote)
-            clearSyncedDraft(remote)
-            setRemoteUpdateAvailable(false)
-            if (cloudPendingRef.current) scheduleCloudFlush(0)
-            return
-          }
-          if (decision === 'apply') {
-            applyCloudSnapshot(remote, row.version, updatedAt)
-            return
-          }
-          if (cloudPendingRef.current) {
-            remotePendingRef.current = { version: row.version, projects: remote, updatedAt }
-            setRemoteUpdateAvailable(true)
-            notify('云端有新版本，本地保存时会自动合并或提示冲突')
-            return
-          }
-          pendingConflictFromRemote({
-            reason: 'realtime',
-            base: cloudAckProjectsRef.current,
-            local: projectsRef.current,
-            remote,
-            remoteVersion: row.version,
-            updatedAt,
-            remoteRaw: JSON.stringify(row.projects),
-            repaired: normalized.report.changed,
-            remoteLabel: '云端',
-          })
-        })
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_projects', filter: `user_id=eq.${userId}` }, payload => {
-          if (userRef.current.id !== userId) return
-          if (cloudLoadStatusRef.current !== 'ready') return
-          if (savePausedRef.current || conflict || tabConflict) return
-          const row = payload.new as { projects?: unknown; version?: unknown }
-          if (!Array.isArray(row.projects)) return
-          if (typeof row.version !== 'number' || !Number.isFinite(row.version)) return
-          // INSERT only marks that a cloud row now exists. Reuse the normal GET
-          // and decision path so local unsynced data is still protected.
-          if (row.version <= cloudBaseVersionRef.current) return
-          void resumeSync('realtime')
-        })
-        .subscribe(status => {
-          if (status === 'SUBSCRIBED') void resumeSync('subscribed')
-          else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            notify('实时同步连接中断，恢复后将重新检查云端版本')
-          }
-        })
-    })
-    return () => { cancelled = true; if (channel) void supabase.removeChannel(channel) }
-  }, [userEmail])
+    startupReadyRef.current = startupReady
+  }, [startupReady])
+
+  // Auth must not hold the startup screen forever if session restoration hangs.
+  useEffect(() => {
+    if (!supabase || startupReady || userEmail) return
+    const timer = window.setTimeout(() => {
+      if (startupReadyRef.current || userRef.current.id) return
+      setStartupReady(true)
+      notify('账号状态检查超时，已显示本地数据')
+    }, AUTH_STARTUP_TIMEOUT_MS)
+    return () => window.clearTimeout(timer)
+  }, [supabase, startupReady, userEmail])
+
+  // Release the startup screen once the first cloud load reaches a terminal
+  // state. Local-source, remote-conflict and tab-conflict dialogs must remain
+  // visible instead of being hidden behind the startup screen.
+  useEffect(() => {
+    if (!supabase || startupReady) return
+    if (!userEmail) return
+    if (cloudLoadStatus === 'loading' && !localSourceConflict && !conflict && !tabConflict) return
+    setStartupReady(true)
+  }, [supabase, startupReady, userEmail, cloudLoadStatus, localSourceConflict, conflict, tabConflict])
+
+  useEffect(() => {
+    if (!supabase || !cloudUserId) {
+      disposeRealtime('no-user', false)
+      return
+    }
+    ensureRealtime('session')
+    return () => disposeRealtime('user-change')
+  }, [cloudUserId])
 
   function applyDraftWriteResult(result: ReturnType<typeof writeDraft>, draft: CloudDraft) {
     if (result.ok && result.draft) {
@@ -901,9 +1142,14 @@ function App() {
   function resetSyncState() {
     if (cloudDebounceRef.current) window.clearTimeout(cloudDebounceRef.current)
     if (cloudRetryTimerRef.current) window.clearTimeout(cloudRetryTimerRef.current)
+    if (cloudReadRetryTimerRef.current) window.clearTimeout(cloudReadRetryTimerRef.current)
     cloudDebounceRef.current = null
     cloudRetryTimerRef.current = null
-    cloudInFlightRef.current = false
+    cloudReadRetryTimerRef.current = null
+    cloudWriteAttemptRef.current?.controller.abort()
+    cloudWriteAttemptRef.current = null
+    cloudWriteAttemptSeqRef.current += 1
+    cloudNeedsReconcileRef.current = false
     cloudPendingRef.current = null
     cloudAckedRevRef.current = 0
     cloudBaseVersionRef.current = 0
@@ -912,6 +1158,8 @@ function App() {
     cloudSnapshotRef.current = null
     cloudRetryCountRef.current = 0
     cloudRetryExhaustedRef.current = false
+    cloudReadRetryCountRef.current = 0
+    cloudReadRetryExhaustedRef.current = false
     cloudRepairPendingRef.current = false
     cloudLoadStatusRef.current = 'idle'
     cloudLoadEpochRef.current = 0
@@ -920,6 +1168,7 @@ function App() {
     draftStampRef.current = null
     savePausedRef.current = false
     remotePendingRef.current = null
+    resyncAttemptRef.current += 1
     resyncRef.current = false
     pendingLoadRef.current = null
     setCloudStatus('idle')
@@ -935,6 +1184,22 @@ function App() {
     setTabConflictConfirm(false)
     setLocalSourceConflict(null)
     setLocalSourceOpen(false)
+  }
+
+  function acceptAcknowledgedRemote(version: number, updatedAt: string | null, remote: Project[]) {
+    const sameAsLocal = valuesEqual(remote, projectsRef.current)
+    persistAck(version, updatedAt, remote)
+    clearSyncedDraft(remote)
+    setRemoteUpdateAvailable(false)
+    if (sameAsLocal) {
+      cloudPendingRef.current = null
+      cloudAckedRevRef.current = Math.max(cloudAckedRevRef.current, revRef.current)
+      setDraftPending(false)
+      setCloudStatus('saved')
+      return
+    }
+    if (cloudPendingRef.current) scheduleCloudFlush(0)
+    else setCloudStatus('saved')
   }
 
   function applyCloudSnapshot(next: Project[], version: number, updatedAt: string | null) {
@@ -1030,9 +1295,39 @@ function App() {
       || /could not find the function|save_user_projects|column .*version.* does not exist/i.test(message)
   }
 
+  function isAbortError(error: unknown): boolean {
+    return Boolean(error && typeof error === 'object' && 'name' in error && (error as { name?: unknown }).name === 'AbortError')
+  }
+
+  function scheduleReadRetry(error?: unknown) {
+    if (!supabase || !userRef.current.id) return
+    const message = error instanceof Error
+      ? error.message
+      : error && typeof error === 'object' && 'message' in error
+        ? String((error as { message: unknown }).message)
+        : '读取失败'
+    if (cloudReadRetryCountRef.current >= MAX_READ_RETRIES) {
+      cloudReadRetryExhaustedRef.current = true
+      setCloudStatus('error')
+      notify(`云端同步读取失败，已停止自动重试：${message}。请点击同步状态手动重试`)
+      logSync('error', 'cloud-read-retry-exhausted', { message, attempts: cloudReadRetryCountRef.current })
+      return
+    }
+    const delay = READ_RETRY_DELAYS[Math.min(cloudReadRetryCountRef.current, READ_RETRY_DELAYS.length - 1)]
+    cloudReadRetryCountRef.current += 1
+    if (cloudReadRetryTimerRef.current !== null) window.clearTimeout(cloudReadRetryTimerRef.current)
+    cloudReadRetryTimerRef.current = window.setTimeout(() => {
+      cloudReadRetryTimerRef.current = null
+      logSync('info', 'cloud-read-retry', { delay, attempt: cloudReadRetryCountRef.current })
+      void resumeSync('read-retry')
+    }, delay)
+    logSync('warn', 'cloud-read-retry-scheduled', { message, delay, attempt: cloudReadRetryCountRef.current })
+  }
+
   async function flushCloud() {
     if (!supabase) return
-    if (cloudInFlightRef.current) return
+    if (cloudNeedsReconcileRef.current) { void resumeSync('save-timeout'); return }
+    if (cloudWriteAttemptRef.current) return
     if (savePausedRef.current) return
     if (cloudLoadStatusRef.current !== 'ready') return
     if (!userRef.current.id) return
@@ -1046,15 +1341,50 @@ function App() {
     }
     const epoch = epochRef.current
     const baseVersion = cloudBaseVersionRef.current
-    cloudInFlightRef.current = true
+    const attempt: CloudWriteAttempt = {
+      id: ++cloudWriteAttemptSeqRef.current,
+      epoch,
+      rev: pending.rev,
+      baseVersion,
+      controller: new AbortController(),
+      timedOut: false,
+    }
+    cloudWriteAttemptRef.current = attempt
     setCloudStatus('saving')
+    logSync('info', 'cloud-save-start', {
+      attempt: attempt.id,
+      epoch,
+      rev: pending.rev,
+      baseVersion,
+    })
     let saved = false
+    const timeoutId = window.setTimeout(() => {
+      if (cloudWriteAttemptRef.current?.id !== attempt.id) return
+      attempt.timedOut = true
+      cloudWriteAttemptRef.current = null
+      cloudNeedsReconcileRef.current = true
+      attempt.controller.abort()
+      setCloudStatus('error')
+      logSync('error', 'cloud-save-timeout', {
+        attempt: attempt.id,
+        epoch,
+        rev: pending.rev,
+        baseVersion,
+      })
+      void resumeSync('save-timeout')
+    }, SYNC_WRITE_TIMEOUT_MS)
     try {
-      const { data, error } = await supabase.rpc('save_user_projects', {
+      const saveRequest = supabase.rpc('save_user_projects', {
         p_projects: JSON.parse(pending.payload) as Project[],
         p_base_version: baseVersion,
-      })
-      if (epoch !== epochRef.current) return
+      }) as unknown as {
+        abortSignal(signal: AbortSignal): PromiseLike<{
+          data: { saved?: unknown; projects?: unknown; version?: unknown; updated_at?: unknown } | null
+          error: { message?: string } | null
+        }>
+      }
+      const { data, error } = await saveRequest.abortSignal(attempt.controller.signal)
+      if (attempt.timedOut || cloudWriteAttemptRef.current?.id !== attempt.id || epoch !== epochRef.current) return
       if (error) throw error
       const result = data as { saved?: unknown; projects?: unknown; version?: unknown; updated_at?: unknown } | null
       if (!result || typeof result.saved !== 'boolean' || typeof result.version !== 'number' || !Array.isArray(result.projects)) {
@@ -1089,8 +1419,20 @@ function App() {
           setDraftPending(true)
           setCloudStatus('saving')
         }
+        logSync('info', 'cloud-save-ok', {
+          attempt: attempt.id,
+          epoch,
+          rev: pending.rev,
+          version: result.version,
+        })
         return
       }
+      logSync('info', 'cloud-save-cas-false', {
+        attempt: attempt.id,
+        epoch,
+        rev: pending.rev,
+        version: result.version,
+      })
       pendingConflictFromRemote({
         reason: 'save',
         base: cloudAckProjectsRef.current,
@@ -1103,7 +1445,24 @@ function App() {
         remoteLabel: '云端',
       })
     } catch (error) {
-      if (epoch !== epochRef.current) return
+      if (attempt.id !== cloudWriteAttemptRef.current?.id || epoch !== epochRef.current) return
+      if (attempt.timedOut || isAbortError(error)) {
+        cloudNeedsReconcileRef.current = true
+        setCloudStatus('error')
+        logSync('error', 'cloud-save-aborted', {
+          attempt: attempt.id,
+          epoch,
+          rev: pending.rev,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return
+      }
+      logSync('warn', 'cloud-save-error', {
+        attempt: attempt.id,
+        epoch,
+        rev: pending.rev,
+        error: error instanceof Error ? error.message : String(error),
+      })
       if (isMigrationError(error)) {
         cloudRetryExhaustedRef.current = true
         setCloudStatus('error')
@@ -1113,9 +1472,12 @@ function App() {
       setCloudStatus('error')
       scheduleCloudRetry(error)
     } finally {
-      if (epoch === epochRef.current) {
-        cloudInFlightRef.current = false
-        if (saved && cloudPendingRef.current && cloudAckedRevRef.current < revRef.current) scheduleCloudFlush(0)
+      window.clearTimeout(timeoutId)
+      if (cloudWriteAttemptRef.current?.id === attempt.id) {
+        cloudWriteAttemptRef.current = null
+      }
+      if (saved && epoch === epochRef.current && cloudPendingRef.current && cloudAckedRevRef.current < revRef.current) {
+        scheduleCloudFlush(0)
       }
     }
   }
@@ -1175,10 +1537,28 @@ function App() {
     if (tabConflict) { setTabConflictOpen(true); return }
     cloudRetryCountRef.current = 0
     cloudRetryExhaustedRef.current = false
+    cloudReadRetryCountRef.current = 0
+    cloudReadRetryExhaustedRef.current = false
+    if (cloudReadRetryTimerRef.current !== null) {
+      window.clearTimeout(cloudReadRetryTimerRef.current)
+      cloudReadRetryTimerRef.current = null
+    }
+    realtimeRetryCountRef.current = 0
+    realtimeErrorNotifiedRef.current = false
+    ensureRealtime('manual')
     savePausedRef.current = false
     if (cloudRetryTimerRef.current) {
       window.clearTimeout(cloudRetryTimerRef.current)
       cloudRetryTimerRef.current = null
+    }
+    if (cloudNeedsReconcileRef.current) {
+      setCloudStatus('idle')
+      void resumeSync('manual')
+      return
+    }
+    if (cloudWriteAttemptRef.current) {
+      setCloudStatus('saving')
+      return
     }
     if (!cloudPendingRef.current && isCloudDirty()) {
       cloudPendingRef.current = { rev: revRef.current, payload: JSON.stringify(projectsRef.current) }
@@ -1206,6 +1586,11 @@ function App() {
 
   function handleSyncRetry() {
     if (!supabase || !userRef.current.id) { retryLocalSave(); return }
+    if (realtimeStatusRef.current === 'error' || realtimeStatusRef.current === 'closed') {
+      realtimeRetryCountRef.current = 0
+      realtimeErrorNotifiedRef.current = false
+      ensureRealtime('manual')
+    }
     if (conflict) { setConflictOpen(true); return }
     if (tabConflict) { setTabConflictOpen(true); return }
     if (localSourceConflict) { setLocalSourceOpen(true); return }
@@ -1333,12 +1718,28 @@ function App() {
     cloudLoadEpochRef.current = epoch
     cloudLoadStatusRef.current = 'loading'
     setCloudLoadStatus('loading')
-    const { data, error } = await supabase
+    const query = supabase
       .from('user_projects')
       .select('projects, version, updated_at')
       .eq('user_id', userId)
       .maybeSingle()
+    let timeoutId: number | undefined
+    const timeout = new Promise<CloudLoadQueryResult>(resolve => {
+      timeoutId = window.setTimeout(
+        () => resolve({ data: null, error: { message: '云端加载超时' } }),
+        CLOUD_LOAD_TIMEOUT_MS,
+      )
+    })
+    let result: CloudLoadQueryResult
+    try {
+      result = await Promise.race([query as unknown as Promise<CloudLoadQueryResult>, timeout])
+    } catch (error) {
+      result = { data: null, error: { message: error instanceof Error ? error.message : String(error) } }
+    } finally {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId)
+    }
     if (epoch !== epochRef.current) return
+    const { data, error } = result
     if (error) {
       if (candidate) {
         restoreLocalSource(candidate, ack)
@@ -1510,7 +1911,7 @@ function App() {
     await continueCloudLoad(userId, epoch, sources[0] ?? null, ack)
   }
 
-  async function resumeSync(reason: 'online' | 'visible' | 'subscribed' | 'manual' | 'ack' | 'realtime') {
+  async function resumeSync(reason: 'online' | 'visible' | 'subscribed' | 'manual' | 'ack' | 'realtime' | 'save-timeout' | 'read-retry' | 'token-refreshed') {
     if (!supabase || !userRef.current.id) return
     if (resyncRef.current) return
     if (savePausedRef.current || conflict || tabConflict || localSourceConflict) return
@@ -1523,54 +1924,87 @@ function App() {
       cloudRetryCountRef.current = 0
       cloudRetryExhaustedRef.current = false
     }
+    if (reason === 'online' || reason === 'visible' || reason === 'subscribed' || reason === 'manual') {
+      cloudReadRetryCountRef.current = 0
+      cloudReadRetryExhaustedRef.current = false
+    }
     if (cloudLoadStatusRef.current !== 'ready') {
       await loadCloud(userRef.current.id, epochRef.current, allowLocalConflictRef.current)
       return
     }
+    const attempt = ++resyncAttemptRef.current
     resyncRef.current = true
     const epoch = epochRef.current
+    const controller = new AbortController()
+    let timeoutId: number | undefined
+    const readTimeout = window.setTimeout(() => {
+      if (attempt !== resyncAttemptRef.current) return
+      resyncAttemptRef.current += 1
+      resyncRef.current = false
+      controller.abort()
+      setCloudStatus('error')
+      logSync('error', 'cloud-read-timeout', { reason, attempt, epoch })
+      scheduleReadRetry(new Error('云端读取超时'))
+    }, SYNC_READ_TIMEOUT_MS)
+    timeoutId = readTimeout
     try {
       const { data, error } = await supabase
         .from('user_projects')
         .select('projects, version, updated_at')
         .eq('user_id', userRef.current.id)
+        .abortSignal(controller.signal)
         .maybeSingle()
-      if (epoch !== epochRef.current) return
-      if (error) {
-        setCloudStatus('error')
-        return
-      }
+      if (epoch !== epochRef.current || attempt !== resyncAttemptRef.current) return
+      if (error) throw error
+      cloudReadRetryCountRef.current = 0
+      cloudReadRetryExhaustedRef.current = false
       if (!data) {
+        cloudNeedsReconcileRef.current = false
         if (isCloudDirty()) queueCloudSave(projectsRef.current, 0, { bumpRev: false })
+        else setCloudStatus('saved')
+        logSync('info', 'cloud-read-empty', { reason, attempt, epoch })
         return
       }
       const row = data as { projects?: unknown; version?: unknown; updated_at?: unknown }
-      if (typeof row.version !== 'number' || !Array.isArray(row.projects)) return
+      if (typeof row.version !== 'number' || !Array.isArray(row.projects)) {
+        throw new Error('云端读取返回格式异常')
+      }
       const version = row.version
       const updatedAt = typeof row.updated_at === 'string' ? row.updated_at : null
       const normalized = normalizeProjects(row.projects)
       const remote = normalized.projects
-      const dirty = isCloudDirty()
       const decision = decideRemoteUpdate({
         baseVersion: cloudBaseVersionRef.current,
         incomingVersion: version,
         incomingProjects: remote,
         localProjects: projectsRef.current,
         ackProjects: cloudAckProjectsRef.current,
-        localDirty: dirty,
+        localDirty: isCloudDirty(),
+      })
+      cloudNeedsReconcileRef.current = false
+      logSync('info', 'cloud-read', {
+        reason,
+        attempt,
+        epoch,
+        version,
+        baseVersion: cloudBaseVersionRef.current,
+        decision,
+        sameAsLocal: valuesEqual(remote, projectsRef.current),
+        sameAsAck: cloudAckProjectsRef.current ? valuesEqual(remote, cloudAckProjectsRef.current) : false,
+        pending: Boolean(cloudPendingRef.current),
+        dirty: isCloudDirty(),
       })
       if (decision === 'ignore') {
         if (cloudPendingRef.current && !cloudRetryExhaustedRef.current) {
           setCloudStatus('saving')
           scheduleCloudFlush(0)
+        } else {
+          setCloudStatus('saved')
         }
         return
       }
       if (decision === 'ack') {
-        persistAck(version, updatedAt, remote)
-        clearSyncedDraft(remote)
-        setRemoteUpdateAvailable(false)
-        if (cloudPendingRef.current) scheduleCloudFlush(0)
+        acceptAcknowledgedRemote(version, updatedAt, remote)
         return
       }
       if (decision === 'apply') {
@@ -1588,8 +2022,19 @@ function App() {
         repaired: normalized.report.changed,
         remoteLabel: '云端',
       })
+    } catch (error) {
+      if (epoch !== epochRef.current || attempt !== resyncAttemptRef.current) return
+      setCloudStatus('error')
+      logSync('warn', 'cloud-read-error', {
+        reason,
+        attempt,
+        epoch,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      scheduleReadRetry(error)
     } finally {
-      resyncRef.current = false
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId)
+      if (attempt === resyncAttemptRef.current) resyncRef.current = false
     }
   }
 
@@ -3095,7 +3540,7 @@ function App() {
   const syncBusy = cloudSession
     ? cloudLoadStatus === 'loading' || cloudStatus === 'saving'
     : false
-  const syncLabelText = !supabase
+  const baseSyncLabel = !supabase
     ? localStatus === 'error' ? '保存失败' : localStatus === 'saved' ? '已保存' : '本地保存'
     : !userEmail
       ? localStatus === 'error' ? '保存失败' : '本地保存'
@@ -3120,11 +3565,17 @@ function App() {
                         : cloudStatus === 'saved'
                           ? '已同步'
                           : '已同步'
+  const realtimeLabel = cloudSession && (realtimeStatus === 'error' || realtimeStatus === 'closed')
+    ? '实时中断'
+    : cloudSession && realtimeStatus === 'connecting'
+      ? '实时重连'
+      : ''
+  const syncLabelText = realtimeLabel ? `${baseSyncLabel} · ${realtimeLabel}` : baseSyncLabel
   const syncClickable = cloudSession
-    ? Boolean(conflict) || Boolean(tabConflict) || Boolean(localSourceConflict) || cloudLoadStatus === 'conflict' || cloudLoadStatus === 'error' || cloudStatus === 'error' || draftUnsynced || remoteUpdateAvailable || offline
+    ? Boolean(conflict) || Boolean(tabConflict) || Boolean(localSourceConflict) || cloudLoadStatus === 'conflict' || cloudLoadStatus === 'error' || cloudStatus === 'error' || draftUnsynced || remoteUpdateAvailable || offline || realtimeStatus === 'error' || realtimeStatus === 'closed'
     : localStatus === 'error'
   const syncError = cloudSession
-    ? localStatus === 'error' || cloudLoadStatus === 'error' || cloudStatus === 'error'
+    ? localStatus === 'error' || cloudLoadStatus === 'error' || cloudStatus === 'error' || realtimeStatus === 'error' || realtimeStatus === 'closed'
     : localStatus === 'error'
 
   const protectedStorageKeys: Record<string, string> = {
@@ -3421,6 +3872,12 @@ function App() {
     notify('本地存在多份数据，点击同步状态可选择保留哪一份')
   }
 
+  if (supabase && !startupReady) {
+    return <div className="boot-screen" role="status" aria-live="polite">
+      <div className="boot-card"><div className="brand-mark"><Target size={19}/></div><b>PlanFlow</b><span>正在加载本地数据…</span></div>
+    </div>
+  }
+
   return <div className={`app-shell ${secondaryPage ? 'mobile-secondary' : ''}`}>
     <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
       <div className="brand"><div className="brand-mark"><Target size={19}/></div>{!collapsed && <div><b>PlanFlow</b><span>把计划变成进度</span></div>}</div>
@@ -3448,12 +3905,12 @@ function App() {
         {backupReminder && <section className="panel backup-reminder"><div><b>{backupReminder.days === null ? '还没有导出过备份' : `距上次备份已 ${backupReminder.days} 天`}</b><small>建议导出 JSON 备份，避免浏览器数据被清理后丢失。</small></div><div className="backup-reminder-actions"><button type="button" className="primary-btn small" onClick={exportData}>导出备份</button><button type="button" className="text-btn" onClick={()=>{dismissBackupReminder(today);setBackupReminder(null)}}>稍后提醒</button></div></section>}
         {page === 'home' && <HomePage today={today} liveProjects={liveProjects} sortedLiveProjects={sortedLiveProjects} totals={totals} todayTasks={todayTasks} upcoming={upcoming} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onSeeAll={()=>setPage('project-list')} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} onDoneTask={ref=>patchTask(ref.p.id,ref.s.id,ref.t.id,t=>applyTaskStatus(t,'done'))} onDuplicate={duplicateDemo} onPin={togglePinned} onEditProject={setEditingProject} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onSeeToday={()=>setPage('today')}/>}
         {page === 'project-list' && <ProjectListPage projects={workProjects} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onEditProject={setEditingProject} onDuplicate={duplicateDemo} onPin={togglePinned} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)}/>}
-        {page === 'projects' && <ProjectPage activeProject={activeProject} workProjects={workProjects} displayStages={displayStages} filteredActiveTasks={filteredActiveTasks} projectView={projectView} taskFilter={taskFilter} expandedStages={expandedStages} today={today} onNewProject={()=>setShowProjectModal(true)} onBack={()=>setPage('project-list')} onEditProject={setEditingProject} onAddStage={()=>{if(activeProject)setShowStageModal({projectId:activeProject.id})}} onPin={togglePinned} onStatusChange={status=>{if(!activeProject)return;if(status==='archived')archiveProject(activeProject,true);else setProjectStatus(activeProject.id,status)}} onSaveTemplate={saveAsTemplate} onDuplicate={duplicateDemo} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onViewChange={setProjectView} onFilterChange={setTaskFilter} onToggleStage={toggleStage} onEditStage={stage=>{if(activeProject)setShowStageModal({projectId:activeProject.id,stage})}} onDeleteStage={stageId=>{if(activeProject)removeStage(activeProject.id,stageId)}} onMoveStage={(stageId,direction)=>{if(activeProject)reorderStage(activeProject.id,stageId,direction)}} onReorderStage={(draggedId,targetId,after)=>{if(activeProject)reorderStageTo(activeProject.id,draggedId,targetId,after)}} onReorderTask={(stageId,draggedId,targetId,after)=>{if(activeProject)reorderTaskTo(activeProject.id,stageId,draggedId,targetId,after)}} onMoveTask={(stageId,taskId,direction)=>{if(activeProject)moveTask(activeProject.id,stageId,taskId,direction)}} onToggleStageDone={stage=>{const original=activeProject?.stages.find(item=>item.id===stage.id);if(original&&activeProject)toggleStageDone(activeProject.id,original)}} onAddTask={stageId=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId})}} onOpenTask={(stageId,taskId)=>{if(activeProject)setSelectedTask({projectId:activeProject.id,stageId,taskId})}} onEditTask={(stage,task)=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId:stage.id,task})}} onDeleteTask={(stage,task)=>{if(activeProject)deleteTask(activeProject.id,stage.id,task.id)}} onTaskStatus={(stage,task,status)=>{if(activeProject)patchTask(activeProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))}} onSelectProject={setActiveProjectId}/>}
+        {page === 'projects' && <ProjectPage activeProject={activeProject} workProjects={workProjects} displayStages={displayStages} filteredActiveTasks={filteredActiveTasks} projectView={projectView} taskFilter={taskFilter} expandedStages={expandedStages} today={today} onNewProject={()=>setShowProjectModal(true)} onBack={()=>setPage('project-list')} onEditProject={setEditingProject} onAddStage={()=>{if(activeProject)setShowStageModal({projectId:activeProject.id})}} onPin={togglePinned} onStatusChange={status=>{if(!activeProject)return;if(status==='archived')archiveProject(activeProject,true);else setProjectStatus(activeProject.id,status)}} onSaveTemplate={saveAsTemplate} onDuplicate={duplicateDemo} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onViewChange={setProjectView} onFilterChange={setTaskFilter} onToggleStage={toggleStage} onEditStage={stage=>{if(activeProject)setShowStageModal({projectId:activeProject.id,stage})}} onDeleteStage={stageId=>{if(activeProject)removeStage(activeProject.id,stageId)}} onMoveStage={(stageId,direction)=>{if(activeProject)reorderStage(activeProject.id,stageId,direction)}} onReorderStage={(draggedId,targetId,after)=>{if(activeProject)reorderStageTo(activeProject.id,draggedId,targetId,after)}} onReorderTask={(stageId,draggedId,targetId,after)=>{if(activeProject)reorderTaskTo(activeProject.id,stageId,draggedId,targetId,after)}} onMoveTask={(stageId,taskId,direction)=>{if(activeProject)moveTask(activeProject.id,stageId,taskId,direction)}} onToggleStageDone={stage=>{const original=activeProject?.stages.find(item=>item.id===stage.id);if(original&&activeProject)toggleStageDone(activeProject.id,original)}} onAddTask={stageId=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId})}} onOpenTask={(stageId,taskId)=>{if(activeProject)setSelectedTask({projectId:activeProject.id,stageId,taskId})}} onEditTask={(stage,task)=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId:stage.id,task})}} onDeleteTask={(stage,task)=>{if(activeProject)deleteTask(activeProject.id,stage.id,task.id)}} onTaskStatus={(stage,task,status)=>{if(activeProject)patchTask(activeProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))}} onToggleTaskStatus={(stage,task)=>{if(activeProject)patchTask(activeProject.id,stage.id,task.id,x=>applyTaskStatus(x,x.status==='done'?'doing':'done'))}} onSelectProject={setActiveProjectId}/>}
         {page === 'calendar' && <CalendarPage projects={liveProjects} today={today} view={calendarView} cursor={calendarCursor} selected={calendarSelected} onViewChange={setCalendarView} onCursorChange={setCalendarCursor} onSelectedChange={setCalendarSelected} onReschedule={(p,s,t,date)=>rescheduleTaskDueDate({p,s,t},date)} onOpen={(p,s,t)=>{setActiveProjectId(p.id);setSelectedTask({projectId:p.id,stageId:s.id,taskId:t.id})}}/>}
         {page === 'schedule' && <SchedulePage projects={liveProjects} today={today} date={scheduleDate} onDateChange={setScheduleDate} onSchedule={scheduleTask} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}}/>}
         {page === 'checkin' && <CheckinPage tasks={planMeta.checkinTasks} records={planMeta.checkinRecords} today={today} onSave={saveCheckinTask} onDeleteTask={deleteCheckinTask} onCheckIn={checkIn} onDeleteRecord={deleteCheckinRecord}/>}
         {page === 'more' && <MobileMorePage userEmail={userEmail} onNavigate={setPage} onLogin={()=>setAuthOpen(true)} onLogout={signOut}/>}
-        {page === 'templates' && (templateEditorProject ? <TemplateEditorPage template={templateEditorProject} draftMode={Boolean(templateDraft)} expandedStages={expandedStages} onBack={discardTemplateDraft} onSaveDraft={saveTemplateDraft} onEditInfo={()=>setEditingProject(templateEditorProject)} onApply={()=>instantiateTemplate(templateEditorProject)} onAddStage={()=>setShowStageModal({projectId:templateEditorProject.id})} onToggleStage={toggleStage} onEditStage={stage=>setShowStageModal({projectId:templateEditorProject.id,stage})} onDeleteStage={stageId=>removeStage(templateEditorProject.id,stageId)} onMoveStage={(stageId,direction)=>reorderStage(templateEditorProject.id,stageId,direction)} onReorderStage={(draggedId,targetId,after)=>reorderStageTo(templateEditorProject.id,draggedId,targetId,after)} onReorderTask={(stageId,draggedId,targetId,after)=>reorderTaskTo(templateEditorProject.id,stageId,draggedId,targetId,after)} onMoveTask={(stageId,taskId,direction)=>moveTask(templateEditorProject.id,stageId,taskId,direction)} onToggleStageDone={stage=>toggleStageDone(templateEditorProject.id,stage)} onAddTask={stageId=>setShowTaskModal({projectId:templateEditorProject.id,stageId})} onOpenTask={(stageId,taskId)=>{const stage=templateEditorProject.stages.find(item=>item.id===stageId);const task=stage?.tasks.find(item=>item.id===taskId);if(stage&&task)setShowTaskModal({projectId:templateEditorProject.id,stageId,task})}} onEditTask={(stage,task)=>setShowTaskModal({projectId:templateEditorProject.id,stageId:stage.id,task})} onDeleteTask={(stage,task)=>deleteTask(templateEditorProject.id,stage.id,task.id)} onTaskStatus={(stage,task,status)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))}/> : <TemplatesPage templates={templates} builtIns={builtInTemplates} onNewTemplate={createBlankTemplate} onApply={instantiateTemplate} onEditTemplate={template=>setEditingTemplateId(template.id)} onEditCopy={startTemplateDraft} onDelete={removeTemplate} onBack={()=>setPage('projects')}/>)}
+        {page === 'templates' && (templateEditorProject ? <TemplateEditorPage template={templateEditorProject} draftMode={Boolean(templateDraft)} expandedStages={expandedStages} onBack={discardTemplateDraft} onSaveDraft={saveTemplateDraft} onEditInfo={()=>setEditingProject(templateEditorProject)} onApply={()=>instantiateTemplate(templateEditorProject)} onAddStage={()=>setShowStageModal({projectId:templateEditorProject.id})} onToggleStage={toggleStage} onEditStage={stage=>setShowStageModal({projectId:templateEditorProject.id,stage})} onDeleteStage={stageId=>removeStage(templateEditorProject.id,stageId)} onMoveStage={(stageId,direction)=>reorderStage(templateEditorProject.id,stageId,direction)} onReorderStage={(draggedId,targetId,after)=>reorderStageTo(templateEditorProject.id,draggedId,targetId,after)} onReorderTask={(stageId,draggedId,targetId,after)=>reorderTaskTo(templateEditorProject.id,stageId,draggedId,targetId,after)} onMoveTask={(stageId,taskId,direction)=>moveTask(templateEditorProject.id,stageId,taskId,direction)} onToggleStageDone={stage=>toggleStageDone(templateEditorProject.id,stage)} onAddTask={stageId=>setShowTaskModal({projectId:templateEditorProject.id,stageId})} onOpenTask={(stageId,taskId)=>{const stage=templateEditorProject.stages.find(item=>item.id===stageId);const task=stage?.tasks.find(item=>item.id===taskId);if(stage&&task)setShowTaskModal({projectId:templateEditorProject.id,stageId,task})}} onEditTask={(stage,task)=>setShowTaskModal({projectId:templateEditorProject.id,stageId:stage.id,task})} onDeleteTask={(stage,task)=>deleteTask(templateEditorProject.id,stage.id,task.id)} onTaskStatus={(stage,task,status)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))} onToggleTaskStatus={(stage,task)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,x.status==='done'?'doing':'done'))}/> : <TemplatesPage templates={templates} builtIns={builtInTemplates} onNewTemplate={createBlankTemplate} onApply={instantiateTemplate} onEditTemplate={template=>setEditingTemplateId(template.id)} onEditCopy={startTemplateDraft} onDelete={removeTemplate} onBack={()=>setPage('projects')}/>)}
         {page === 'stats' && <StatsPage projects={liveProjects} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
         {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
