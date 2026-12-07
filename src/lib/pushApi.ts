@@ -1,0 +1,100 @@
+import type { PushSubscriptionPayload } from './webPush'
+
+export interface PushSubscribeRequest {
+  subscription: PushSubscriptionPayload
+  vapidPublicKey?: string
+  userAgent?: string
+  timezone?: string
+  consentVersion: string
+}
+
+export interface PushApiOptions {
+  apiBase?: string
+  fetcher?: typeof fetch
+}
+
+export class PushApiError extends Error {
+  status: number
+  code: string | null
+
+  constructor(message: string, status: number, code: string | null = null) {
+    super(message)
+    this.name = 'PushApiError'
+    this.status = status
+    this.code = code
+  }
+}
+
+function apiUrl(base: string | undefined, path: string): string {
+  const root = (base || '/api/push').replace(/\/+$/, '')
+  return `${root}${path}`
+}
+
+async function readError(response: Response): Promise<PushApiError> {
+  let message = `推送接口请求失败（${response.status}）`
+  let code: string | null = null
+  try {
+    const body = await response.text()
+    if (body) {
+      try {
+        const parsed = JSON.parse(body) as { error?: unknown; code?: unknown; message?: unknown }
+        if (typeof parsed.error === 'string' && parsed.error.trim()) message = parsed.error
+        else if (typeof parsed.message === 'string' && parsed.message.trim()) message = parsed.message
+        if (typeof parsed.code === 'string') code = parsed.code
+      } catch {
+        message = body.slice(0, 200)
+      }
+    }
+  } catch {
+    // Keep the status-based message.
+  }
+  return new PushApiError(message, response.status, code)
+}
+
+async function requestJson(
+  url: string,
+  accessToken: string,
+  options: PushApiOptions,
+  init: RequestInit,
+): Promise<void> {
+  if (!accessToken.trim()) throw new PushApiError('需要登录云端账号后才能管理系统通知', 401, 'missing_token')
+  const fetcher = options.fetcher ?? fetch
+  const headers = new Headers(init.headers)
+  headers.set('Accept', 'application/json')
+  headers.set('Content-Type', 'application/json')
+  headers.set('Authorization', `Bearer ${accessToken}`)
+  let response: Response
+  try {
+    response = await fetcher(url, {
+      ...init,
+      credentials: 'same-origin',
+      headers,
+    })
+  } catch (error) {
+    throw new PushApiError(error instanceof Error ? error.message : '网络请求失败', 0, 'network_error')
+  }
+  if (!response.ok) throw await readError(response)
+}
+
+export async function submitPushSubscription(
+  request: PushSubscribeRequest,
+  accessToken: string,
+  options: PushApiOptions = {},
+): Promise<void> {
+  await requestJson(apiUrl(options.apiBase, '/subscriptions'), accessToken, options, {
+    method: 'POST',
+    body: JSON.stringify(request),
+  })
+}
+
+export async function removePushSubscription(
+  endpoint: string,
+  accessToken: string,
+  options: PushApiOptions = {},
+): Promise<void> {
+  if (!endpoint.trim()) throw new PushApiError('缺少 Push 订阅地址', 400, 'missing_endpoint')
+  await requestJson(apiUrl(options.apiBase, '/subscriptions'), accessToken, options, {
+    method: 'DELETE',
+    body: JSON.stringify({ endpoint }),
+  })
+}

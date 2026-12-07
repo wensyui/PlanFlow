@@ -45,6 +45,8 @@ try {
     path.join(root, 'src', 'lib', 'focusCredit.ts'),
     path.join(root, 'src', 'lib', 'backupReminder.ts'),
     path.join(root, 'src', 'lib', 'account.ts'),
+    path.join(root, 'src', 'lib', 'webPush.ts'),
+    path.join(root, 'src', 'lib', 'pushApi.ts'),
     '--outDir', outDir,
     '--module', 'commonjs',
     '--target', 'es2020',
@@ -96,7 +98,11 @@ try {
   const { activeFocusSeconds, applyFocusSession, removeFocusSession } = require(path.join(outDir, 'lib', 'focusCredit.js'))
   const { backupDaysSince, shouldShowBackupReminder } = require(path.join(outDir, 'lib', 'backupReminder.js'))
   const { isDirectAccountSwitch, isInteractiveInitialLogin } = require(path.join(outDir, 'lib', 'account.js'))
+  const { buildPushDeepLink, buildPushMessage, collectPushReminders, isValidPushEndpoint, isValidVapidPublicKey, parsePushSubscription, parsePushTarget, parsePushTargetMessage, stripPushQuery, urlBase64ToUint8Array } = require(path.join(outDir, 'lib', 'webPush.js'))
+  const { PushApiError, removePushSubscription, submitPushSubscription } = require(path.join(outDir, 'lib', 'pushApi.js'))
   const demo = () => JSON.parse(JSON.stringify(demoProjects))
+  const PUSH_P256 = 'BEK85iMwdQhc1Irph4rf83uVxeoIWcIaBM0YglNKdm3RxuED4QxlD3fdGeKvGdNPkx69A5gJKdcU2ZDDz6LnZjk'
+  const PUSH_AUTH = 'BwcHBwcHBwcHBwcHBwcHBw'
   const metaProject = meta => ({
     id: '__planflow_meta__', title: 'PlanFlow 计划数据', description: '', category: '系统', color: '#6d75df',
     priority: 'low', status: 'archived', startDate: '', endDate: '', stages: [], isSystem: true, planflowMeta: meta,
@@ -1190,6 +1196,92 @@ try {
       assert.equal(isInteractiveInitialLogin(null, 'b', 'SIGNED_IN'), true)
       assert.equal(isInteractiveInitialLogin('a', 'b', 'SIGNED_IN'), false)
       assert.equal(isInteractiveInitialLogin(null, 'b', 'INITIAL_SESSION'), false)
+    }],
+    ['web push subscription and deep-link helpers are strict', () => {
+      assert.equal(urlBase64ToUint8Array(PUSH_P256).byteLength, 65)
+      assert.equal(urlBase64ToUint8Array(PUSH_AUTH).byteLength, 16)
+      assert.equal(isValidVapidPublicKey(PUSH_P256), true)
+      assert.equal(isValidVapidPublicKey('not-a-key'), false)
+      assert.equal(isValidPushEndpoint('https://push.example.com/sub'), true)
+      assert.equal(isValidPushEndpoint('http://localhost:5173/push'), true)
+      assert.equal(isValidPushEndpoint('http://example.com/push'), false)
+      const subscription = { endpoint: 'https://push.example.com/sub', expirationTime: null, keys: { p256dh: PUSH_P256, auth: PUSH_AUTH } }
+      assert.deepEqual(parsePushSubscription(subscription), subscription)
+      assert.equal(parsePushSubscription({ ...subscription, keys: { p256dh: PUSH_P256, auth: 'bad' } }), null)
+      assert.equal(parsePushSubscription({ ...subscription, endpoint: 'ftp://push.example.com/sub' }), null)
+      const target = { projectId: 'p 1', stageId: 's/1', taskId: 't?1' }
+      const link = buildPushDeepLink('https://planflow.example', target)
+      assert.equal(new URL(link).searchParams.get('pushProject'), 'p 1')
+      assert.match(link, /#projects$/)
+      assert.deepEqual(parsePushTarget(new URL(link).search), target)
+      assert.equal(parsePushTarget('?push=1'), null)
+      assert.equal(stripPushQuery('https://planflow.example/?push=1&pushProject=p&pushStage=s&pushTask=t&keep=1#projects'), '/?keep=1#projects')
+      assert.deepEqual(parsePushTargetMessage({ type: 'PLANFLOW_OPEN_TASK', ...target }), target)
+      assert.equal(parsePushTargetMessage({ type: 'PLANFLOW_OPEN_TASK', projectId: 'p' }), null)
+    }],
+    ['web push reminder selection and notification payload are deterministic', () => {
+      const task = (id, overrides = {}) => ({
+        id, title: id, description: '', status: 'todo', priority: 'medium',
+        startDate: '', dueDate: '', estimatedHours: 1, completionCriteria: '',
+        steps: [], cautions: [], subtasks: [], notes: [], resources: [], ...overrides,
+      })
+      const project = (id, tasks, overrides = {}) => ({
+        id, title: id, description: '', category: '', color: '#6d75df', priority: 'medium',
+        status: 'active', startDate: '', endDate: '', stages: [{ id: `${id}-s`, title: '阶段', description: '', startDate: '', endDate: '', tasks }],
+        ...overrides,
+      })
+      const projects = [
+        project('main', [
+          task('overdue', { dueDate: '2026-12-05' }),
+          task('due-today', { dueDate: '2026-12-07', priority: 'high' }),
+          task('important-no-date', { priority: 'high' }),
+          task('important-soon', { dueDate: '2026-12-10', priority: 'high' }),
+          task('not-important-yet', { dueDate: '2026-12-20', priority: 'high' }),
+          task('done', { dueDate: '2026-12-07', status: 'done' }),
+        ]),
+        project('archived', [task('archived-task', { dueDate: '2026-12-07' })], { status: 'archived' }),
+        project('template', [task('template-task', { dueDate: '2026-12-07' })], { isTemplate: true }),
+      ]
+      const reminders = collectPushReminders(projects, '2026-12-07', { ownerKey: 'user-1' })
+      assert.deepEqual(reminders.map(item => item.taskId), ['overdue', 'due-today', 'important-no-date', 'important-soon'])
+      assert.equal(reminders[0].kind, 'overdue')
+      assert.equal(reminders[1].kind, 'due-today')
+      assert.equal(reminders[2].kind, 'important')
+      assert.equal(reminders[0].dedupeKey, 'user-1:overdue:2026-12-07:overdue')
+      const payload = buildPushMessage(reminders[0])
+      assert.equal(payload.type, 'task-reminder')
+      assert.match(payload.body, /已逾期/)
+      assert.equal(payload.tag, 'planflow-task-overdue')
+      assert.deepEqual(payload.data, { projectId: 'main', stageId: 'main-s', taskId: 'overdue' })
+    }],
+    ['web push API uses auth headers and reports invalid subscriptions', async () => {
+      const calls = []
+      const fetcher = async (url, init) => {
+        calls.push({ url, init })
+        return { ok: true, status: 204, text: async () => '' }
+      }
+      const subscription = { endpoint: 'https://push.example.com/sub', expirationTime: null, keys: { p256dh: PUSH_P256, auth: PUSH_AUTH } }
+      await submitPushSubscription({
+        subscription,
+        userAgent: 'test-agent',
+        timezone: 'Asia/Shanghai',
+        consentVersion: '2026-12-07',
+      }, 'access-token', { fetcher })
+      assert.equal(calls[0].url, '/api/push/subscriptions')
+      assert.equal(calls[0].init.method, 'POST')
+      assert.equal(calls[0].init.headers.get('Authorization'), 'Bearer access-token')
+      const body = JSON.parse(calls[0].init.body)
+      assert.equal(body.subscription.endpoint, subscription.endpoint)
+      assert.equal(body.timezone, 'Asia/Shanghai')
+      await removePushSubscription(subscription.endpoint, 'access-token', { fetcher })
+      assert.equal(calls[1].init.method, 'DELETE')
+      assert.equal(JSON.parse(calls[1].init.body).endpoint, subscription.endpoint)
+      await assert.rejects(() => submitPushSubscription({ subscription, consentVersion: 'v1' }, ''), error => error instanceof PushApiError && error.status === 401)
+      const gone = async () => ({ ok: false, status: 410, text: async () => '{"error":"subscription gone","code":"expired"}' })
+      await assert.rejects(
+        () => submitPushSubscription({ subscription, consentVersion: 'v1' }, 'access-token', { fetcher: gone }),
+        error => error instanceof PushApiError && error.status === 410 && error.code === 'expired',
+      )
     }],
     ['navigation page metadata and hash parsing are stable', () => {
       assert.equal(pageFromHash(''), 'home')

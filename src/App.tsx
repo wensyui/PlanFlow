@@ -65,6 +65,9 @@ import { applyServiceWorkerUpdate } from './sw-register'
 import { buildProjectFromTemplate } from './lib/template'
 import { isDirectAccountSwitch, isInteractiveInitialLogin } from './lib/account'
 import { BACKUP_REMINDER_DAYS, backupDaysSince, dismissBackupReminder, markBackupExported, markFirstSeenDate, readBackupReminderDismissed, readFirstSeenDate, readLastBackupDate, shouldShowBackupReminder } from './lib/backupReminder'
+import { WebPushSettings } from './components/webPushSettings'
+import { PUSH_CONSENT_VERSION, getBrowserPushSubscription, getPushPermission, isPushSupported, parsePushTarget, parsePushTargetMessage, readPushOwner, releaseBrowserPush, retryPendingPushRevoke, stripPushQuery, subscribeBrowserPush, type PushTaskTarget } from './lib/webPush'
+import { submitPushSubscription } from './lib/pushApi'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const SUPABASE_KEY = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY) as string | undefined
@@ -274,6 +277,8 @@ function App() {
   const [cloudLoadStatus, setCloudLoadStatus] = useState<CloudLoadStatus>('idle')
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>('idle')
   const [startupReady, setStartupReady] = useState(() => !supabase)
+  const pushTargetHandledRef = useRef(false)
+  const lastCloudUserIdRef = useRef<string | null>(null)
   const [cloudRepairPending, setCloudRepairPending] = useState(false)
   const [conflict, setConflict] = useState<ConflictState | null>(null)
   const [conflictOpen, setConflictOpen] = useState(false)
@@ -575,6 +580,82 @@ function App() {
   }
   const secondaryPage = isSecondaryPage(page)
 
+  async function recoverPushSubscription() {
+    const userId = userRef.current.id
+    const publicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim() || ''
+    if (!userId || !publicKey || !isPushSupported() || getPushPermission() !== 'granted') return
+    if (readPushOwner() !== userId) return
+    try {
+      const existing = await getBrowserPushSubscription()
+      if (existing) return
+      const token = await getCloudAccessToken()
+      if (!token) return
+      const subscription = await subscribeBrowserPush(publicKey)
+      await submitPushSubscription({
+        subscription,
+        vapidPublicKey: publicKey,
+        userAgent: navigator.userAgent,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        consentVersion: PUSH_CONSENT_VERSION,
+      }, token)
+      window.dispatchEvent(new Event('planflow:push-resubscribed'))
+    } catch {
+      // The settings panel surfaces a retryable error; background recovery is silent.
+    }
+  }
+
+  function openPushTarget(target: PushTaskTarget, announce = true): boolean {
+    const ref = findTaskRef(projectsRef.current, target.taskId)
+    if (!ref || ref.project.id !== target.projectId || ref.stage.id !== target.stageId) {
+      if (announce) notify('提醒任务不存在，或当前账号无权访问')
+      return false
+    }
+    setActiveProjectId(ref.project.id)
+    setPage('projects')
+    setSelectedTask({ projectId: ref.project.id, stageId: ref.stage.id, taskId: ref.task.id })
+    if (announce) notify(`已打开提醒任务：${ref.task.title}`)
+    return true
+  }
+
+  useEffect(() => {
+    if (!startupReady || pushTargetHandledRef.current) return
+    if (supabase && userEmail && cloudLoadStatus === 'loading') return
+    const target = parsePushTarget(window.location.search)
+    if (!target) return
+    pushTargetHandledRef.current = true
+    openPushTarget(target)
+    window.history.replaceState(window.history.state, '', stripPushQuery(window.location.href))
+  }, [startupReady, userEmail, cloudLoadStatus, projects])
+
+  useEffect(() => {
+    if (!isPushSupported()) return
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'PLANFLOW_PUSH_RESUBSCRIBE') {
+        void recoverPushSubscription()
+        return
+      }
+      const target = parsePushTargetMessage(event.data)
+      if (target) openPushTarget(target)
+    }
+    navigator.serviceWorker.addEventListener('message', onMessage)
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage)
+  }, [])
+
+  useEffect(() => {
+    if (!startupReady || !cloudUserId) return
+    void retryPendingPushRevoke()
+    void recoverPushSubscription()
+  }, [startupReady, cloudUserId])
+
+  useEffect(() => {
+    const previous = lastCloudUserIdRef.current
+    lastCloudUserIdRef.current = cloudUserId
+    if (!previous || previous === cloudUserId || !isPushSupported()) return
+    const owner = readPushOwner()
+    if (!owner || owner === cloudUserId) return
+    void releaseBrowserPush(owner)
+  }, [cloudUserId])
+
   useEffect(() => {
     const initial = pageRef.current
     window.history.replaceState({ planflowPage: initial, planflowIndex: pageIndexRef.current }, '', `#${initial}`)
@@ -731,6 +812,8 @@ function App() {
       cloudReadRetryCountRef.current = 0
       cloudReadRetryExhaustedRef.current = false
       ensureRealtime('online')
+      void retryPendingPushRevoke()
+      void recoverPushSubscription()
       void resumeSync('online')
     }
     const onOffline = () => setOffline(true)
@@ -741,6 +824,8 @@ function App() {
       cloudReadRetryCountRef.current = 0
       cloudReadRetryExhaustedRef.current = false
       ensureRealtime('visible')
+      void retryPendingPushRevoke()
+      void recoverPushSubscription()
       void resumeSync('visible')
     }
     window.addEventListener('online', onOnline)
@@ -2230,6 +2315,11 @@ function App() {
       toastTimerRef.current = null
       setToast('')
     }, 2600)
+  }
+  async function getCloudAccessToken(): Promise<string | null> {
+    if (!supabase) return null
+    const { data } = await supabase.auth.getSession()
+    return data.session?.access_token ?? null
   }
   async function signIn(e: React.FormEvent) {
     e.preventDefault(); if (!supabase) return
@@ -3913,7 +4003,7 @@ function App() {
         {page === 'templates' && (templateEditorProject ? <TemplateEditorPage template={templateEditorProject} draftMode={Boolean(templateDraft)} expandedStages={expandedStages} onBack={discardTemplateDraft} onSaveDraft={saveTemplateDraft} onEditInfo={()=>setEditingProject(templateEditorProject)} onApply={()=>instantiateTemplate(templateEditorProject)} onAddStage={()=>setShowStageModal({projectId:templateEditorProject.id})} onToggleStage={toggleStage} onEditStage={stage=>setShowStageModal({projectId:templateEditorProject.id,stage})} onDeleteStage={stageId=>removeStage(templateEditorProject.id,stageId)} onMoveStage={(stageId,direction)=>reorderStage(templateEditorProject.id,stageId,direction)} onReorderStage={(draggedId,targetId,after)=>reorderStageTo(templateEditorProject.id,draggedId,targetId,after)} onReorderTask={(stageId,draggedId,targetId,after)=>reorderTaskTo(templateEditorProject.id,stageId,draggedId,targetId,after)} onMoveTask={(stageId,taskId,direction)=>moveTask(templateEditorProject.id,stageId,taskId,direction)} onToggleStageDone={stage=>toggleStageDone(templateEditorProject.id,stage)} onAddTask={stageId=>setShowTaskModal({projectId:templateEditorProject.id,stageId})} onOpenTask={(stageId,taskId)=>{const stage=templateEditorProject.stages.find(item=>item.id===stageId);const task=stage?.tasks.find(item=>item.id===taskId);if(stage&&task)setShowTaskModal({projectId:templateEditorProject.id,stageId,task})}} onEditTask={(stage,task)=>setShowTaskModal({projectId:templateEditorProject.id,stageId:stage.id,task})} onDeleteTask={(stage,task)=>deleteTask(templateEditorProject.id,stage.id,task.id)} onTaskStatus={(stage,task,status)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))} onToggleTaskStatus={(stage,task)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,x.status==='done'?'doing':'done'))}/> : <TemplatesPage templates={templates} builtIns={builtInTemplates} onNewTemplate={createBlankTemplate} onApply={instantiateTemplate} onEditTemplate={template=>setEditingTemplateId(template.id)} onEditCopy={startTemplateDraft} onDelete={removeTemplate} onBack={()=>setPage('projects')}/>)}
         {page === 'stats' && <StatsPage projects={liveProjects} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
-        {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
+        {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} webPush={<WebPushSettings userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
         {page === 'data-management' && <DataManagementPage projects={projects} planMeta={planMeta} protectedKeys={protectedStorageKeys} userEmail={userEmail} cloudSession={cloudSession} offline={offline} syncLabel={syncLabelText} pending={cloudSession ? draftUnsynced : false} onBack={()=>setPage('settings')} onRestoreProject={project=>archiveProject(project,false)} onPermanentDeleteProject={permanentlyDeleteArchivedProject} onCleanup={cleanupHistory} onExportJson={(value,filename)=>downloadJson(value,filename)} onExportStorageKey={exportStorageKey} onDeleteStorageKey={deleteStorageKey} onRestoreStorageKey={restoreStorageKey}/>}
         {page === 'today' && <TodayPage today={today} todayTasks={todayTasks} upcoming={upcoming} onOpen={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} onDone={ref=>patchTask(ref.p.id,ref.s.id,ref.t.id,t=>applyTaskStatus(t,'done'))}/>}
       </div>

@@ -1,81 +1,233 @@
-# PWA Web Push 技术方案（P1-1，尚未实施）
+# PWA Web Push 技术方案（P1-1）
 
-> 状态（2026-12-07）：**P1-1，独立轨道，尚未实施**。它不属于 P2 Sidecar，也不属于 P1-2 统计趋势或 P1-3 AI；依赖 PWA 真机安装/离线验收、VAPID、Supabase、Edge Function/Cron。本轮只更新规划，不生成 VAPID 密钥、不创建订阅表、不部署 Edge Function、不执行 SQL。
+> 状态（2026-12-07）：**客户端、Cloudflare Pages Functions 和 SQL 草案已在本地实现，尚未授权配置或部署**。已完成设置页、订阅/退订、Service Worker `push`/`notificationclick`、深链、提醒候选、Web Crypto aes128gcm/VAPID 发送、订阅/状态/Cron 路由和 Mock 测试；VAPID 密钥、SQL/DDL 执行、生产/Preview 部署、真实 Push 和真机验收均未执行。
 
 ## 1. 目标
 
-在用户明确授权后，把到期/逾期/重要任务提醒通过浏览器系统通知送达，点击通知能回到 PlanFlow 对应任务。
+在用户明确授权后，把到期、逾期和重要任务提醒通过浏览器系统通知送达；点击通知能回到对应任务。Web Push 是站内提醒的补充，不替代站内提醒，也不改变现有任务状态、同步、草稿、CAS、冲突合并和账号隔离。
 
-## 2. 组成
+## 2. 当前已实现与未实现
 
-1. **前端订阅**
-   - 设置页增加“系统通知”开关。
-   - 仅在 HTTPS 且 Service Worker 已注册时请求 `Notification.requestPermission()`。
-   - 权限拒绝时保留站内提醒，不反复弹权限框。
-2. **订阅存储**
-   - 新增 `push_subscriptions` 表：`user_id`、`endpoint`、`p256dh`、`auth`、`user_agent`、`created_at`、`last_seen_at`、`enabled`。
-   - 以 `endpoint` 唯一，用户只能通过 RLS 读写自己的订阅。
-3. **VAPID**
-   - 生成一对 VAPID 公私钥。
-   - 公钥通过 `VITE_VAPID_PUBLIC_KEY` 提供前端。
-   - 私钥只放 Edge Function Secret，不入 Git、不入前端。
-4. **发送端**
-   - Supabase Edge Function 定时读取启用的订阅和到期任务。
-   - 使用 `web-push` 发送；401/404/410 时禁用/清理失效订阅。
-   - 按 `(user_id, task_id, date)` 去重，避免重复通知。
-5. **Service Worker**
-   - 监听 `push` 显示通知。
-   - 监听 `notificationclick` 打开/聚焦 PlanFlow，并跳转到任务。
-6. **失败与重试**
-   - 记录 `last_sent_at`、`last_error`、失败次数。
-   - 指数退避，连续失败达到阈值后停用订阅。
-   - 用户关闭通知时删除/禁用订阅。
+已实现（本轮，不依赖真实 Supabase）：
 
-## 3. 建议的数据库草案（仅设计，不执行）
+- `src/lib/webPush.ts`：VAPID/订阅格式校验、订阅序列化、深链、提醒候选、通知 payload、去重 key。
+- `src/lib/pushApi.ts`：同源订阅/退订 API 客户端；JWT 只放 `Authorization`，不写日志。
+- `src/components/webPushSettings.tsx`：设置页「系统通知」；支持、权限、登录、未配置、服务端失败等状态。
+- `public/sw.js`：`push` 显示通知、`notificationclick` 聚焦/打开应用、`pushsubscriptionchange` 通知客户端。
+- `src/App.tsx`：通知深链打开任务；校验 project/stage/task 归属；账号切换/登出时释放本机订阅。
+- `tests/unit.test.mjs`：订阅校验、深链、提醒候选、API 合约 Mock。
+- `tests/e2e/phase30_web_push.py`：本地深链、设置页和订阅/退订 API Mock。
+- `functions/_lib/`、`functions/api/push/`：JWT 验证、订阅/状态、Cron dispatch、Web Crypto 加密/VAPID、去重与失败处理；`workers/push-cron.ts`：独立 Cron Trigger Worker 入口。
+- `supabase/migrations/20261207_p1_web_push.sql` 和回滚草案：未执行。
+- `tests/server/push.test.mjs`：16 项服务端 Mock 测试。
 
-```sql
--- 仅作为下一轮评审草案，本轮不执行
-create table if not exists public.push_subscriptions (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references auth.users(id) on delete cascade,
-  endpoint text not null unique,
-  p256dh text not null,
-  auth text not null,
-  user_agent text,
-  enabled boolean not null default true,
-  failure_count int not null default 0,
-  last_sent_at timestamptz,
-  last_error text,
-  created_at timestamptz not null default now(),
-  last_seen_at timestamptz not null default now()
-);
-alter table public.push_subscriptions enable row level security;
+未实现/待授权：
+
+- `push_subscriptions`、`push_deliveries` 的 SQL/RLS/索引执行（草案已写）；
+- VAPID 公私钥生成和 Secret 配置；
+- Cloudflare Pages Functions/Cron 的部署与生产路由；
+- 真实 Push 服务、真机、Android/iOS、中国网络和多设备验收；
+- 生产环境变量 `VITE_VAPID_PUBLIC_KEY` 的实际值。
+
+## 3. 架构与数据流
+
+```text
+浏览器设置页
+  → Notification.requestPermission()
+  → navigator.serviceWorker.ready
+  → PushManager.subscribe(VAPID public key)
+  → PushSubscription JSON
+  → POST /api/push/subscriptions（Bearer Supabase access token）
+  → push_subscriptions（服务端 upsert；user_id 来自 JWT）
+
+Cloudflare Cron / Pages Function
+  → 读取启用订阅
+  → 按 user_id 读取 user_projects JSONB
+  → collectPushReminders（到期/逾期/重要）
+  → push_deliveries 去重
+  → web-push + VAPID private secret
+  → 浏览器 Push Service
+  → Service Worker push
+  → showNotification
+  → 用户点击
+  → 聚焦已有窗口并 postMessage，或打开 /?push=... 深链
+  → App 校验任务归属并打开任务抽屉
 ```
 
-RLS 必须限制为 `auth.uid() = user_id`。发送端需要服务端权限，建议放在 Edge Function Secret 中，绝不放入浏览器；具体最小权限角色在实现前单独评审。
+### 提醒候选规则
 
-## 4. 通知内容
+- 统计范围：非系统、非模板、非归档项目；任务状态不是 `done`。
+- `overdue`：`dueDate < 本地今天`。
+- `due-today`：`dueDate === 本地今天`。
+- `important`：高优先级，且无截止日期或截止日期在本地今天起 3 天内；与 overdue/due-today 去重。
+- 同一任务同一本地日期只保留一个最高优先级类别：`overdue` > `due-today` > `important`。
+- 通知只包含任务标题、项目标题和截止日期；不发送执行记录、注意事项、复盘正文或其他敏感内容。
 
-- 标题：PlanFlow 提醒。
-- 正文：任务标题 + 截止日期 + 逾期/即将到期。
-- `tag`：`task-<id>`，避免同一任务堆积多条。
-- 点击数据：`{ projectId, stageId, taskId }`，由前端 `notificationclick` 解析。
+## 4. 数据模型（草案，不执行）
 
-## 5. 测试矩阵
+### `push_subscriptions`
 
-- 授权、拒绝授权、撤销授权。
-- HTTPS 与 localhost 开发环境。
-- 单设备、多设备订阅。
-- 任务到期前/逾期/重要任务。
-- 断网、Edge Function 超时、410 失效订阅。
-- 点击通知跳转到正确任务。
-- 关闭开关后不再发送。
-- 中国大陆网络下推送服务可用性单独记录。
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | uuid | 主键 |
+| `user_id` | uuid | 来自 JWT，不允许客户端伪造 |
+| `endpoint` | text unique | Push Service endpoint；全局唯一 |
+| `p256dh` | text | 浏览器公钥；服务端只存不返回 |
+| `auth` | text | 认证 secret；服务端只存不返回 |
+| `user_agent` | text | 设备类型，便于多设备展示 |
+| `timezone` | text | IANA 时区，例如 `Asia/Shanghai` |
+| `enabled` | boolean | 用户开关/失效清理 |
+| `failure_count` | int | 连续失败次数 |
+| `last_sent_at` | timestamptz | 最近成功发送 |
+| `last_error` | text | 脱敏错误 |
+| `consent_version` | text | 授权文案版本 |
+| `created_at` / `last_seen_at` | timestamptz | 时间审计 |
 
-## 6. 风险
+RLS：`auth.uid() = user_id` 的 select/insert/update/delete 策略。客户端只能读自己的订阅；发送端使用服务端 Secret，不把 service role key 放进浏览器。
 
-- iOS Safari 对 PWA Push 有系统版本和安装要求。
-- 浏览器权限一旦拒绝，用户需要手动改站点权限。
-- 推送私钥泄露会导致滥用；必须只放服务端 Secret。
-- 定时任务与 Supabase 免费额度、函数执行时长有限制。
-- 中国网络对推送通道的可用性需要单独实测，不能只测桌面 Chrome。
+### `push_deliveries`
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | uuid | 主键 |
+| `subscription_id` | uuid | 指向订阅，级联删除 |
+| `user_id` | uuid | 便于审计/清理 |
+| `task_id` | text | 任务 ID |
+| `kind` | text | `overdue`/`due-today`/`important` |
+| `local_date` | date | 订阅时区下的日期 |
+| `status` | text | `sent`/`failed`/`invalid` |
+| `error` | text | 脱敏错误 |
+| `sent_at` | timestamptz | 发送时间 |
+
+唯一约束建议：`(subscription_id, task_id, kind, local_date)`；发送前 insert/conflict 去重，避免 Cron 重跑重复通知。保留 30–90 天后清理。
+
+### 账号切换与多设备
+
+- 同一账号可有多个订阅；每个订阅独立去重和失效。
+- 浏览器 PushSubscription 不天然绑定账号；订阅 API 以 JWT 的 `user_id` 为准。
+- 账号切换/登出时客户端先释放本机 PushSubscription；旧服务端行通过 410/失效清理。若同一 endpoint 被另一账号提交，服务端应拒绝（409）而不是静默改归属。
+- 服务器发送前始终按 `user_id` 读取该账号的 `user_projects`；不得跨账号读取任务。
+
+## 5. API 合约（待实现）
+
+所有接口同源、只接受 JSON、要求 `Authorization: Bearer <Supabase access token>`；服务端从 JWT 得到 `user_id`，忽略 body 里的 `user_id`。
+
+### POST `/api/push/subscriptions`
+
+```json
+{
+  "subscription": {
+    "endpoint": "https://...",
+    "expirationTime": null,
+    "keys": { "p256dh": "...", "auth": "..." }
+  },
+  "vapidPublicKey": "base64url-uncompressed-p256-public-key",
+  "userAgent": "...",
+  "timezone": "Asia/Shanghai",
+  "consentVersion": "2026-12-07"
+}
+```
+
+- 校验 endpoint 为 HTTPS（本地开发允许 localhost）、密钥长度、body 大小；
+- 按 endpoint upsert 当前用户订阅；endpoint 已属于其他用户时返回 409；
+- 不返回 p256dh/auth；
+- 限流：当前 Functions 使用 per-isolate 内存桶（每用户每分钟少量请求），只能降低突发；生产上线前应叠加 Cloudflare Rate Limiting/KV/Durable Object。
+
+### DELETE `/api/push/subscriptions`
+
+```json
+{ "endpoint": "https://..." }
+```
+
+只允许删除当前用户的 endpoint；返回 204。重复删除幂等。
+
+### GET `/api/push/status`（可选）
+
+返回当前用户的订阅数量、最近同步时间、失效数量；不返回 endpoint 全文和密钥。
+
+### 内部发送入口
+
+由 Cron/Worker 使用服务端 Secret 调用，不暴露给浏览器；不得复用 anon key 作为发送权限。
+
+### Workers 兼容性
+
+没有直接引入 Node.js 的 `web-push` 包：它依赖 Node `crypto`/`https`，不能假定可直接运行在 Cloudflare Workers Runtime。服务端改为使用 Workers 可用的 **Web Crypto** 实现 RFC 8291 `aes128gcm` 加密和 VAPID ES256：
+
+- ECDH P-256、HKDF-SHA256、AES-128-GCM 全部走 `crypto.subtle`；
+- endpoint、salt、server public key 按 Web Push 格式写入；
+- VAPID JWT 使用 ES256，私钥只从服务端 Secret JWK 导入；
+- `fetch` 发送 `Content-Encoding: aes128gcm`，不依赖 Node 流或 Buffer；
+- Mock 测试用独立密钥解密验证密文，并验证 VAPID JWT 签名/audience。
+
+仍需在真实 Cloudflare Runtime 上做兼容性验证；本地 Node Mock 通过不等于 Workers/真实 Push 通过。
+
+## 6. 发送、时区与失败处理
+
+- Cron 建议每 10 分钟运行一次；按订阅 `timezone` 计算本地日期。
+- 只在本地时间达到提醒窗口（例如 09:00）后发送；发送成功后写 `push_deliveries`。
+- 同一订阅/任务/类别/本地日期只发送一次；Cron 重跑不重复。
+- 410/404：将订阅标记 `enabled=false` 或删除；401/403：记录配置/权限错误，不误删订阅；429/5xx：指数退避并限制重试次数。
+- 连续失败达到阈值停用订阅；用户关闭开关立即删除或禁用订阅。
+- 每次运行限制用户/订阅/通知数量，避免免费额度耗尽和通知风暴；Cron 使用唯一约束 + pending 认领防并发重复。
+- 限流是 per-isolate 的内存保护，不是分布式强保证；生产需单独配置 Cloudflare Rate Limiting 或共享存储。
+- 发送前重新读取任务并确认任务未完成、项目未归档；通知不能绕过任务状态和账号权限。
+
+## 7. 安全与隐私
+
+- VAPID 私钥只存 Cloudflare Secret；前端只使用公钥 `VITE_VAPID_PUBLIC_KEY`。
+- 服务端用 Supabase JWT 验证用户；DB 访问使用 RLS 或最小权限服务端角色；service role 不进前端、不进仓库、不进日志。
+- 订阅接口校验 endpoint/密钥/body/频率；不记录 endpoint、p256dh、auth、JWT 或完整 IP。
+- 通知 payload 最小化；深链只带 project/stage/task ID，客户端重新校验归属；任务不存在或账号切换后不展示其他账号内容。
+- 权限拒绝时保留站内提醒，不反复弹权限框；撤销权限后客户端取消/禁用订阅。
+- 不改变现有 `updateProjects`、CAS、草稿、ACK、Realtime、tombstone 和冲突合并路径。
+
+## 8. 本地测试矩阵
+
+本轮已通过：
+
+- 单元：VAPID/endpoint/订阅格式；深链编码与解析；提醒候选（overdue/due-today/important/归档/完成）；通知 payload；API 请求头/错误/缺 token。
+- Phase 30：4/4 通过；深链打开任务并清理 query；未知任务不打开数据；设置页登录要求；订阅/退订 API Mock。
+- 服务端：`tests/server/push.test.mjs` 16/16 通过；加密/VAPID/JWT/订阅隔离/多设备/Cron 去重/时区/410/退避。
+- 既有 PWA：`phase16_pwa.py` 生产预览预缓存/更新；`phase28/29` 的账号切换/同步回归。
+
+仍需授权后测试：
+
+- 真实 Supabase Auth JWT → 订阅 API → RLS；
+- 真实 Push Service（Android Chrome、iOS 16.4+ 已安装 PWA）；
+- 多设备、多标签、账号切换、410/失效、权限拒绝、断网/恢复；
+- Cloudflare Cron 时区/去重/退避/额度；
+- 中国网络和推送通道可用性单独记录。
+
+## 8.1 服务端环境变量（本轮未读取/修改）
+
+| 变量 | 位置 | 说明 |
+|---|---|---|
+| `SUPABASE_URL` 或 `VITE_SUPABASE_URL` | Pages/Functions env | Supabase 项目 URL |
+| `SUPABASE_ANON_KEY` 或 `VITE_SUPABASE_PUBLISHABLE_KEY`/`VITE_SUPABASE_ANON_KEY` | Pages/Functions env | 仅用于校验用户 JWT；不是 service role |
+| `SUPABASE_SERVICE_ROLE_KEY` | Pages Functions Secret | 仅 dispatch 读取订阅/任务；绝不下发前端 |
+| `VAPID_PRIVATE_KEY_JWK` | Cloudflare Secret | P-256 EC JWK JSON；绝不进入前端 |
+| `VAPID_SUBJECT` | Pages Functions env | `mailto:` 或 `https://` 联系人 |
+| `PUSH_CRON_SECRET` | Cloudflare Secret + Cron Worker Secret | 保护 `/api/push/dispatch`；两个运行环境使用同一值 |
+| `PUSH_REMINDER_HOUR` | Pages Functions env（可选） | 本地提醒小时，默认 9 |
+
+前端只使用公开的 `VITE_VAPID_PUBLIC_KEY`。本轮未读取、打印或修改这些真实值；Preview 配置需在部署验收时核对名称、格式和公私钥配对。
+
+## 9. 待授权的实施步骤
+
+1. 生成 VAPID 公私钥；私钥只写入 Cloudflare Secret，公钥写入 Pages 环境变量。
+2. 评审并执行 `push_subscriptions`/`push_deliveries` SQL、索引、RLS、清理策略；先备份，提供回滚 SQL。
+3. 实现并本地 Mock Cloudflare Pages Function：JWT 校验、订阅 upsert/delete/status、Cron 发送、410 清理、去重。
+4. 本地 Mock 通过后再部署 Preview；不直接推送生产。
+5. 配置 Pages 环境变量和 Supabase redirect/URL；验证 CORS/认证/限流。
+6. Android 一加 Ace 5 Pro 真机：授权、后台/关闭页面、点击深链、多设备、退订、账号切换、权限拒绝。
+7. 记录中国网络结果；不以桌面 Chrome 通过代替移动真机。
+
+## 10. 验收标准
+
+- Android Chrome 和 iOS 16.4+ 已安装 PWA 能在用户授权后收到到期/逾期/重要任务通知；
+- 点击通知进入正确任务，不打开其他账号数据；
+- 同一任务同一周期不重复；关闭开关后当前设备不再收到；
+- 410/失效订阅被清理，其他设备不受影响；
+- 权限拒绝、服务端 5xx、断网、Cron 重跑均有明确降级；
+- 站内提醒、同步、离线草稿、CAS、账号隔离不回归；
+- VAPID 私钥、service role、JWT 不出现在 bundle、日志或仓库。

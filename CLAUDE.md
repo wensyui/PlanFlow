@@ -9,8 +9,8 @@ PlanFlow v1 已是一个可本地运行、可部署的个人项目规划与任�
 - 根目录 `需求文档.md` 是最初需求来源，但**实现已偏离其技术栈与数据结构**，两者冲突时以现有代码为准（差异见文末）。
 - **当前目录是 Git 仓库**：主分支 `main`，远程 `origin` 指向 GitHub（`https://github.com/wensyui/PlanFlow.git`）。截至 2026-12-07，HEAD 为本地 P0 提交（`99e69ca` 之后），`origin/main` 仍为 `99e69ca`；实际状态以 `git status` / `git log` 为准。
 - 部署链路为 GitHub → Cloudflare Pages；已知生产地址 `https://planflow-c6a.pages.dev`。Cloudflare Pages 对 `99e69ca` 的检查记录为成功，但生产页面实际内容仍需人工核验。
-- 工作区通常只应保留明确排除的未跟踪项：`.claude/`、`docs/mobile-ui-shots/`、`docs/workspace-status-round3.md`、`supabase/p2_sidecar_draft.sql`。P0-2/P0-3 源码/测试、Phase 28/29 新测试和 P1 文档修改已本地提交；提交前以 `git status` 为准，不要使用 `git add .` / `git add -A`。
-- **P0-2 离线启动门和 P0-3 同步可靠性已完成本地代码/Mock 验收，但不等于真实环境验收**。2026-12-07 本地实跑：单元测试 75 项、Phase 28 13 项、Phase 29 8 项通过；P0-2/P0-3 修改已本地提交，尚未 push/部署。PWA 真机、双设备 Realtime、中国网络、生产页面仍未形成完整证据。P1 最新顺序为 **P1-1 Web Push → P1-2 统计趋势与周期对比 → P1-3 DeepSeek AI 助手**；账号恢复/密码重置暂缓，由管理员通过 Supabase 管理端处理。完整边界见「功能边界与未完成事项」。
+- 工作区通常只应保留明确排除的未跟踪项：`.claude/`、`docs/mobile-ui-shots/`、`docs/workspace-status-round3.md`、`supabase/p2_sidecar_draft.sql`。P0-2/P0-3 源码/测试和 Phase 28/29 测试已本地提交；P1-1 Web Push 客户端/测试/文档仍是未提交工作区修改。提交前以 `git status` 为准，不要使用 `git add .` / `git add -A`。
+- **P0-2 离线启动门和 P0-3 同步可靠性已完成本地代码/Mock 验收，但不等于真实环境验收**。2026-12-07 本地实跑：单元测试 78 项、Phase 28 13 项、Phase 29 8 项通过；P0-2/P0-3 修改已本地提交，尚未 push/部署。PWA 真机、双设备 Realtime、中国网络、生产页面仍未形成完整证据。P1 最新顺序为 **P1-1 Web Push → P1-2 统计趋势与周期对比 → P1-3 DeepSeek AI 助手**；账号恢复/密码重置暂缓，由管理员通过 Supabase 管理端处理。完整边界见「功能边界与未完成事项」。
 
 ## 常用命令
 
@@ -20,6 +20,8 @@ npm run dev          # 本地开发，默认 http://localhost:5173
 npm run build        # 生产构建（先 tsc -b，类型错误会中断构建）
 npm run preview      # 预览 dist
 node tests/unit.test.mjs   # 单元测试，不连接 Supabase
+npx tsc -p tsconfig.functions.json   # Cloudflare Functions 类型检查
+node tests/server/push.test.mjs      # Web Push 服务端 Mock，不连接真实 Supabase
 ```
 
 没有配置 lint、测试或格式化 npm 脚本，不要臆造 `npm test` / `npm run lint` / `npm run format`。浏览器回归和真实 Supabase 测试是独立 Python 脚本，完整列表与运行条件见 `tests/README.md`。`tsconfig.app.json` 开启了 `strict` 和 `verbatimModuleSyntax`，类型导入必须写成 `import type`。
@@ -39,7 +41,7 @@ python tests/e2e/real_supabase_guard_test.py
 - 样式是**单个全局 `src/styles.css`**（手写 CSS 变量与类名），**没有** Tailwind / shadcn/ui。
 - **没有** Recharts / FullCalendar / react-router / IndexedDB；图表用原生 DOM，页面切换用 `useState` + URL hash，没有路由库。
 - PWA：`public/manifest.webmanifest` + `public/sw.js` + 192/512 PNG + apple-touch-icon；Service Worker 仅在 PROD 注册。
-- 环境变量：推荐 `VITE_SUPABASE_URL` + `VITE_SUPABASE_PUBLISHABLE_KEY`；代码同时兼容旧名 `VITE_SUPABASE_ANON_KEY`，但不要混填不同值。
+- 环境变量：推荐 `VITE_SUPABASE_URL` + `VITE_SUPABASE_PUBLISHABLE_KEY`；代码同时兼容旧名 `VITE_SUPABASE_ANON_KEY`，但不要混填不同值。P1-1 Web Push 只允许前端使用 `VITE_VAPID_PUBLIC_KEY`，私钥禁止进入前端。
 
 不要按需求文档擅自引入上述未安装的库，除非用户明确要求。
 
@@ -53,14 +55,17 @@ python tests/e2e/real_supabase_guard_test.py
   - `home.tsx`、`project-list.tsx`、`project-page.tsx`、`project.tsx`（项目/阶段/任务表单）
   - `task.tsx`（TaskLine、TaskModal、TaskDrawer、子任务树、步骤/资源编辑）
   - `pages.tsx`（今日、日历/四象限、复盘统计、复盘历史、模板、设置、移动端「我的」）
-  - `checkin.tsx`、`focus.tsx`、`schedule.tsx`、`gantt.tsx`
+  - `checkin.tsx`、`focus.tsx`、`schedule.tsx`、`gantt.tsx`、`webPushSettings.tsx`
   - `dataManagement.tsx`（归档、历史清理、存储副本、恢复）
-- `src/lib/` —— 纯逻辑模块：`plan`、`meta`、`navigation`、`pomodoro`、`actualHours`、`checkin`、`reviews`、`validation`、`storage`、`storageStats`、`template`、`dataCleanup`、`tombstones`、`checklist`、`account` 等。
+- `src/lib/` —— 纯逻辑模块：`plan`、`meta`、`navigation`、`pomodoro`、`actualHours`、`checkin`、`reviews`、`validation`、`storage`、`storageStats`、`template`、`dataCleanup`、`tombstones`、`checklist`、`account`、`webPush`、`pushApi` 等。
 - `src/merge.ts`、`src/normalize.ts`、`src/syncDecision.ts`、`src/cloudDraft.ts`、`src/storage.ts` —— 合并、规范化、远端更新决策、云端草稿/ACK、localStorage。
 - `src/types.ts` —— 领域类型 `Project / Stage / Task / Subtask`、`Status`、`ProjectStatus`、`Priority` 及 `PlanMeta`。
 - `src/data.ts` —— 内置示例数据 `demoProjects` 与深拷贝函数 `cloneDemo()`。
 - `src/main.tsx` —— 注册 SW 并挂载；`src/sw-register.ts` —— 仅 `import.meta.env.PROD` 时注册，并处理更新提示。
+- `functions/_lib/` —— Cloudflare Pages Functions 共享逻辑：Supabase Auth 验证、REST 存储、Web Crypto 推送加密/VAPID、时区、Cron 去重和发送；`functions/api/push/` —— 订阅、状态、Cron dispatch 路由；`workers/push-cron.ts` —— 独立 Cron Trigger Worker 入口，调用 dispatch。
+- `tsconfig.functions.json` —— Functions 类型检查；`tests/server/push.test.mjs` —— 服务端 Mock/加密/路由/Cron 测试。
 - `supabase/schema.sql` —— 新库建表、RLS、`save_user_projects` RPC、Realtime publication；`supabase/migrations/20261202_phase2_sync.sql` —— 旧库升级。
+- `supabase/migrations/20261207_p1_web_push.sql` / `..._rollback.sql` —— **P1-1 SQL 草案，未执行**；执行前需单独授权。
 - `supabase/p2_sidecar_draft.sql` —— **PAUSED 草案，不执行、不提交**，且不在 migrations 目录，不会被自动迁移。
 - `tests/unit.test.mjs` —— 单元测试；`tests/e2e/*` —— Playwright Mock/真实验收脚本；`tests/README.md` —— 测试说明与真实测试边界。
 
@@ -149,15 +154,15 @@ Realtime 行为（以 `src/App.tsx`、`src/syncDecision.ts`、`src/merge.ts` 为
 
 ## 测试与验收边界
 
-- 单元测试：`node tests/unit.test.mjs`；2026-12-07 基线为 **75 个用例通过**。测试脚本使用项目内已安装的 `typescript` 编译纯逻辑到系统临时目录，不连接 Supabase。
+- 单元测试：`node tests/unit.test.mjs`；2026-12-07 基线为 **78 个用例通过**。测试脚本使用项目内已安装的 `typescript` 编译纯逻辑到系统临时目录，不连接 Supabase。
 - 浏览器回归：`tests/e2e/phase*.py`、`tests/e2e/ui_smoke.py` 等，使用 Playwright 和本地 Mock；完整列表见 `tests/README.md`。这些不是 npm 脚本，也不是 CI。
-- 2026-12-07 P0 收口实跑：`phase28_startup_gate.py` 13 项、`phase29_sync_reliability.py` 8 项通过；phase1、phase2–13、phase15–26（已运行的 Mock）、phase27 的 Mock、phase28/29 和 `ui_smoke.py` 通过。`phase8_p1.py` 已把“已同步”精确等值断言改为前缀断言，以兼容 P0-3 新增的“已同步 · 实时中断”状态后缀；这是测试兼容修正，不是放宽业务结果。
+- 2026-12-07 P0 收口实跑：`phase28_startup_gate.py` 13 项、`phase29_sync_reliability.py` 8 项通过；phase1、phase2–13、phase15–26（已运行的 Mock）、phase27 的 Mock、phase28/29 和 `ui_smoke.py` 通过。P1-1 客户端新增 Web Push 3 组单元测试和 `phase30_web_push.py` 4 项；服务端 `tests/server/push.test.mjs` 16 项通过。`phase8_p1.py` 已把“已同步”精确等值断言改为前缀断言，以兼容 P0-3 新增的“已同步 · 实时中断”状态后缀；这是测试兼容修正，不是放宽业务结果。
 - 既有失败：`phase14_desktop_restore.py` 的 reviews 1280px 布局断言在 **HEAD 基线同样失败**（clear 按钮 top 差 4.5px，超过 4px 容差），属于既有布局断言问题，不是 P0-2/P0-3 回归。`phase26_c8_restore_mock.py` 和 `phase27a_realflow_mock.py` 使用本地已存在的固定备份运行通过；干净 clone 仍不能直接运行。真实 Supabase 测试未运行；离线安全闸门 `real_supabase_guard_test.py` 通过。
-- 构建：`npm run build` 通过；主 JS 786.45KB、CSS 145.62KB，Vite 的 >500KB 提示是当前已知未拆包状态。
+- 构建：`npm run build` 通过；主 JS 798.43KB、CSS 146.08KB，Vite 的 >500KB 提示是当前已知未拆包状态。
 - 本地同步可靠性回归：`phase28_startup_gate.py`（13 项）覆盖离线启动门/Auth 超时/账号切换；`phase29_sync_reliability.py`（8 项）覆盖 Realtime 重建、Token 刷新、跨账号重试预算重置、GET/RPC 超时、迟到响应、快速状态切换和重试恢复。两者均不连接真实 Supabase。
 - 真实 Supabase 验收：`tests/e2e/real_supabase.py`、`real_merge_fix.py`、`real_phase27a.py`、`a_account_reset.py` 等需要单独授权，且依赖本地 `.a/.c/.d-backups/` 固定备份；干净 clone 不能直接重跑。
 - 已有历史验收记录（2026-12-06）：Phase 26 C1–C8、A 账号重置、A/B 只读隔离、Phase 27A reviews/checkin/timer 通过；A v655、B v82、C v50、D 未创建。以上是历史结果，重新运行前必须只读核对。
-- 真实设备记录（用户已实际完成，具体日期未逐项记录）：Android 一加 Ace 5 Pro 的 PWA 主要交互、离线修改任务后恢复网络的数据保留观察、日历、每日计划、项目看板及看板拖动、双设备基础同步和断网恢复。上述走查中发现 Bug1（不同任务修改仍可能触发冲突）、Bug2（快速连续改状态偶尔卡住）、Bug3（长时间连接后同步中断）；Bug1 接受暂缓，Bug2/Bug3 已完成代码和 Mock 修复，但修复后的真实设备复验不能直接视为通过。P0-2 的“离线重开短暂显示示例数据”也是修复前真机观察，修复后尚未真机复测。
+- 真实设备记录（用户已实际完成，具体日期未逐项记录）：Android 一加 Ace 5 Pro 的 PWA 主要交互、离线修改任务后恢复网络的数据保留观察、日历、每日计划、项目看板及触屏拖动、双设备基础同步和断网恢复。上述走查中发现 Bug1（不同任务修改仍可能触发冲突）、Bug2（快速连续改状态偶尔卡住）、Bug3（长时间连接后同步中断）；Bug1 接受暂缓，Bug2/Bug3 已完成代码和 Mock 修复，但修复后的真实设备复验不能直接视为通过。P0-2 的“离线重开短暂显示示例数据”也是修复前真机观察，修复后尚未真机复测。
 - 修复前完成、修复后尚未真机复测：P0-2 启动闪示例、Bug2、Bug3、离线修改/恢复、双设备基础同步/断网恢复。尚未测试：iOS（本阶段非阻断）、完整物理 iPhone/Android PWA 安装/更新/安全区/手势、P0-3 修复后的双设备 Realtime、中国大陆网络、生产部署。仓库缺少完整真机报告不等于用户从未测试；用户提供的真机记录应追加，不应覆盖或反向推断。
 - 尚未完成的验收：P0-2/P0-3 代码未部署；PWA 真机、双设备 Realtime、中国大陆网络、生产页面实际内容。
 
@@ -177,25 +182,25 @@ Realtime 行为（以 `src/App.tsx`、`src/syncDecision.ts`、`src/merge.ts` 为
 部分实现：
 
 - 提醒：已覆盖到期、逾期、高优先级（含无截止日期）；未来 N 天窗口、今日/逾期/重要分组、空状态和每日任务汇总通知未实现；「即将到期」当前是所有未来到期任务，不是可配置 N 天窗口；Web Push 为 P1-1。
-- 看板：桌面 HTML5 鼠标拖动切换状态；触屏拖动未实现。
-- PWA：代码和预缓存已实现；用户已在 Android 一加 Ace 5 Pro 完成 PWA 主要交互、离线修改/恢复、日历/每日计划/看板拖动等走查，但完整物理 iPhone/Android 安装、更新、安全区、手势报告待补；iOS 不作为本阶段阻断项；Web Push 依赖此项。
+- 看板：桌面 HTML5 鼠标拖动切换状态；用户已在 Android 一加 Ace 5 Pro 完成项目看板及触屏拖动走查，更多机型和修复后回归待补。
+- PWA：代码和预缓存已实现；用户已在 Android 一加 Ace 5 Pro 完成 PWA 主要交互、离线修改/恢复、日历/每日计划/项目看板及触屏拖动等走查，但完整物理 iPhone/Android 安装、更新、安全区、手势报告待补；iOS 不作为本阶段阻断项；Web Push 依赖此项。
 - 云端同步：CAS/合并/恢复代码已实现；P0-2/P0-3 已通过本地 Mock，但修改未部署；用户已完成双设备基础同步/断网恢复的修复前观察，P0-3 修复后的真实双设备 Realtime、迟到请求、断线重连和中国网络未复验。
 - 统计：已有完成率、本周完成、逾期、计划/实际耗时、项目进度、最近完成、周复盘/自动汇总/导出；**周/月趋势、周期对比、历史口径未实现（P1-2）**。现有完成率/工时是当前汇总，不是趋势；现有“本周完成”缺少周期上界；历史逾期、手工实际耗时、重开/删除任务无法精确重建。
 
 P1 最新规划：
 
-- **P1-1 Web Push**：到期/逾期/重要任务提醒；授权、订阅/退订、多设备、深链、去重、失效清理；依赖 PWA 真机、VAPID、Supabase、Edge Function/Cron。
-- **P1-2 统计趋势与周期对比**：复用现有 Task/TimeEntry/FocusSession/Review；先确认周期归属、历史逾期、实际工时、归档项目口径；不新增数据库表。
+- **P1-1 Web Push**：到期/逾期/重要任务提醒；客户端设置、订阅/退订、Service Worker 推送/深链、提醒候选和服务端 Mock 已实现；Cloudflare Pages Functions、Web Crypto aes128gcm/VAPID 发送、SQL 草案和 Node Mock 已实现，尚未配置 VAPID、执行 SQL/部署或真机验收。客户端在 `src/lib/webPush.ts`、`src/lib/pushApi.ts`、`src/components/webPushSettings.tsx`、`public/sw.js`；服务端在 `functions/`；测试为 `phase30_web_push.py`、`tests/server/push.test.mjs`。
+- **P1-2 统计趋势与周期对比**：已确认口径：当前执行排除归档；历史趋势保留归档项目历史贡献；历史逾期 V1 只展示当前值；周期工时只用有 endedAt 的计时/专注记录；完成率按 dueDate 分母、completedAt < periodEndExclusive 分子；不新增数据库表。
 - **P1-3 DeepSeek AI 助手**：自然语言查询 + 项目/阶段/任务/多级子任务 CRUD；写操作必须预览、确认，复用现有业务函数和同步状态机；Key 仅服务端。
 - **账号恢复/密码重置：暂缓**：由管理员通过 Supabase 管理端处理；不开发忘记密码/邮件重置，不开放公开注册；保留为未来可选需求，不计入当前 P1。
 
 未实现：
 
-- 浏览器系统级推送 Web Push（VAPID、订阅表/RLS、Edge Function/Cron、`push`/`notificationclick`）。
+- Web Push 真实环境：VAPID 密钥、SQL/RLS 执行、Functions/Cron 部署、真实 Push 发送和真机验收（客户端、Functions 代码和 Mock 已实现）。
 - DeepSeek AI 助手（自然语言查询和项目/阶段/任务/多级子任务 CRUD；后续智能拆解/复盘建议）。
 - 统计趋势/周期对比（P1-2）。
 - 任务跨阶段移动（任务编辑没有阶段切换；拖动只允许同 stage 内排序）。
-- 构建拆包（主 JS 约 786.45KB，未拆分）。
+- 构建拆包（主 JS 约 798.43KB，未拆分）。
 - 测试可移植性（真实执行器和部分 Mock 依赖被忽略的固定备份）。
 - 真实使用 1–2 周后的需求冻结清单。
 
@@ -217,8 +222,8 @@ P1 最新规划：
 - 需求文档中的附件/本地文件路径；当前仅支持外部链接型参考资料。
 - 需求文档提到项目封面；当前只有主题颜色，没有图片上传/对象存储。
 - 首页问候语日期已改为按 `today` 动态生成；不要再写死日期。
-- 不要用“阶段 1 修复完成”代替完整需求验收；P1-1 Web Push、P1-2 统计趋势、P1-3 AI、真机/PWA、双设备 Realtime、中国网络仍未完成；账号恢复暂缓。
-- 真机记录：用户已在 Android 一加 Ace 5 Pro 完成 PWA 主要交互、离线修改/恢复、日历、每日计划、项目看板/拖动和双设备基础同步/断网恢复；但这些属于修复前基线，P0-2/P0-3 修复后尚未真机复验。完整物理 iPhone/Android 与 iOS Safari 报告未形成；不要因仓库缺少记录判定用户从未测试，用户提供的真机记录应追加保留。
+- 不要用“阶段 1 修复完成”代替完整需求验收；P1-1 Web Push 服务端/真实推送、P1-2 统计趋势、P1-3 AI、真机/PWA、双设备 Realtime、中国网络仍未完成；账号恢复暂缓。
+- 真机记录：用户已在 Android 一加 Ace 5 Pro 完成 PWA 主要交互、离线修改/恢复、日历、每日计划、项目看板及触屏拖动、双设备基础同步/断网恢复；但这些属于修复前基线，P0-2/P0-3 修复后尚未真机复验。完整物理 iPhone/Android 与 iOS Safari 报告未形成；不要因仓库缺少记录判定用户从未测试，用户提供的真机记录应追加保留。
 - App.tsx 仍然很大且 JSX 紧凑；新增页面/组件应优先放到 `src/components/`，新增纯逻辑放到 `src/lib/`。
 - 部分 E2E 使用固定日期；系统日期变化时需先设置计划日期，不要放宽业务断言。
 - `.env`、`.a/.c/.d-backups/`、截图、`.claude/`、workspace-status、P2 SQL 不要提交。

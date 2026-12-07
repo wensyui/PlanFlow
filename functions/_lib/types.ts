@@ -1,0 +1,61 @@
+export interface Env {
+  SUPABASE_URL?: string
+  VITE_SUPABASE_URL?: string
+  SUPABASE_ANON_KEY?: string
+  VITE_SUPABASE_PUBLISHABLE_KEY?: string
+  VITE_SUPABASE_ANON_KEY?: string
+  SUPABASE_SERVICE_ROLE_KEY?: string
+  VAPID_PRIVATE_KEY_JWK?: string
+  VAPID_PUBLIC_KEY?: string
+  VITE_VAPID_PUBLIC_KEY?: string
+  VAPID_SUBJECT?: string
+  PUSH_CRON_SECRET?: string
+  PUSH_REMINDER_HOUR?: string
+}
+
+export interface PagesContext {
+  request: Request
+  env: Env
+  params?: Record<string, string>
+  next?: () => Promise<Response>
+}
+
+export interface AuthUser {
+  userId: string
+  token: string
+}
+
+export interface PushSubscriptionRow {
+  id: string
+  user_id: string
+  endpoint: string
+  p256dh: string
+  auth: string
+  user_agent: string | null
+  timezone: string
+  enabled: boolean
+  failure_count: number
+  last_sent_at: string | null
+  last_error: string | null
+  consent_version: string
+  created_at: string
+  last_seen_at: string
+}
+
+export interface PushDeliveryRow {
+  id: string
+  subscription_id: string
+  user_id: string
+  task_id: string
+  kind: string
+  local_date: string
+  status: 'pending' | 'sent' | 'failed' | 'invalid'
+  attempts: number
+  last_attempt_at: string | null
+  next_attempt_at: string | null
+  sent_at: string | null
+  error: string | null
+  created_at: string
+}
+
+export type FetchLike = typeof fetch

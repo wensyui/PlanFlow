@@ -1,0 +1,226 @@
+import { useEffect, useState } from 'react'
+import { AlertTriangle, Bell, BellOff, CheckCircle2, Loader2 } from 'lucide-react'
+import {
+  PUSH_CONSENT_VERSION,
+  getBrowserPushSubscription,
+  getPushPermission,
+  isPushSupported,
+  readPushOwner,
+  rememberPushOwner,
+  releaseBrowserPush,
+  subscribeBrowserPush,
+  type PushPermission,
+} from '../lib/webPush'
+import { removePushSubscription, submitPushSubscription } from '../lib/pushApi'
+
+type WebPushPhase = 'checking' | 'login' | 'unconfigured' | 'unsupported' | 'denied' | 'ready' | 'subscribed' | 'saving' | 'error'
+
+interface WebPushSettingsProps {
+  userId: string | null
+  userEmail: string | null
+  cloudSession: boolean
+  onLogin: () => void
+  onNotify: (message: string) => void
+  getAccessToken: () => Promise<string | null>
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function phaseText(phase: WebPushPhase, permission: PushPermission): string {
+  if (phase === 'login') return '登录云端账号后可开启；每个浏览器单独订阅。'
+  if (phase === 'unconfigured') return 'P1-1 服务端尚未配置 VAPID 公钥，当前继续使用站内提醒。'
+  if (phase === 'unsupported') return '当前浏览器或页面不支持 Web Push；站内提醒仍可用。'
+  if (phase === 'denied') return '通知权限已被拒绝，请在浏览器站点设置中重新允许；站内提醒仍可用。'
+  if (phase === 'checking') return '正在检查当前设备的通知状态…'
+  if (phase === 'saving') return '正在更新订阅…'
+  if (phase === 'subscribed') return '已开启；到期、逾期和高优先级任务会通过系统通知提醒。'
+  if (phase === 'error') return '系统通知连接失败，站内提醒仍可用。'
+  if (permission === 'denied') return '通知权限已被拒绝；站内提醒仍可用。'
+  return '未开启；到期、逾期和高优先级任务当前只显示在站内提醒。'
+}
+
+function phaseIcon(phase: WebPushPhase) {
+  if (phase === 'checking' || phase === 'saving') return <Loader2 size={18} className="web-push-spinner"/>
+  if (phase === 'subscribed') return <CheckCircle2 size={18}/>
+  if (phase === 'denied' || phase === 'error' || phase === 'unconfigured') return <AlertTriangle size={18}/>
+  if (phase === 'unsupported') return <BellOff size={18}/>
+  return <Bell size={18}/>
+}
+
+export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,getAccessToken}:WebPushSettingsProps) {
+  const publicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim() || ''
+  const [phase, setPhase] = useState<WebPushPhase>('checking')
+  const [message, setMessage] = useState('')
+  const permission = getPushPermission()
+
+  useEffect(() => {
+    let cancelled = false
+    if (!cloudSession || !userId) {
+      setPhase('login')
+      setMessage('')
+      return
+    }
+    if (!publicKey) {
+      setPhase('unconfigured')
+      setMessage('')
+      return
+    }
+    if (!isPushSupported()) {
+      setPhase('unsupported')
+      setMessage('')
+      return
+    }
+    if (permission === 'denied') {
+      setPhase('denied')
+      setMessage('')
+      return
+    }
+    setPhase('checking')
+    setMessage('')
+    void (async () => {
+      try {
+        const existing = await getBrowserPushSubscription()
+        if (cancelled) return
+        if (!existing) {
+          setPhase('ready')
+          return
+        }
+        const owner = readPushOwner()
+        if (owner && owner !== userId) {
+          const released = await releaseBrowserPush(owner)
+          if (!cancelled) setPhase(released.error ? 'error' : 'ready')
+          if (released.error && !cancelled) setMessage(released.error)
+          return
+        }
+        rememberPushOwner(userId)
+        setPhase('subscribed')
+      } catch (error) {
+        if (!cancelled) {
+          setPhase('error')
+          setMessage(errorMessage(error))
+        }
+      }
+    })()
+    return () => { cancelled = true }
+  }, [cloudSession, userId, publicKey, permission])
+
+  const disable = async () => {
+    setPhase('saving')
+    setMessage('')
+    let cleanupError = ''
+    try {
+      const token = await getAccessToken()
+      const existing = await getBrowserPushSubscription()
+      if (existing && token) {
+        try {
+          await removePushSubscription(existing.endpoint, token)
+        } catch (error) {
+          cleanupError = errorMessage(error)
+        }
+      }
+      const released = await releaseBrowserPush(userId || '')
+      if (released.error) {
+        setPhase('error')
+        setMessage(released.error)
+        onNotify(`本机退订失败：${released.error}`)
+        return
+      }
+      setPhase('ready')
+      if (cleanupError) onNotify(`本机已退订；服务端订阅清理失败：${cleanupError}`)
+      else onNotify('系统通知已关闭')
+    } catch (error) {
+      setPhase('error')
+      setMessage(errorMessage(error))
+      onNotify(`关闭系统通知失败：${errorMessage(error)}`)
+    }
+  }
+
+  const enable = async () => {
+    setPhase('saving')
+    setMessage('')
+    try {
+      let currentPermission = getPushPermission()
+      if (currentPermission === 'denied') {
+        setPhase('denied')
+        return
+      }
+      if (currentPermission !== 'granted') {
+        currentPermission = await Notification.requestPermission()
+      }
+      if (currentPermission !== 'granted') {
+        setPhase(currentPermission === 'denied' ? 'denied' : 'ready')
+        setMessage('未授予通知权限；站内提醒仍可用。')
+        return
+      }
+      const token = await getAccessToken()
+      if (!token) {
+        setPhase('login')
+        onNotify('请先登录云端账号再开启系统通知')
+        return
+      }
+      const subscription = await subscribeBrowserPush(publicKey)
+      try {
+        await submitPushSubscription({
+          subscription,
+          vapidPublicKey: publicKey,
+          userAgent: navigator.userAgent,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          consentVersion: PUSH_CONSENT_VERSION,
+        }, token)
+      } catch (error) {
+        await releaseBrowserPush(userId || '')
+        throw error
+      }
+      rememberPushOwner(userId || '')
+      setPhase('subscribed')
+      onNotify('系统通知已开启')
+    } catch (error) {
+      setPhase('error')
+      setMessage(errorMessage(error))
+      onNotify(`系统通知开启失败：${errorMessage(error)}`)
+    }
+  }
+
+  const toggle = () => {
+    if (phase === 'login') {
+      onLogin()
+      return
+    }
+    if (phase === 'unconfigured' || phase === 'unsupported' || phase === 'denied' || phase === 'checking' || phase === 'saving') return
+    if (phase === 'subscribed') void disable()
+    else void enable()
+  }
+
+  useEffect(() => {
+    const onResubscribed = () => setPhase('subscribed')
+    window.addEventListener('planflow:push-resubscribed', onResubscribed)
+    return () => window.removeEventListener('planflow:push-resubscribed', onResubscribed)
+  }, [])
+
+  const disabled = phase === 'checking' || phase === 'saving' || phase === 'unconfigured' || phase === 'unsupported' || phase === 'denied'
+  const label = phase === 'subscribed' ? '关闭系统通知' : phase === 'login' ? '登录账号' : phase === 'error' ? '重试' : '开启系统通知'
+
+  return <div className="web-push-setting" data-web-push-state={phase} aria-live="polite">
+    <div className="setting-row web-push-row">
+      <div className="setting-icon">{phaseIcon(phase)}</div>
+      <div>
+        <b>系统通知</b>
+        <small>{phaseText(phase, permission)}{message ? ` ${message}` : ''}</small>
+        {userEmail && <small>当前账号：{userEmail} · 每个浏览器单独订阅</small>}
+      </div>
+      <button
+        type="button"
+        className={phase === 'subscribed' ? 'secondary-btn small' : 'primary-btn small'}
+        onClick={toggle}
+        disabled={disabled}
+        data-web-push-action={phase === 'subscribed' ? 'disable' : 'enable'}
+      >
+        {phase === 'checking' || phase === 'saving' ? <Loader2 size={14} className="web-push-spinner"/> : null}
+        {label}
+      </button>
+    </div>
+    <p className="web-push-note">系统通知用于到期、逾期和高优先级任务；关闭后只影响当前设备，站内提醒始终保留。需要 HTTPS 和已安装/已激活的 PWA。</p>
+  </div>
+}

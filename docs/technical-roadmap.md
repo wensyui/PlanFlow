@@ -1,19 +1,19 @@
 # PlanFlow 技术路线与后续实施计划
 
 - 日期：2026-12-07
-- 状态：**P0-1/P0-2/P0-3 已完成本轮代码/本地 Mock 核查，但完整产品需求仍未完成**。P0-2 离线启动门、P0-3 同步可靠性已通过本地 Mock 测试并完成本地提交，尚未 push/部署，生产内容与真实环境未验收；PWA 真机、双设备 Realtime、中国网络仍待真实证据。P1 最新顺序为 **Web Push → 统计趋势与周期对比 → DeepSeek AI 助手**；账号恢复/密码重置暂缓，由管理员通过 Supabase 管理端处理。P2 Sidecar 与 P3 关系化继续暂停。
+- 状态：**P0-1/P0-2/P0-3 已完成本轮代码/本地 Mock 核查，但完整产品需求仍未完成**。P0-2 离线启动门、P0-3 同步可靠性已通过本地 Mock 测试并完成本地提交，尚未 push/部署，生产内容与真实环境未验收；PWA 真机、双设备 Realtime、中国网络仍待真实证据。P1-1 Web Push 客户端、Pages Functions、Web Crypto 发送和 SQL 草案已实现；VAPID/订阅表/RLS/Function/Cron 和真实推送待授权。P1 最新顺序为 **Web Push → 统计趋势与周期对比 → DeepSeek AI 助手**；账号恢复/密码重置暂缓，由管理员通过 Supabase 管理端处理。P2 Sidecar 与 P3 关系化继续暂停。
 - 产品定位：**个人单用户使用**，不以多人协作或大规模数据分析为目标
 - 当前架构：**保留 JSONB + Supabase**，不删除已有功能、数据结构或历史数据
 - AI 服务端：**Cloudflare Pages Functions 同域无服务器函数**；DeepSeek API Key 仅存 Cloudflare Secret
-- 当前部署：已知生产地址 `https://planflow-c6a.pages.dev`。截至 2026-12-07，P0-2/P0-3 代码、Phase 28/29 测试和文档已完成本地提交，但**尚未 push/部署，不能写成生产已验证**。Cloudflare Pages 对 `99e69ca` 的检查记录成功，但生产页面实际内容未核对。
-- 当前测试基线（2026-12-07）：`node tests/unit.test.mjs` 75 项通过；`phase28_startup_gate.py` 13 项、`phase29_sync_reliability.py` 8 项通过；`phase26_c8_restore_mock.py`、`phase27a_realflow_mock.py` 使用本地固定备份运行通过；本地构建主 JS 786.45KB、CSS 145.62KB（未拆包）。P0 相关既有浏览器/Mock 回归已实跑；`phase14_desktop_restore.py` 的 reviews 1280px 断言在 HEAD 基线同样失败，属既有布局断言。真实 Supabase 测试按 `tests/README.md` 单独授权，不能视为已自动通过。
+- 当前部署：已知生产地址 `https://planflow-c6a.pages.dev`。截至 2026-12-07，P0-2/P0-3 代码和 Phase 28/29 测试已完成本地提交；P1-1 Web Push 客户端、Pages Functions、SQL 草案和测试是未提交工作区修改。两者都**尚未 push/部署，不能写成生产已验证**。Cloudflare Pages 对 `99e69ca` 的检查记录成功，但生产页面实际内容未核对。
+- 当前测试基线（2026-12-07）：`node tests/unit.test.mjs` 78 项通过；`phase28_startup_gate.py` 13 项、`phase29_sync_reliability.py` 8 项、`phase30_web_push.py` 4 项、服务端 `tests/server/push.test.mjs` 16 项通过；`phase26_c8_restore_mock.py`、`phase27a_realflow_mock.py` 使用本地固定备份运行通过；本地构建主 JS 798.43KB、CSS 146.08KB（未拆包）。P0 相关既有浏览器/Mock 回归已实跑；`phase14_desktop_restore.py` 的 reviews 1280px 断言在 HEAD 基线同样失败，属既有布局断言。真实 Supabase 测试按 `tests/README.md` 单独授权，不能视为已自动通过。
 - 真机/验收记录说明：仓库内已有 Chromium 移动上下文、PWA 本地预览和部分移动端走查记录；用户已在 Android 一加 Ace 5 Pro 完成修复前走查，详见 5.3.1。`docs/mobile-ui-audit.md` 明确注明物理 iPhone/Android 安全区、系统手势和 iOS Safari 未完成。**仓库缺少完整真机报告不等于用户从未测试**；用户提供的真机记录应追加，不得覆盖或反向推断。
 - 关联文档：
   - [`docs/p2-sidecar-design.md`](p2-sidecar-design.md)（已标记 PAUSED）
   - [`docs/p2-sidecar-b-precheck.md`](p2-sidecar-b-precheck.md)（已标记 PAUSED）
   - [`docs/p2-sidecar-b0-runbook.md`](p2-sidecar-b0-runbook.md)（已标记 PAUSED）
   - [`docs/cloudflare-deployment.md`](cloudflare-deployment.md)
-  - [`docs/pwa-web-push-plan.md`](pwa-web-push-plan.md)（P1-1，独立轨道，未实施）
+  - [`docs/pwa-web-push-plan.md`](pwa-web-push-plan.md)（P1-1，客户端框架已实现；服务端待授权）
 
 ---
 
@@ -225,7 +225,7 @@ React SPA（Cloudflare Pages 同域）
 | `docs/p2-sidecar-b-precheck.md` | PAUSED | 只读参考；不代表已验证 |
 | `docs/p2-sidecar-b0-runbook.md` | PAUSED | 不得据此连接 staging |
 | `supabase/p2_sidecar_draft.sql` | PAUSED / Do not execute | 不在 migrations；不得执行 |
-| `docs/pwa-web-push-plan.md` | P1-1，独立轨道，未实施 | 与 P2 无关；不据此执行 SQL/部署 |
+| `docs/pwa-web-push-plan.md` | P1-1，客户端框架已实现；服务端待授权 | 与 P2 无关；不据此执行 SQL/部署 |
 
 ---
 
@@ -243,14 +243,14 @@ React SPA（Cloudflare Pages 同域）
 | 任务管理 | 部分实现 | 状态、优先级、重要/紧急、日期、标签、排序、多级子任务；**跨阶段移动未实现** |
 | 任务工作台 | 已实现 | 执行步骤、注意事项、完成标准、执行记录、参考资料（仅外部链接）、计时、专注 |
 | 时间管理 | 部分实现 | 日历月/周/日、桌面拖动改期、移动端改期、每日计划、甘特图已实现；提醒窗口/分组未实现 |
-| 任务视图 | 部分实现 | 列表、看板、时间轴、日历、四象限已实现；**看板触屏拖动未实现** |
+| 任务视图 | 部分实现 | 列表、看板、时间轴、日历、四象限已实现；用户已在 Android 一加 Ace 5 Pro 完成项目看板及触屏拖动走查，更多机型和修复后回归待补 |
 | 复盘与统计 | 部分实现 | 周复盘、历史、编辑/删除、自动汇总、单独导出、完成率/工时统计已实现；**周/月趋势与周期对比未实现（P1-2）** |
 | 打卡与计时 | 已实现 | 常驻打卡、计时记录、番茄钟、专注工时回写 |
 | 模板 | 已实现 | 内置模板、我的模板、预览/编辑副本/应用/删除；任务模板明确不做 |
 | 搜索与数据管理 | 已实现 | 全局搜索、JSON 导入/导出、备份提醒、存储体检、归档/清理/恢复 |
 | 账号与云同步 | 部分实现 | 管理员预建账号登录、Supabase RLS、JSONB 同步、CAS、草稿/ACK、离线恢复、冲突合并、Realtime 代码已实现；**密码重置/账号恢复暂缓，由管理员在 Supabase 管理端处理；双设备真实网络验收未完成** |
 | PWA | 部分实现 | manifest、PNG 图标、Service Worker 预缓存、更新提示已实现；仓库记录未形成完整真机验收报告，已有部分移动端/模拟记录保留 |
-| Web Push | 未实现（P1-1） | VAPID、订阅表/RLS、Edge Function/Cron、SW push/notificationclick、深链、去重均未实现 |
+| Web Push | 部分实现（P1-1） | 客户端、Pages Functions、Web Crypto 发送、SQL 草案和 Mock 已实现；VAPID、SQL/RLS 执行、Functions/Cron 部署和真实推送待授权 |
 | 统计趋势/周期对比 | 未实现（P1-2） | 现有完成率/工时/最近完成/复盘不等于趋势；需定义周期口径和历史数据限制 |
 | DeepSeek AI 助手 | 未实现（P1-3） | Cloudflare Pages Functions、Key Secret、结构化协议、命令层、预览确认、隐私/限额均未实现 |
 | 明确不做 | 已冻结 | 附件上传/对象存储、任务模板、邮件/短信、多人协作、P2 Sidecar、P3 关系化 |
@@ -259,7 +259,7 @@ React SPA（Cloudflare Pages 同域）
 
 | 项目 | 现状 | 影响 | 建议优先级 |
 |---|---|---|---|
-| 浏览器系统级推送（Web Push） | 已确认启动；订阅、服务端发送、Service Worker 推送、真机验收均未实现 | 关闭页面后收不到提醒 | **P1-1**；依赖 PWA 真机安装/离线验收 |
+| 浏览器系统级推送（Web Push） | 客户端、Pages Functions、Web Crypto 发送、SQL 草案和 Mock 已实现；部署和真机验收未实现 | 关闭页面后的真实系统通知尚不可用 | **P1-1**；部署/真实推送待授权，依赖 PWA 真机安装/离线验收 |
 | 统计趋势与周期对比 | 未实现；当前只有完成率、本周完成、逾期、计划/实际耗时、项目进度和最近完成 | 无法比较周/月变化，无法看趋势 | **P1-2**；优先复用现有数据，不新增数据库结构 |
 | 任务附件上传/对象存储 | 已明确不做；参考资料仅保留外部链接，支持添加/编辑/删除 | 不是缺口 | 不做 |
 | 邮件/短信通知 | 未实现 | 不适合纯前端免费架构 | 不做 |
@@ -272,7 +272,7 @@ React SPA（Cloudflare Pages 同域）
 |---|---|---|
 | 提醒 | 站内铃铛、到期/逾期/高优先级提醒；高优先级无截止日期已纳入；今日/即将到期不再 5 条截断 | 离开页面后无系统通知；未来 N 天窗口不可配置；「即将到期」当前是所有未来到期任务，不是 N 天窗口；今日/逾期/重要分组、空状态和每日任务汇总通知未实现；Web Push 为 P1-1 |
 | 参考资料 | 标题 + 安全链接，http/https/mailto 校验；支持添加、编辑、删除 | 仅外部链接型；不做文件上传、本地路径、图片预览（已冻结，不是缺口） |
-| PWA | manifest、192/512 PNG、apple-touch-icon、Service Worker 预缓存、更新提示；首次在线后离线打开已实现 | 用户已在 Android 一加 Ace 5 Pro 完成主要 PWA 交互/离线修改/看板拖动；修复后未真机复测，完整 iOS/Android 安装、更新、安全区/手势报告仍待补充；Web Push 依赖此项 |
+| PWA | manifest、192/512 PNG、apple-touch-icon、Service Worker 预缓存、更新提示；首次在线后离线打开已实现 | 用户已在 Android 一加 Ace 5 Pro 完成主要 PWA 交互、离线修改、日历、每日计划、项目看板及触屏拖动；修复后未真机复测，完整 iOS/Android 安装、更新、安全区/手势报告仍待补充；Web Push 依赖此项 |
 | 数据统计 | 完成率、本周完成、逾期、计划/实际耗时、项目进度、最近完成、周复盘、自动汇总、导出 | 缺周/月趋势、周期对比、历史快照；现有完成率/工时是当前汇总，不是趋势；P1-2 需明确口径 |
 | 复盘 | 周复盘、历史、编辑、删除、项目关联、自动汇总、单独导出 | 复盘文本可保留；缺少可比较的周期数值趋势；P1-2 不重复开发已有复盘功能 |
 
@@ -293,7 +293,7 @@ React SPA（Cloudflare Pages 同域）
 |---|---|
 | Android 一加 Ace 5 Pro PWA 主要交互 | 用户已完成；属于 P0-2/P0-3 修复前基线 |
 | 离线修改任务，恢复网络后观察数据保留 | 用户已完成；修复后尚未真机复测 |
-| 日历、每日计划、项目看板及看板拖动 | 用户已完成；修复后尚未真机复测 |
+| 日历、每日计划、项目看板及触屏拖动 | 用户已完成；修复后尚未真机复测 |
 | 双设备基础同步、断网恢复 | 用户已完成；修复后的 P0-3 生命周期尚未真机复测 |
 | 走查中发现的问题 | Bug1 不同任务修改仍可能触发冲突（暂缓）；Bug2 快速连续改状态偶尔卡住；Bug3 长时间连接后同步中断 |
 | Bug2/Bug3 修复状态 | 代码修复 + Phase 29 Mock 通过；不能直接视为真实设备复验通过 |
@@ -306,9 +306,9 @@ React SPA（Cloudflare Pages 同域）
 - 管理员预建账号登录、RLS、JSONB/CAS、离线草稿、冲突合并、tombstone、备份恢复：Phase 26 C1–C8、A 账号重置、A/B 只读隔离、Phase 27A reviews/checkin/timer 已通过真实 Supabase 验收（历史记录；重跑前必须只读核对 A/B/C/D 基线和备份）。
 - JSON 导入/导出、复刻示例数据/模板。
 - 手机端 320–430px 布局、底部导航、二级页返回、浏览器历史与刷新恢复、自动循环番茄钟。
-- PWA 图标、预缓存、更新提示已实现；用户已在 Android 一加 Ace 5 Pro 完成主要 PWA 交互、离线修改/恢复、日历/每日计划/看板拖动；完整物理 iPhone/Android 安装、首次离线、更新、安全区/手势报告仍待补充，iOS 不作为本阶段阻断项。
+- PWA 图标、预缓存、更新提示已实现；用户已在 Android 一加 Ace 5 Pro 完成主要 PWA 交互、离线修改/恢复、日历/每日计划/项目看板及触屏拖动；完整物理 iPhone/Android 安装、首次离线、更新、安全区/手势报告仍待补充，iOS 不作为本阶段阻断项。
 - P0-2/P0-3 代码与测试已本地提交但未 push；Cloudflare Pages 对 `99e69ca` 的检查记录成功，但生产页面实际内容、P0-3 修复后的双设备 Realtime、中国网络仍未验收。
-- 2026-12-07 本地回归：unit 75、Phase 28 13、Phase 29 8 通过；除 Phase 14 既有布局断言外，phase1、phase2–13、phase15–26（含 Phase 26 C8 恢复）、phase27 的 Mock（含 Phase 27A realflow）、phase28/29 和 `ui_smoke.py` 通过；Phase 8 已改为兼容“已同步 · 实时中断”后缀；Phase 14 reviews 1280px 断言在 HEAD 基线同样失败，属既有问题。
+- 2026-12-07 本地回归：unit 78、Phase 28 13、Phase 29 8、Phase 30 4 通过；除 Phase 14 既有布局断言外，phase1、phase2–13、phase15–26（含 Phase 26 C8 恢复）、phase27 的 Mock（含 Phase 27A realflow）、phase28/29 和 `ui_smoke.py` 通过；Phase 8 已改为兼容“已同步 · 实时中断”后缀；Phase 14 reviews 1280px 断言在 HEAD 基线同样失败，属既有问题。
 - 2026-12-06 记录的测试基线为 A v655、B v82、C v50、D 未创建；这些是历史结果，不得直接假定仍成立。
 
 ### 5.4 明确不在当前产品范围
@@ -323,11 +323,11 @@ React SPA（Cloudflare Pages 同域）
 
 ### 5.5 P1 最新规划（2026-12-07）
 
-> 本轮只更新需求规划，不实现 P1 功能。P1 顺序按产品优先级排列；Web Push 依赖 PWA，统计趋势不依赖 PWA，AI 为独立轨道。
+> P1-1 客户端、Pages Functions、Web Crypto 发送、SQL 草案和 Mock 已实现；VAPID/订阅表/RLS/Function/Cron 部署和真实推送尚未授权。P1 顺序按产品优先级排列；Web Push 依赖 PWA，统计趋势不依赖 PWA，AI 为独立轨道。
 
 | 顺序 | 需求 | 依赖 | 当前状态 |
 |---|---|---|---|
-| P1-1 | Web Push：到期/逾期/重要任务提醒 | PWA 真机安装/离线验收、VAPID、Supabase、Edge Function/Cron；需要单独授权 SQL/RLS | 未实现 |
+| P1-1 | Web Push：到期/逾期/重要任务提醒 | PWA 真机安装/离线验收、VAPID、Supabase、Edge Function/Cron；需要单独授权 SQL/RLS | 客户端、Pages Functions、SQL 草案和 Mock 已实现；部署/真实推送待授权 |
 | P1-2 | 统计趋势与周期对比 | 现有 Task/TimeEntry/FocusSession/Review 数据；不依赖 PWA | 部分基础存在，趋势未实现 |
 | P1-3 | DeepSeek AI 助手 | 命令层、结构化协议、预览确认；Cloudflare Pages Functions；Key 仅服务端 | 未实现 |
 | 暂缓 | 账号恢复/密码重置 | 管理员通过 Supabase 管理端处理；不开放公开注册 | 暂缓，不计入当前 P1 |
@@ -338,7 +338,7 @@ React SPA（Cloudflare Pages 同域）
 - 用户授权、订阅/退订、多设备、通知点击深链、去重、失效订阅清理。
 - 依赖 PWA 安装/离线验收、VAPID、Supabase、Edge Function/Cron。
 - 必须保留站内提醒作为降级；Realtime 不是唯一提醒/一致性保障。
-- SQL/RLS、VAPID 私钥、Edge Function 部署需单独授权，本轮不执行。
+- 客户端已实现设置、订阅/退订、SW 推送/点击、深链、提醒候选和 Mock；Pages Functions、Web Crypto 发送、SQL 草案已实现；SQL/RLS 执行、VAPID 私钥、Functions 部署仍需单独授权。
 
 **验收：** Android Chrome、iOS 16.4+ 已安装 PWA 收到提醒；点击通知进入对应任务；同任务不重复；关闭开关不再发送；410/失效订阅清理；权限拒绝时站内提醒仍可用；中国网络单独记录。
 
@@ -366,30 +366,29 @@ React SPA（Cloudflare Pages 同域）
 - 相邻周期对比（周对周、月对月），显示变化量/变化率；当前周期标记“进行中”。
 - 统计口径、空数据、历史数据限制和跨周期规则必须写在 UI/文档中。
 
-**统计口径（建议基线，需用户确认）：**
+**统计口径（已确认，2026-12-07）：**
 
-- 统计范围：非系统、非模板、默认未归档项目，与当前 `StatsPage`/`liveProjects` 保持一致。
-- 周：周一 00:00 开始，按本地时区；月：自然月 1 日 00:00 开始；区间采用 `[start, end)`，下一周期起点为 `end`。
-- 完成数量：`Task.completedAt` 落在周期内的当前任务数量。
-- 周期完成率：分母为 `dueDate` 落在周期内的任务；分子为在周期结束前已完成的同一批任务（`completedAt <= periodEnd`）。该指标是“周期结束时视角”，不是历史快照。
-- 当前完成率：保留现有“当前已完成 / 当前全部任务”，不要和周期完成率混用。
-- 逾期数量：
-  - 当前逾期：`status !== 'done' && dueDate < today`，精确。
-  - 历史逾期：只能基于当前 `dueDate`、`completedAt` 近似重建；无法还原 dueDate 修改、删除、重开、完成历史，必须标注“估算/不可审计”。
-- 计划工时：按 `estimatedHours` 汇总；按周期内 `dueDate` 归属；任务日期变更会影响历史归属。
-- 计时/专注工时：从 `timeEntries.endedAt`、`focusSessions.endedAt` 统计周期内秒数，可较可靠地重建。
-- 实际工时：当前 `Task.actualHours` 是当前汇总；`manualActualHours` 没有时间戳，不能准确分摊到历史周期。周期趋势只能展示计时/专注工时，或明确标注“实际工时为当前累计”。
+- **当前执行统计**：排除归档项目，保持 `StatsPage`/`liveProjects` 的当前范围；用于“现在还有多少任务/当前完成率/当前逾期”。
+- **历史趋势**：保留归档项目的历史贡献，不因归档动作改写历史；统计非系统、非模板项目（含当前已归档项目）。当前范围与历史趋势必须使用不同数据集，不能把二者混成一个数字。
+- 周：周一 00:00 开始，按本地时区；月：自然月 1 日 00:00 开始；区间采用 `[start, end)`，下一周期起点为 `end`；周期结束上界使用 `periodEndExclusive`。
+- 完成数量：`Task.completedAt` 落在周期 `[start, periodEndExclusive)` 内的当前任务数量。
+- 周期完成率：分母为 `dueDate` 落在周期内的任务；分子为同一批任务中 `completedAt < periodEndExclusive` 的数量。该指标是“周期结束视角”，不是历史快照。
+- 当前完成率：保留现有“当前已完成 / 当前全部任务”，与周期完成率分开显示。
+- 历史逾期：**V1 只展示当前值，不展示历史逾期趋势**。当前逾期为 `status !== 'done' && dueDate < today`；历史逾期无法还原日期修改、删除、重开和完成历史，不提供近似历史曲线，避免虚假精确。
+- 计划工时：按 `estimatedHours` 汇总，按周期内 `dueDate` 归属；任务日期变更会影响历史归属。
+- 周期工时：只使用有 `endedAt` 的 `timeEntries` 和 `focusSessions`，按 `endedAt` 落在周期内统计；不把 `Task.actualHours` 或 `manualActualHours` 分摊到历史周期。
+- 手工实际耗时：只显示“当前累计”；没有时间戳，不能进入周期趋势或周期对比。
 - 周期对比：只比较相邻、等长周期；周期长度不同不做百分比比较；分母为 0 时显示“无数据”而不是 0% 或无穷大。
 - 空数据：显示 0/—/空状态，不伪造趋势；无历史数据时不显示虚假基线。
-- 历史限制：没有任务状态快照/事件日志；任务重开时 `completedAt` 会被删除；删除/归档项目不进入当前数据；导入/清理/迁移会改变历史可重建性。**趋势是“当前数据重建”，不是审计级历史。**
+- 数据缺失与删除：没有任务状态快照/事件日志；任务重开时 `completedAt` 会被删除；删除项目/任务、导入/清理/迁移会改变历史可重建性；归档项目保留在历史趋势，删除项目无法恢复。**趋势是“当前数据重建”，不是审计级历史。**
 - 不新增数据库表；如未来要求精确历史，再单独评审轻量快照/事件日志方案。
 
-**待用户决策：**
+**实现约束：**
 
-1. 归档项目是否计入历史趋势（建议默认不计入，保持现有统计范围）。
-2. 历史逾期是否接受“近似重建 + 明确标注”，还是仅展示当前逾期。
-3. 周期实际工时是否只展示计时/专注工时，手工实际耗时是否只显示当前累计。
-4. 周期完成率采用“按 dueDate 归属 + 周期结束视角”，还是改为“按 completedAt 归属”的完成数量/完成率。
+1. 当前执行统计与历史趋势共用同一份项目文档，但使用不同筛选；归档操作只影响当前执行统计，不改变历史趋势中的归档项目贡献。
+2. 历史逾期 V1 不进趋势；如未来增加，必须单独标注“不可审计”，不能与当前逾期混用。
+3. 周期工时只读 `endedAt`；手工耗时只做当前累计。
+4. 周期完成率使用 `dueDate` 分母 + `completedAt < periodEndExclusive` 分子；完成数量单独按 `completedAt`。
 
 **验收：**
 
@@ -415,7 +414,7 @@ React SPA（Cloudflare Pages 同域）
 **P2（本轮不启动）：**
 
 - 提醒未来 N 天窗口、今日/逾期/重要分组、空状态、每日任务汇总通知（Web Push 之外的站内增强）。
-- 看板触屏拖动。
+- 项目看板及触屏拖动的更多机型和回归验证。
 - 任务跨阶段移动。
 - 构建拆包与首屏性能。
 - 测试可移植性（参数化 `.a/.c/.d-backups/` 或合成 fixture）。
@@ -441,13 +440,13 @@ React SPA（Cloudflare Pages 同域）
 | Supabase 配置错误 | RLS/anon key/Auth URL 配置错误会导致数据不可见或风险 | schema、RLS、部署文档 | 真实 staging 双账号验收 |
 | Realtime 不可用 | 网络/免费额度/区域延迟 | 手动刷新、同步状态、离线草稿 | 真实网络验收，不假设必达 |
 | PWA 缓存陈旧 | 已有版本化预缓存和更新提示；用户未刷新时仍可能停留在旧版本 | `sw.js` 预缓存、构建哈希缓存名、更新提示 | 移动端更新流程真机验收 |
-| 无系统推送 | 关闭页面后无提醒 | 站内铃铛、到期/逾期/高优先级提醒 | P1-1 Web Push |
+| 无系统推送 | 关闭页面后无真实系统通知；客户端/SW/深链已实现 | 站内铃铛、到期/逾期/高优先级提醒 | P1-1 服务端/真机待授权 |
 | 附件上传不支持（已冻结） | 只能存链接，链接可能失效 | URL 校验 | 仅外部链接；不做对象存储 |
 | 看板触屏/跨阶段移动缺失 | 看板仅 HTML5 鼠标拖动；任务不能跨阶段移动 | 桌面拖动和状态切换可用 | P2 视真实使用反馈排期 |
 | 统计趋势口径 | 现有完成率/工时是当前汇总；历史逾期/实际工时无法精确重建 | 复用 completedAt/timeEntries/focusSessions；不新增表 | P1-2 先明确口径；需要精确历史再评估快照 |
 | 真实环境未验收 | P0-2/P0-3 修改已本地提交但未 push；用户已完成 Android 一加 Ace 5 Pro 的修复前走查，但 P0-2/P0-3 修复后未真机复验；生产页面、双设备 Realtime、中国网络无本轮证据 | 部署文档、`real_supabase.py`、只读验收脚本、phase28/29 | P0 收口：部署后做修复后真机/双设备/中国网络验收 |
 | 账号恢复缺失 | 产品不提供公开注册；账号恢复/密码重置**暂缓**，由管理员通过 Supabase 管理端处理 | 管理员手动处理 | 未来可选需求，不计入当前 P1 |
-| 构建体积 | 主 JS 786.45KB、CSS 145.62KB，未拆包；移动网络/中国网络首屏未实测 | 现有构建可部署 | P2 拆包并实测 |
+| 构建体积 | 主 JS 798.43KB、CSS 146.08KB，未拆包；移动网络/中国网络首屏未实测 | 现有构建可部署 | P2 拆包并实测 |
 | P0 代码未部署 | P0-2/P0-3 已通过本地 Mock 并完成本地提交，尚未 push/部署；不能写成生产已验证 | 本地测试记录 | 经授权后 push/部署并真实验收 |
 | 文档状态过时 | 三份文档刚更新 P1 规划，但仍需补 P0-2/P0-3 代码与 phase28/29 的持续记录 | 2026-12-07 本轮更新 | 后续每次状态变化同步三份文档 |
 | 测试可移植性 | 多个真实执行器和两个 Mock 依赖被忽略的 `.a/.c/.d-backups/` 固定文件 | 文档说明；禁止直接重跑 | 参数化备份路径或改为合成 fixture |
@@ -667,11 +666,11 @@ P1-3 AI 助手       P1-1 Web Push
 ## 9. 近期建议动作
 
 1. **P0 收口：push/部署 + 真实环境验收**：P0-2/P0-3 代码与本地 Mock 已核查并完成本地提交，Phase 28/29 和 P0 相关回归已实跑；经授权后 push/部署当前代码，再完成 P0-3 修复后的双设备 Realtime、PWA 真机、中国网络、生产页面验收。P0-2/P0-3 代码**尚未部署，不能写成生产已验证**；用户已完成的 Android 走查属于修复前基线，不能替代修复后复验。
-2. **P1-1 Web Push**：在 PWA 真机安装/离线验收完成后实施 VAPID、订阅表/RLS、Edge Function/Cron、SW push/notificationclick、深链、去重、多设备与失效订阅清理；SQL/DDL 单独授权。
-3. **P1-2 统计趋势与周期对比**：先确认 5.5 的统计口径（周期归属、历史逾期、实际工时、归档项目），再实现周/月趋势和相邻周期对比；复用现有 Task/TimeEntry/FocusSession/Review，不新增数据库表。
+2. **P1-1 Web Push**：客户端、Pages Functions、Web Crypto 发送和 SQL 草案已完成；经授权后配置 VAPID、执行 SQL/RLS、部署 Functions/Cron、真实推送、多设备与失效订阅清理，并完成 PWA 真机验收。
+3. **P1-2 统计趋势与周期对比**：按 5.5 已确认口径实现周/月趋势和相邻周期对比；当前执行排除归档，历史趋势保留归档贡献；历史逾期只展示当前值；周期工时只用 endedAt；完成率按 dueDate + completedAt < periodEndExclusive；复用现有 Task/TimeEntry/FocusSession/Review，不新增数据库表。
 4. **P1-3 DeepSeek AI**：先做命令层、结构化协议、预览确认和客户端 UI，再接入 Cloudflare Pages Functions；Key 仅放 Cloudflare Secret；写操作必须复用现有业务函数。
 5. **账号恢复/密码重置：暂缓**：继续由管理员通过 Supabase 管理端处理；不开发忘记密码/邮件重置，不开放公开注册；保留为未来可选需求。
-6. **P2 遗留体验**：提醒未来 N 天窗口/今日/逾期/重要分组、看板触屏拖动、任务跨阶段移动、构建拆包、测试可移植性、真实使用 1–2 周需求冻结。
+6. **P2 遗留体验**：提醒未来 N 天窗口/今日/逾期/重要分组、项目看板及触屏拖动的更多机型/回归验证、任务跨阶段移动、构建拆包、测试可移植性、真实使用 1–2 周需求冻结。
 7. **P2/P3 继续冻结**：不再新增 Sidecar/关系化设计或 SQL；P2 文档保持 PAUSED，`supabase/p2_sidecar_draft.sql` 不执行、不提交。
 
 ---
@@ -680,8 +679,9 @@ P1-3 AI 助手       P1-1 Web Push
 
 | 日期 | 变更 |
 |---|---|
-| 2026-12-07 | P0 收口核查：实跑 unit 75、Phase 28 13、Phase 29 8 和 P0 相关既有回归；Phase 26 C8/Phase 27A realflow 使用本地固定备份通过；记录构建 786.45KB/145.62KB；补 Android 一加 Ace 5 Pro 的真实设备记录及“修复前/修复后未复测/未测试”分类；明确 Bug1 暂缓、Bug2/Bug3 仅代码+Mock 通过；Phase 8 断言兼容“已同步 · 实时中断”后缀；记录 Phase 14 1280px 既有断言失败；未实现 P1、未连接 Supabase、未执行 SQL；已完成本地 commit，未 push/deploy。 |
-| 2026-12-07 | P1 需求调整：P1-1 Web Push、P1-2 统计趋势与周期对比、P1-3 DeepSeek AI；账号恢复/密码重置暂缓，由管理员通过 Supabase 管理端处理，不开放公开注册。补充 P0-2/P0-3 本地 Mock 验收与未部署/未真实环境验收的区别；保留已有真机/移动端部分记录；统计趋势明确复用现有数据、不新增数据库结构，并记录历史逾期/实际工时/重开任务等口径限制。未实现 P1 功能，未执行 SQL。 |
+| 2026-12-07 | P0 收口核查：实跑 unit 75、Phase 28 13、Phase 29 8 和 P0 相关既有回归；Phase 26 C8/Phase 27A realflow 使用本地固定备份通过；记录 P0 构建 786.45KB/145.62KB；P1-1 后构建 798.43KB/146.08KB；补 Android 一加 Ace 5 Pro 的真实设备记录及“修复前/修复后未复测/未测试”分类；明确 Bug1 暂缓、Bug2/Bug3 仅代码+Mock 通过；Phase 8 断言兼容“已同步 · 实时中断”后缀；记录 Phase 14 1280px 既有断言失败；未实现 P1、未连接 Supabase、未执行 SQL；已完成本地 commit，未 push/deploy。 |
+| 2026-12-07 | P1 需求调整：P1-1 Web Push、P1-2 统计趋势与周期对比、P1-3 DeepSeek AI；账号恢复/密码重置暂缓，由管理员通过 Supabase 管理端处理，不开放公开注册。补充 P0-2/P0-3 本地 Mock 验收与未部署/未真实环境验收的区别；保留已有真机/移动端部分记录；统计趋势明确复用现有数据、不新增数据库结构，并记录历史逾期/实际工时/重开任务等口径限制。未执行 SQL。 |
+| 2026-12-07 | P1-1 Web Push：新增客户端设置/订阅/退订/SW/深链、Cloudflare Pages Functions、Web Crypto aes128gcm/VAPID、订阅/状态/Cron 路由、SQL 草案和 16 项服务端 Mock；Phase 30 与单测通过；VAPID 密钥、SQL 执行、部署和真实 Push 未授权/未执行。 |
 | 2026-12-06 | P0-1 文档同步：修正 `CLAUDE.md`、本路线图、`docs/cloudflare-deployment.md` 中的 Git/代码结构/测试体系/Realtime/CAS/部署环境变量/功能边界描述；明确 PWA 真机、双设备 Realtime/中国网络、账号恢复、Web Push、AI、提醒分组、看板触屏、跨阶段移动、统计趋势、拆包、测试可移植性和真实使用需求冻结仍未完成。未修改源码、测试、配置、SQL，未连接 Supabase，未 commit/push/deploy。 |
 | 2026-12-06 | 阶段 1 产品修复推进：提醒补全（高优先级无截止日期、今日/到期不再截断，未来 N 天窗口/分组未实现）、日历拖动/移动端改期、模板/复制修复、番茄钟工时回写、移动统计 2×2、PWA 预缓存/图标/更新提示、备份提醒、复盘自动汇总/导出。Phase 26 C1–C8、A 账号重置、A/B 只读隔离、Phase 27A reviews/checkin/timer 通过真实 Supabase 验收。更新过期缺口与部署状态；Web Push、AI 仍未实现。 |
 | 2026-12-05 | 确认 DeepSeek AI 接入方案：Cloudflare Pages Functions 同域 API、Key 仅存 Cloudflare Secret；第一阶段自然语言查询 + 项目/阶段/任务/多级子任务 CRUD；写操作结构化解析、预览、确认后复用现有业务逻辑；禁止直连 DB/绕过状态机/校验/同步/事务；AI 纳入阶段 4，真实环境验收顺延阶段 5；模型/Token/配额/隐私待定。 |
