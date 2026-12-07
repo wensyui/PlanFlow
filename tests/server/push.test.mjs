@@ -46,6 +46,7 @@ try {
   const require = createRequire(import.meta.url)
   const { HttpError } = require(path.join(outDir, 'functions', '_lib', 'http.js'))
   const { authenticate } = require(path.join(outDir, 'functions', '_lib', 'auth.js'))
+  const { SupabaseStore } = require(path.join(outDir, 'functions', '_lib', 'store.js'))
   const { localDateTimeForZone } = require(path.join(outDir, 'functions', '_lib', 'time.js'))
   const { encryptWebPushPayload, createVapidJwt, sendWebPush, loadVapidConfig, base64UrlToBytes, bytesToBase64Url } = require(path.join(outDir, 'functions', '_lib', 'webpushCrypto.js'))
   const { dispatchPush, requireCronSecret } = require(path.join(outDir, 'functions', '_lib', 'dispatch.js'))
@@ -210,6 +211,46 @@ try {
     )
     const auth = await authenticate(new Request('https://planflow.test/api/push/status', { headers: { Authorization: 'Bearer good-token' } }), env, fakeFetch)
     assert.equal(auth.userId, '11111111-1111-4111-8111-111111111111')
+  })
+
+  test('Supabase fetch failures log sanitized diagnostics and keep the 503 mapping', async () => {
+    const originalError = console.error
+    const logs = []
+    console.error = (...args) => { logs.push(args) }
+    try {
+      const fakeToken = 'token-must-not-log'
+      const fakeAnonKey = 'anon-must-not-log'
+      const fakeEndpoint = 'https://push.example/secret-endpoint'
+      const store = new SupabaseStore(
+        { SUPABASE_URL: 'https://supabase.test', SUPABASE_ANON_KEY: fakeAnonKey },
+        fakeToken,
+        false,
+        async () => {
+          throw new TypeError(`fetch failed ${fakeEndpoint}?token=${fakeToken}&apikey=${fakeAnonKey}`)
+        },
+        'request-id-test',
+      )
+      await assert.rejects(
+        () => store.findSubscriptionByEndpoint(fakeEndpoint),
+        error => error instanceof HttpError
+          && error.status === 503
+          && error.code === 'database_unavailable'
+          && error.message === '数据库暂不可用',
+      )
+      const text = JSON.stringify(logs)
+      assert.equal(logs.length, 1)
+      assert.match(text, /supabase_fetch_failed/)
+      assert.match(text, /request-id-test/)
+      assert.match(text, /TypeError/)
+      assert.match(text, /network/)
+      assert.match(text, /https:\/\/supabase\.test/)
+      assert.match(text, /push_subscriptions/)
+      assert.doesNotMatch(text, /token-must-not-log|anon-must-not-log|secret-endpoint/)
+      assert.doesNotMatch(text, /\?token=|\?apikey=|\?endpoint=/)
+      assert.doesNotMatch(text, /fetch failed/)
+    } finally {
+      console.error = originalError
+    }
   })
 
   class FakeSupabase {

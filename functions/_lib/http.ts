@@ -29,6 +29,16 @@ export function methodNotAllowed(allowed: string[]): Response {
   return json({ error: '请求方法不允许', code: 'method_not_allowed' }, 405, { Allow: allowed.join(', ') })
 }
 
+export function getRequestId(request: Request): string {
+  const provided = (request.headers.get('cf-ray') || request.headers.get('x-request-id') || '').trim()
+  if (provided) return provided.slice(0, 128)
+  try {
+    return crypto.randomUUID()
+  } catch {
+    return 'unknown'
+  }
+}
+
 export async function readJson<T>(request: Request, maxBytes = 16 * 1024): Promise<T> {
   const raw = await request.text()
   if (raw.length > maxBytes) throw new HttpError(413, 'body_too_large', '请求体过大')

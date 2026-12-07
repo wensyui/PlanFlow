@@ -1,5 +1,5 @@
 import { dispatchPush, requireCronSecret } from '../../_lib/dispatch'
-import { errorResponse, json, methodNotAllowed } from '../../_lib/http'
+import { errorResponse, getRequestId, json, methodNotAllowed } from '../../_lib/http'
 import { supabaseServiceRoleKey } from '../../_lib/config'
 import { SupabaseStore } from '../../_lib/store'
 import type { PagesContext } from '../../_lib/types'
@@ -11,7 +11,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   try {
     requireCronSecret(request, env)
     const serviceKey = supabaseServiceRoleKey(env)
-    const store = new SupabaseStore(env, serviceKey, true)
+    const store = new SupabaseStore(env, serviceKey, true, fetch, getRequestId(request))
     const result = await dispatchPush({ store, env })
     return json({ ok: true, ...result })
   } catch (error) {

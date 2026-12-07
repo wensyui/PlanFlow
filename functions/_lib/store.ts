@@ -4,6 +4,41 @@ import type { Env, FetchLike, PushDeliveryRow, PushSubscriptionRow } from './typ
 
 type SubscriptionInsert = Pick<PushSubscriptionRow, 'user_id' | 'endpoint' | 'p256dh' | 'auth' | 'user_agent' | 'timezone' | 'consent_version'>
 type DeliveryInsert = Pick<PushDeliveryRow, 'subscription_id' | 'user_id' | 'task_id' | 'kind' | 'local_date'> & { last_attempt_at?: string | null }
+type FetchErrorCategory = 'abort' | 'timeout' | 'network' | 'unknown'
+
+function fetchErrorName(error: unknown): string {
+  return error instanceof Error && error.name ? error.name : 'UnknownError'
+}
+
+function fetchErrorCategory(error: unknown): FetchErrorCategory {
+  const name = fetchErrorName(error).toLowerCase()
+  if (name === 'aborterror' || name.includes('abort')) return 'abort'
+  if (name === 'timeouterror' || name.includes('timeout')) return 'timeout'
+  return error instanceof TypeError ? 'network' : 'unknown'
+}
+
+function safeOrigin(base: string): string {
+  try {
+    return new URL(base).origin
+  } catch {
+    return 'invalid'
+  }
+}
+
+function restPathWithoutQuery(path: string): string {
+  const pathOnly = (path.split('?', 1)[0] || '').trim()
+  return pathOnly.slice(0, 200) || 'unknown'
+}
+
+function logFetchFailure(requestId: string, base: string, path: string, error: unknown): void {
+  console.error('supabase_fetch_failed', {
+    requestId,
+    errorName: fetchErrorName(error),
+    errorCategory: fetchErrorCategory(error),
+    supabaseOrigin: safeOrigin(base),
+    restPath: restPathWithoutQuery(path),
+  })
+}
 
 export interface PushStore {
   findSubscriptionByEndpoint(endpoint: string): Promise<Pick<PushSubscriptionRow, 'id' | 'user_id' | 'enabled'> | null>
@@ -25,12 +60,16 @@ export class SupabaseStore implements PushStore {
   private token: string
   private key: string
   private fetcher: FetchLike
+  private requestId: string
 
-  constructor(env: Env, token: string, private service = false, fetcher: FetchLike = fetch) {
+  constructor(env: Env, token: string, private service = false, fetcher: FetchLike = fetch, requestId = '') {
     this.base = supabaseUrl(env)
     this.token = token
     this.key = service ? supabaseServiceRoleKey(env) : supabaseAnonKey(env)
     this.fetcher = fetcher
+    this.requestId = requestId || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : 'unknown')
   }
 
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -41,7 +80,8 @@ export class SupabaseStore implements PushStore {
     let response: Response
     try {
       response = await this.fetcher(`${this.base}/rest/v1/${path}`, { ...init, headers })
-    } catch {
+    } catch (error) {
+      logFetchFailure(this.requestId, this.base, path, error)
       throw new HttpError(503, 'database_unavailable', '数据库暂不可用')
     }
     return response

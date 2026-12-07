@@ -1,5 +1,5 @@
 import { authenticate } from '../../_lib/auth'
-import { errorResponse, HttpError, json, methodNotAllowed, readJson } from '../../_lib/http'
+import { errorResponse, getRequestId, HttpError, json, methodNotAllowed, readJson } from '../../_lib/http'
 import { SupabaseStore } from '../../_lib/store'
 import { checkRateLimit } from '../../_lib/rateLimit'
 import { isValidTimeZone } from '../../_lib/time'
@@ -37,7 +37,7 @@ export async function handleSubscriptions(context: PagesContext, fetcher = fetch
   if (request.method !== 'POST' && request.method !== 'DELETE') return methodNotAllowed(['POST', 'DELETE', 'OPTIONS'])
   const auth = await authenticate(request, env, fetcher)
   checkRateLimit(`push-subscription:${auth.userId}`, 30, 60_000)
-  const store = new SupabaseStore(env, auth.token, false, fetcher)
+  const store = new SupabaseStore(env, auth.token, false, fetcher, getRequestId(request))
   if (request.method === 'DELETE') {
     const body = await readJson<DeleteBody>(request)
     if (typeof body.endpoint !== 'string' || !isValidPushEndpoint(body.endpoint)) {
