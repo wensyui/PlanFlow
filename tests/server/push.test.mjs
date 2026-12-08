@@ -120,7 +120,7 @@ try {
       publicKey: vapidPublic,
       subject: 'mailto:test@example.com',
     }
-    const jwt = await createVapidJwt('https://push.example/sub', config, new Date('2026-12-07T09:00:00Z'))
+    const jwt = await createVapidJwt('https://push.example/sub', config, new Date())
     const [header, payloadPart, signature] = jwt.split('.')
     const verifier = crypto.createPublicKey({ key: vapidPublicJwk, format: 'jwk' })
     const valid = crypto.verify(
@@ -221,12 +221,15 @@ try {
       const fakeToken = 'token-must-not-log'
       const fakeAnonKey = 'anon-must-not-log'
       const fakeEndpoint = 'https://push.example/secret-endpoint'
+      const fakeJwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.signature-must-not-log'
       const store = new SupabaseStore(
         { SUPABASE_URL: 'https://supabase.test', SUPABASE_ANON_KEY: fakeAnonKey },
         fakeToken,
         false,
         async () => {
-          throw new TypeError(`fetch failed ${fakeEndpoint}?token=${fakeToken}&apikey=${fakeAnonKey}`)
+          throw new TypeError(
+            `fetch failed ${fakeEndpoint}?token=${fakeToken}&apikey=${fakeAnonKey} jwt=${fakeJwt} Authorization=Bearer ${fakeToken}`,
+          )
         },
         'request-id-test',
       )
@@ -239,18 +242,82 @@ try {
       )
       const text = JSON.stringify(logs)
       assert.equal(logs.length, 1)
+      const payload = logs[0][1]
+      assert.equal(payload.method, 'GET')
+      assert.equal(payload.fetcherIsGlobal, false)
+      assert.equal(payload.errorMessage, 'fetch failed')
       assert.match(text, /supabase_fetch_failed/)
       assert.match(text, /request-id-test/)
       assert.match(text, /TypeError/)
       assert.match(text, /network/)
       assert.match(text, /https:\/\/supabase\.test/)
       assert.match(text, /push_subscriptions/)
-      assert.doesNotMatch(text, /token-must-not-log|anon-must-not-log|secret-endpoint/)
-      assert.doesNotMatch(text, /\?token=|\?apikey=|\?endpoint=/)
-      assert.doesNotMatch(text, /fetch failed/)
+      assert.doesNotMatch(text, /token-must-not-log|anon-must-not-log|secret-endpoint|signature-must-not-log/)
+      assert.doesNotMatch(text, /\?token=|\?apikey=|\?endpoint=|\?jwt=/)
+      assert.doesNotMatch(text, /Authorization|Bearer/i)
+      assert.doesNotMatch(text, /https:\/\/push\.example/)
+      assert.doesNotMatch(text, /error\.cause|stack/i)
+
+      await assert.rejects(
+        () => store.insertSubscription({
+          user_id: 'user-id-must-not-log',
+          endpoint: fakeEndpoint,
+          p256dh: 'p256dh-must-not-log',
+          auth: 'auth-must-not-log',
+          user_agent: 'user-agent-must-not-log',
+          timezone: 'UTC',
+          consent_version: 'v1',
+        }),
+        error => error instanceof HttpError
+          && error.status === 503
+          && error.code === 'database_unavailable',
+      )
+      assert.equal(logs.length, 2)
+      const postPayload = logs[1][1]
+      assert.equal(postPayload.method, 'POST')
+      assert.equal(postPayload.fetcherIsGlobal, false)
+      const postText = JSON.stringify(logs[1])
+      assert.doesNotMatch(postText, /user-id-must-not-log|p256dh-must-not-log|auth-must-not-log|user-agent-must-not-log/)
+
+      const unknownStore = new SupabaseStore(
+        { SUPABASE_URL: 'https://supabase.test', SUPABASE_ANON_KEY: fakeAnonKey },
+        fakeToken,
+        false,
+        async () => { throw new TypeError('short-secret-must-not-log') },
+        'unknown-request-id',
+      )
+      await assert.rejects(
+        () => unknownStore.findSubscriptionByEndpoint(fakeEndpoint),
+        error => error instanceof HttpError && error.status === 503,
+      )
+      assert.equal(logs.length, 3)
+      assert.equal(logs[2][1].errorMessage, '[redacted]')
+      assert.doesNotMatch(JSON.stringify(logs[2]), /short-secret-must-not-log/)
     } finally {
       console.error = originalError
     }
+  })
+
+  test('SupabaseStore invokes injected fetch without binding it to the store', async () => {
+    let observedThis = 'not-called'
+    function brandCheckedFetch() {
+      observedThis = this
+      if (this !== undefined) throw new TypeError('Illegal invocation')
+      return Promise.resolve(new Response('[]', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }))
+    }
+    const store = new SupabaseStore(
+      { SUPABASE_URL: 'https://supabase.test', SUPABASE_ANON_KEY: 'anon-test' },
+      'token-test',
+      false,
+      brandCheckedFetch,
+      'brand-check-request',
+    )
+    const result = await store.findSubscriptionByEndpoint('https://push.example/sub')
+    assert.equal(result, null)
+    assert.equal(observedThis, undefined)
   })
 
   class FakeSupabase {

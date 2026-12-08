@@ -30,13 +30,35 @@ function restPathWithoutQuery(path: string): string {
   return pathOnly.slice(0, 200) || 'unknown'
 }
 
-function logFetchFailure(requestId: string, base: string, path: string, error: unknown): void {
+function sanitizeFetchErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message.toLowerCase() : ''
+  if (!raw) return 'none'
+  if (raw.includes('invalid url')) return 'invalid URL'
+  if (raw.includes('illegal invocation')) return 'illegal invocation'
+  if (raw.includes('network connection lost')) return 'network connection lost'
+  if (raw.includes('fetch failed') || raw.includes('failed to fetch')) return 'fetch failed'
+  if (raw.includes('abort')) return 'aborted'
+  if (raw.includes('timeout') || raw.includes('timed out')) return 'timeout'
+  return '[redacted]'
+}
+
+function logFetchFailure(
+  requestId: string,
+  base: string,
+  path: string,
+  method: string,
+  error: unknown,
+  fetcherIsGlobal: boolean,
+): void {
   console.error('supabase_fetch_failed', {
     requestId,
+    method,
     errorName: fetchErrorName(error),
     errorCategory: fetchErrorCategory(error),
+    errorMessage: sanitizeFetchErrorMessage(error),
     supabaseOrigin: safeOrigin(base),
     restPath: restPathWithoutQuery(path),
+    fetcherIsGlobal,
   })
 }
 
@@ -77,11 +99,14 @@ export class SupabaseStore implements PushStore {
     headers.set('apikey', this.key)
     headers.set('Authorization', `Bearer ${this.token}`)
     if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+    const method = (init.method || 'GET').toUpperCase()
+    const fetcherIsGlobal = typeof globalThis.fetch === 'function' && this.fetcher === globalThis.fetch
+    const fetcher = this.fetcher
     let response: Response
     try {
-      response = await this.fetcher(`${this.base}/rest/v1/${path}`, { ...init, headers })
+      response = await fetcher(`${this.base}/rest/v1/${path}`, { ...init, headers })
     } catch (error) {
-      logFetchFailure(this.requestId, this.base, path, error)
+      logFetchFailure(this.requestId, this.base, path, method, error, fetcherIsGlobal)
       throw new HttpError(503, 'database_unavailable', '数据库暂不可用')
     }
     return response
