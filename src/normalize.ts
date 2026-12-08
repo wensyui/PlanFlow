@@ -1,5 +1,5 @@
-import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinSummary, CheckinTask, FocusSession, HourlySummary, PlanMeta, PomodoroSettings, Priority, Project, QuadrantLevel, Stage, Status, Subtask, Task, TimeEntry, Review, Tombstone } from './types'
-import { isDateString, isDateTimeLocal } from './date'
+import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinSummary, CheckinTask, FocusSession, HourlySummary, OverdueMark, PlanMeta, PomodoroSettings, Priority, Project, QuadrantLevel, Stage, Status, Subtask, Task, TimeEntry, Review, Tombstone } from './types'
+import { isDateString, isDateTimeLocal, localDateString } from './date'
 import { normalizePomodoroSettings as normalizePomodoroSettingsValue } from './lib/pomodoro'
 
 export interface NormalizeReport {
@@ -372,6 +372,45 @@ function dedupeTombstones(items: Tombstone[], ctx: Ctx): Tombstone[] {
   return result
 }
 
+function normalizeOverdueMark(raw: unknown, index: number, ctx: Ctx): OverdueMark | null {
+  if (!isPlainObject(raw)) { repair(ctx, `逾期记录 ${index + 1} 不是对象，已忽略`); return null }
+  if (typeof raw.taskId !== 'string' || !raw.taskId.trim()) {
+    repair(ctx, `逾期记录 ${index + 1} 缺少任务 ID，已忽略`)
+    return null
+  }
+  const firstOverdueAt = asIsoText(raw.firstOverdueAt, '')
+  const dateFromAt = firstOverdueAt ? localDateString(new Date(firstOverdueAt)) : ''
+  const firstOverdueDate = isDateString(raw.firstOverdueDate) ? raw.firstOverdueDate : dateFromAt
+  if (!firstOverdueAt || !isDateString(firstOverdueDate)) {
+    repair(ctx, `逾期记录 ${index + 1} 的时间非法，已使用稳定回退值`)
+  }
+  return {
+    taskId: raw.taskId.trim(),
+    firstOverdueAt: firstOverdueAt || new Date(0).toISOString(),
+    firstOverdueDate: isDateString(firstOverdueDate) ? firstOverdueDate : '1970-01-01',
+    projectId: typeof raw.projectId === 'string' ? raw.projectId : '',
+    stageId: typeof raw.stageId === 'string' ? raw.stageId : '',
+    ...(typeof raw.taskTitle === 'string' ? { taskTitle: raw.taskTitle } : {}),
+    ...(typeof raw.projectTitle === 'string' ? { projectTitle: raw.projectTitle } : {}),
+    ...(typeof raw.stageTitle === 'string' ? { stageTitle: raw.stageTitle } : {}),
+  }
+}
+
+function dedupeOverdueMarks(items: OverdueMark[], ctx: Ctx): OverdueMark[] {
+  const byTask = new Map<string, OverdueMark>()
+  for (const item of items) {
+    const previous = byTask.get(item.taskId)
+    if (!previous || item.firstOverdueAt < previous.firstOverdueAt) {
+      byTask.set(item.taskId, item)
+    }
+  }
+  const result = [...byTask.values()].sort(
+    (a, b) => a.firstOverdueAt.localeCompare(b.firstOverdueAt) || a.taskId.localeCompare(b.taskId),
+  )
+  if (result.length !== items.length) repair(ctx, '重复的逾期记录已按任务 ID 合并')
+  return result
+}
+
 function normalizePlanMeta(raw: unknown, ctx: Ctx): PlanMeta | null {
   if (!isPlainObject(raw)) { repair(ctx, '内置计划数据格式非法，已忽略'); return null }
   const reviews = Array.isArray(raw.reviews) ? raw.reviews.map((item, index) => normalizeReview(item, index, ctx)).filter((item): item is Review => item !== null) : []
@@ -393,6 +432,10 @@ function normalizePlanMeta(raw: unknown, ctx: Ctx): PlanMeta | null {
     ctx,
     '打卡汇总',
   )
+  const overdueMarks = dedupeOverdueMarks(
+    Array.isArray(raw.overdueMarks) ? raw.overdueMarks.map((item, index) => normalizeOverdueMark(item, index, ctx)).filter((item): item is OverdueMark => item !== null) : [],
+    ctx,
+  )
   return {
     schemaVersion: 1,
     reviews,
@@ -406,6 +449,7 @@ function normalizePlanMeta(raw: unknown, ctx: Ctx): PlanMeta | null {
     tombstones,
     hourlySummaries,
     checkinSummaries,
+    overdueMarks,
     ...(raw.legacyReviewsMigrated === true ? { legacyReviewsMigrated: true } : {}),
   }
 }

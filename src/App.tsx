@@ -61,6 +61,7 @@ import { parseStoredProjects, type RestoreOutcome } from './lib/restoreCopy'
 import { PAGE_TITLES, PAGE_PARENTS, isSecondaryPage, pageFromHash, readInitialPage, type AppPage } from './lib/navigation'
 import { createActivePomodoro, nextPhase, normalizePomodoroSettings, phaseLabel, phaseMinutes } from './lib/pomodoro'
 import { activeFocusSeconds, applyFocusSession, removeFocusSession } from './lib/focusCredit'
+import { isDemoOnlyOverdueHistory, mergeImportedOverdueMarks, mergeRestoredOverdueMarks, recordOverdueTasks, resetDemoKeepingHistory } from './lib/overdue'
 import { applyServiceWorkerUpdate } from './sw-register'
 import { buildProjectFromTemplate } from './lib/template'
 import { isDirectAccountSwitch, isInteractiveInitialLogin } from './lib/account'
@@ -219,12 +220,13 @@ function loadInitialProjects(): InitialLoad {
 
 function isMeaningfulProjects(list: Project[]): boolean {
   if (list.length === 0) return false
-  if (list.some(project => !project.isDemo)) return true
+  if (isDemoOnlyOverdueHistory(list)) return false
+  if (list.some(project => !project.isDemo && !project.isSystem && !project.isTemplate)) return true
   return stableStringify(list) !== stableStringify(cloneDemo())
 }
 
 function isPristineDemoProjects(list: Project[]): boolean {
-  return valuesEqual(list, cloneDemo())
+  return valuesEqual(list, cloneDemo()) || isDemoOnlyOverdueHistory(list)
 }
 
 function sameProjectDocument(a: Project[], b: Project[]): boolean {
@@ -709,6 +711,12 @@ function App() {
       document.removeEventListener('visibilitychange', syncToday)
     }
   }, [])
+
+  useEffect(() => {
+    if (!startupReady) return
+    if (supabase && cloudUserId && cloudLoadStatus !== 'ready') return
+    updateProjects(prev => prev)
+  }, [projects, today, startupReady, cloudUserId, cloudLoadStatus])
 
   useEffect(() => {
     const last = readLastBackupDate()
@@ -2205,8 +2213,10 @@ function App() {
 
 
   function updateProjects(updater: (prev: Project[]) => Project[]) {
-    const next = updater(projectsRef.current)
-    if (valuesEqual(next, projectsRef.current)) return
+    const prev = projectsRef.current
+    const withHistory = recordOverdueTasks(prev, today)
+    const next = recordOverdueTasks(updater(withHistory), today)
+    if (valuesEqual(next, prev)) return
     revRef.current += 1
     projectsRef.current = next
     if (supabase && userRef.current.id) persistLocalDraft(next, revRef.current)
@@ -2721,6 +2731,7 @@ function App() {
           : undefined
         let importedProjects = normalized
         if (!hasPlanMeta(importedProjects)) importedProjects = upsertPlanMeta(importedProjects, getPlanMeta(projectsRef.current))
+        importedProjects = mergeImportedOverdueMarks(projectsRef.current, importedProjects)
         if (importedReviews && importedReviews.length > 0) importedProjects = mergeReviewsInto(importedProjects, importedReviews)
         const dateIssues = validateProjectDateRanges(importedProjects)
         setPendingImport({ projects: importedProjects, report, stats: projectStats(importedProjects), reviews: importedReviews, dateIssues })
@@ -2776,7 +2787,7 @@ function App() {
       confirmLabel: '恢复示例',
       danger: true,
       onConfirm: () => {
-        updateProjects(prev => [...cloneDemo(), ...prev.filter(item => item.isSystem || item.isTemplate)]); setActiveProjectId('demo-thesis'); setExpandedStages(['st2', 'st3']); setSelectedTask(null); setPage('home'); notify('示例数据已恢复')
+        updateProjects(prev => resetDemoKeepingHistory(prev, cloneDemo())); setActiveProjectId('demo-thesis'); setExpandedStages(['st2', 'st3']); setSelectedTask(null); setPage('home'); notify('示例数据已恢复')
       },
     })
   }
@@ -2826,7 +2837,8 @@ function App() {
     const beforeBytes = utf8Bytes(JSON.stringify(projectsRef.current))
     const taskIds = new Set(project.stages.flatMap(stage => stage.tasks.map(task => task.id)))
     const refs = project.stages.flatMap(stage => stage.tasks.map(task => ({ taskId: task.id, taskTitle: task.title, projectTitle: project.title, stageTitle: stage.title })))
-    let next = snapshotHistory(projectsRef.current.filter(item => item.id !== project.id), refs)
+    const withHistory = recordOverdueTasks(projectsRef.current, today)
+    let next = snapshotHistory(withHistory.filter(item => item.id !== project.id), refs)
     next = pruneTaskMeta(next, taskIds)
     next = updatePlanMeta(next, current => addTombstones(current, [{ id: project.id, kind: 'project' }], now))
     const commit = commitProjectsTransaction(next)
@@ -2900,7 +2912,8 @@ function App() {
     const parsed = parseStoredProjects(raw)
     if (parsed.error) return { ok: false, error: parsed.error }
     const currentMeta = getPlanMeta(projectsRef.current)
-    const restoredMeta = getPlanMeta(parsed.projects)
+    const restoredWithHistory = mergeRestoredOverdueMarks(projectsRef.current, parsed.projects)
+    const restoredMeta = getPlanMeta(restoredWithHistory)
     const released = releaseTombstonesForRestore(
       currentMeta,
       new Set(parsed.projects.map(project => project.id)),
@@ -2911,7 +2924,7 @@ function App() {
       new Set(restoredMeta.reviews.map(item => item.id)),
     )
     const nextMeta = { ...restoredMeta, tombstones: mergeTombstones(restoredMeta.tombstones, released.tombstones) }
-    const next = upsertPlanMeta(parsed.projects, nextMeta)
+    const next = upsertPlanMeta(restoredWithHistory, nextMeta)
     const beforeProjectCount = projectsRef.current.filter(project => !project.isSystem).length
     const noChange = valuesEqual(next, projectsRef.current)
     const commit = commitProjectsTransaction(next)
@@ -4001,7 +4014,7 @@ function App() {
         {page === 'checkin' && <CheckinPage tasks={planMeta.checkinTasks} records={planMeta.checkinRecords} today={today} onSave={saveCheckinTask} onDeleteTask={deleteCheckinTask} onCheckIn={checkIn} onDeleteRecord={deleteCheckinRecord}/>}
         {page === 'more' && <MobileMorePage userEmail={userEmail} onNavigate={setPage} onLogin={()=>setAuthOpen(true)} onLogout={signOut}/>}
         {page === 'templates' && (templateEditorProject ? <TemplateEditorPage template={templateEditorProject} draftMode={Boolean(templateDraft)} expandedStages={expandedStages} onBack={discardTemplateDraft} onSaveDraft={saveTemplateDraft} onEditInfo={()=>setEditingProject(templateEditorProject)} onApply={()=>instantiateTemplate(templateEditorProject)} onAddStage={()=>setShowStageModal({projectId:templateEditorProject.id})} onToggleStage={toggleStage} onEditStage={stage=>setShowStageModal({projectId:templateEditorProject.id,stage})} onDeleteStage={stageId=>removeStage(templateEditorProject.id,stageId)} onMoveStage={(stageId,direction)=>reorderStage(templateEditorProject.id,stageId,direction)} onReorderStage={(draggedId,targetId,after)=>reorderStageTo(templateEditorProject.id,draggedId,targetId,after)} onReorderTask={(stageId,draggedId,targetId,after)=>reorderTaskTo(templateEditorProject.id,stageId,draggedId,targetId,after)} onMoveTask={(stageId,taskId,direction)=>moveTask(templateEditorProject.id,stageId,taskId,direction)} onToggleStageDone={stage=>toggleStageDone(templateEditorProject.id,stage)} onAddTask={stageId=>setShowTaskModal({projectId:templateEditorProject.id,stageId})} onOpenTask={(stageId,taskId)=>{const stage=templateEditorProject.stages.find(item=>item.id===stageId);const task=stage?.tasks.find(item=>item.id===taskId);if(stage&&task)setShowTaskModal({projectId:templateEditorProject.id,stageId,task})}} onEditTask={(stage,task)=>setShowTaskModal({projectId:templateEditorProject.id,stageId:stage.id,task})} onDeleteTask={(stage,task)=>deleteTask(templateEditorProject.id,stage.id,task.id)} onTaskStatus={(stage,task,status)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))} onToggleTaskStatus={(stage,task)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,x.status==='done'?'doing':'done'))}/> : <TemplatesPage templates={templates} builtIns={builtInTemplates} onNewTemplate={createBlankTemplate} onApply={instantiateTemplate} onEditTemplate={template=>setEditingTemplateId(template.id)} onEditCopy={startTemplateDraft} onDelete={removeTemplate} onBack={()=>setPage('projects')}/>)}
-        {page === 'stats' && <StatsPage projects={liveProjects} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
+        {page === 'stats' && <StatsPage projects={liveProjects} trendProjects={workProjects} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} overdueMarks={planMeta.overdueMarks ?? []} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
         {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} webPush={<WebPushSettings userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
         {page === 'data-management' && <DataManagementPage projects={projects} planMeta={planMeta} protectedKeys={protectedStorageKeys} userEmail={userEmail} cloudSession={cloudSession} offline={offline} syncLabel={syncLabelText} pending={cloudSession ? draftUnsynced : false} onBack={()=>setPage('settings')} onRestoreProject={project=>archiveProject(project,false)} onPermanentDeleteProject={permanentlyDeleteArchivedProject} onCleanup={cleanupHistory} onExportJson={(value,filename)=>downloadJson(value,filename)} onExportStorageKey={exportStorageKey} onDeleteStorageKey={deleteStorageKey} onRestoreStorageKey={restoreStorageKey}/>}

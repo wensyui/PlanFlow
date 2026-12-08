@@ -15,6 +15,7 @@ export function defaultPlanMeta(): PlanMeta {
     tombstones: [],
     hourlySummaries: [],
     checkinSummaries: [],
+    overdueMarks: [],
   }
 }
 

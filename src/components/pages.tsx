@@ -3,14 +3,18 @@ import {
   Activity, Archive, ArrowLeft, ArrowRight, BookOpen, CalendarCheck, CalendarDays, Check, CheckCircle2,
   ChevronRight, Clock3, Cloud, Code2, Database, Download, Eye, FlaskConical, FolderKanban, GraduationCap, HardDrive, Layers, LogIn, LogOut, MoreHorizontal, Pencil, Plane, Plus, RefreshCw, Search, Settings, Trash2,
 } from 'lucide-react'
-import type { Project, Review, Stage, Status, Task } from '../types'
+import type { FocusSession, OverdueMark, Project, Review, Stage, Status, Task, TimeEntry } from '../types'
 import { localDateString } from '../date'
 import { demoProjects } from '../data'
 import {
   allTasks, doneCount, effectiveQuadrant, emptyTask, progress, projectStatusLabel, quadrantLabels,
 } from '../lib/plan'
 import type { QuadrantKey } from '../lib/plan'
-import { weekStartOf as weekStart } from '../lib/reviews'
+import { periodFor, previousPeriod, nextPeriod, shiftAnchor, recentPeriods } from '../lib/statsPeriod'
+import type { StatsPeriod, StatsPeriodKind } from '../lib/statsPeriod'
+import { comparePeriods, computePeriodMetrics } from '../lib/statsMetrics'
+import type { MetricDelta } from '../lib/statsMetrics'
+import { countOverdueMarks } from '../lib/overdue'
 import { formatHours } from '../lib/actualHours'
 import {
   analyzeLocalStorage, analyzeProjects, formatBytes, formatInt, readStorageEstimate, sizeLevelLabel,
@@ -173,18 +177,164 @@ export function CalendarPage({projects,today,view,cursor,selected,onViewChange,o
   </>
 }
 
-export function StatsPage({projects,totals,today,reviewForm,setReviewForm,onSaveReview,onAutoSummary,onOpenHistory}:{projects:Project[];totals:{tasks:number;done:number};today:string;reviewForm:ReviewForm;setReviewForm:(form:ReviewForm)=>void;onSaveReview:()=>void;onAutoSummary:()=>void;onOpenHistory:()=>void}) {
+function formatPercentValue(value: number | null): string {
+  return value === null ? '—' : `${Math.round(value * 10) / 10}%`
+}
+
+function formatHoursValue(value: number): string {
+  return `${formatHours(value)}h`
+}
+
+function formatCountValue(value: number): string {
+  return String(value)
+}
+
+function shortPeriodLabel(period: StatsPeriod): string {
+  return period.kind === 'month' ? period.label : period.start.slice(5)
+}
+
+function barPercent(value: number, max: number): number {
+  return max > 0 ? Math.max(value > 0 ? 2 : 0, Math.min(100, value / max * 100)) : 0
+}
+
+function CompletionDonut({value}:{value:number|null}) {
+  const radius=44
+  const circumference=2*Math.PI*radius
+  const percent=value===null?0:Math.max(0,Math.min(100,value))
+  return <div className="stats-donut" role="img" aria-label={value===null?'周期完成率无数据':`周期完成率 ${formatPercentValue(value)}`}>
+    <svg viewBox="0 0 120 120" aria-hidden="true">
+      <circle className="stats-donut-track" cx="60" cy="60" r={radius}/>
+      {value!==null&&<circle className="stats-donut-value" cx="60" cy="60" r={radius} strokeDasharray={circumference} strokeDashoffset={circumference*(1-percent/100)} transform="rotate(-90 60 60)"/>}
+    </svg>
+    <div className="stats-donut-center"><b>{formatPercentValue(value)}</b><small>周期完成率</small></div>
+  </div>
+}
+
+function comparisonText(delta: MetricDelta, format: (value: number) => string, inProgress: boolean): string {
+  if (inProgress) return `上期 ${delta.previous === null ? '—' : format(delta.previous)}`
+  if (delta.absolute === null) return '—'
+  if (delta.absolute === 0) return '持平'
+  if (delta.unit === 'percentage-point') {
+    const points = Math.round(delta.absolute * 10) / 10
+    return `较上期 ${points > 0 ? '+' : ''}${points} 个百分点`
+  }
+  const absolute = Math.abs(delta.absolute)
+  const sign = delta.absolute > 0 ? '+' : '-'
+  const percentValue = delta.percent === null ? null : Math.round(delta.percent * 10) / 10
+  const percent = percentValue === null ? '' : `（${percentValue > 0 ? '+' : ''}${percentValue}%）`
+  return `较上期 ${sign}${format(absolute)}${percent}`
+}
+
+function hasPeriodData(metrics: { completedCount: number; dueCount: number; plannedHours: number; timerHours: number; focusHours: number }): boolean {
+  return metrics.completedCount > 0 || metrics.dueCount > 0 || metrics.plannedHours > 0 || metrics.timerHours > 0 || metrics.focusHours > 0
+}
+
+function StatsTrendPanel({projects,timeEntries,focusSessions,today,overdue}:{projects:Project[];timeEntries:TimeEntry[];focusSessions:FocusSession[];today:string;overdue:number}) {
+  const [periodKind,setPeriodKind]=useState<StatsPeriodKind>('week')
+  const [periodAnchor,setPeriodAnchor]=useState(today)
+  const period=useMemo(()=>periodFor(periodKind,periodAnchor,today),[periodKind,periodAnchor,today])
+  const previous=useMemo(()=>previousPeriod(period,today),[period,today])
+  const metrics=useMemo(()=>computePeriodMetrics(projects,timeEntries,focusSessions,period),[projects,timeEntries,focusSessions,period])
+  const previousMetrics=useMemo(()=>computePeriodMetrics(projects,timeEntries,focusSessions,previous),[projects,timeEntries,focusSessions,previous])
+  const comparison=useMemo(()=>comparePeriods(metrics,previousMetrics,period,previous),[metrics,previousMetrics,period,previous])
+  const recent=useMemo(()=>recentPeriods(periodKind,period.start,6,today),[periodKind,period.start,today])
+  const rows=useMemo(()=>recent.map(item=>({period:item,metrics:computePeriodMetrics(projects,timeEntries,focusSessions,item)})),[recent,projects,timeEntries,focusSessions])
+  const canGoNext=nextPeriod(period,today).start<=today
+  const switchKind=(kind:StatsPeriodKind)=>{setPeriodKind(kind);setPeriodAnchor(today)}
+  const movePeriod=(delta:number)=>setPeriodAnchor(shiftAnchor(periodKind,period.start,delta))
+  const hourMax=Math.max(metrics.plannedHours,metrics.timerHours,metrics.focusHours)
+  const completedMax=Math.max(...rows.map(row=>row.metrics.completedCount),0)
+  const hasTrendData=rows.some(row=>row.metrics.completedCount>0)
+  const hours=[
+    {label:'计划',value:metrics.plannedHours,className:'planned'},
+    {label:'计时',value:metrics.timerHours,className:'timer'},
+    {label:'专注',value:metrics.focusHours,className:'focus'},
+  ]
+  return <section className="stats-trend-panel" data-stats-trend>
+    <div className="stats-trend-head">
+      <div><h3>周期趋势</h3></div>
+      <div className="stats-period-controls">
+        <div className="segmented stats-period-kind">
+          {(['week','month'] as const).map(kind=><button key={kind} type="button" className={periodKind===kind?'active':''} onClick={()=>switchKind(kind)}>{kind==='week'?'周':'月'}</button>)}
+        </div>
+        <button type="button" className="icon-btn stats-period-nav" onClick={()=>movePeriod(-1)} aria-label="上一周期"><ArrowLeft size={14}/></button>
+        <b className="stats-period-label" title={period.label}>{period.label}</b>
+        {period.isCurrent&&<span className="small-count">进行中</span>}
+        <button type="button" className="icon-btn stats-period-nav" onClick={()=>movePeriod(1)} disabled={!canGoNext} aria-label="下一周期"><ArrowRight size={14}/></button>
+        {!period.isCurrent&&<button type="button" className="text-btn" onClick={()=>setPeriodAnchor(today)}>回到当前</button>}
+      </div>
+    </div>
+    <div className="panel stats-completion-card">
+      <div className="stats-completion-side stats-completion-left">
+        <div className="stats-completion-metric"><span>当前逾期</span><b className={overdue>0?'danger-number':''}>{overdue}</b></div>
+      </div>
+      <div className="stats-completion-ring">
+        <CompletionDonut value={metrics.completionRate}/>
+        <small>{comparisonText(comparison.metrics.completionRate,formatPercentValue,comparison.currentInProgress)}</small>
+      </div>
+      <div className="stats-completion-side stats-completion-right">
+        <div className="stats-completion-metric"><span>本周期完成</span><b>{metrics.completionDenominator>0?`${metrics.completedCount}/${metrics.completionDenominator}`:'—'}</b><small>{comparisonText(comparison.metrics.completedCount,formatCountValue,comparison.currentInProgress)}</small></div>
+      </div>
+      <p className="stats-completion-note">分母 = 本周期完成任务 + 本周期到期未完成任务</p>
+    </div>
+    {!hasPeriodData(metrics)&&<p className="stats-trend-empty">本期暂无完成或工时记录。</p>}
+    <div className="stats-viz-row">
+      <div className="panel stats-viz-card">
+        <div className="stats-viz-card-head"><h3>本周期工时构成</h3><small>实际 {formatHoursValue(metrics.actualHours)} · {comparisonText(comparison.metrics.actualHours,formatHoursValue,comparison.currentInProgress)}</small></div>
+        <div className="stats-hour-list">
+          {hours.map(item=><div className="stats-hour-row" key={item.label} data-hour-metric={item.label}>
+            <span className="stats-hour-name">{item.label}</span>
+            <div className="stats-hour-track"><div className={`stats-hour-fill ${item.className}`} style={{width:`${barPercent(item.value,hourMax)}%`}}/></div>
+            <b className="stats-hour-value">{formatHoursValue(item.value)}</b>
+          </div>)}
+        </div>
+      </div>
+      <div className="panel stats-viz-card">
+        <div className="stats-viz-card-head"><h3>最近 6 个周期</h3>{hasTrendData&&<small>最高 {completedMax} 项</small>}</div>
+        {!hasTrendData&&hasPeriodData(metrics)&&<p className="stats-trend-empty">最近 6 个周期暂无完成记录。</p>}
+        <div className="stats-trend-bars">
+          {rows.map(row=><button type="button" key={`${row.period.kind}-${row.period.start}`} className={`stats-trend-bar ${row.period.start===period.start?'active':''} ${row.period.isCurrent?'current':''}`} onClick={()=>setPeriodAnchor(row.period.start)} title={`${row.period.label}：完成 ${row.metrics.completedCount} 项`} aria-label={`${row.period.label}，完成 ${row.metrics.completedCount} 项`} data-period-start={row.period.start}>
+            <span className="stats-trend-bar-value">{row.metrics.completedCount}</span>
+            <span className="stats-trend-bar-track"><span className="stats-trend-bar-fill" style={{height:`${barPercent(row.metrics.completedCount,completedMax)}%`}}/></span>
+            <span className="stats-trend-bar-label">{shortPeriodLabel(row.period)}</span>
+          </button>)}
+        </div>
+      </div>
+    </div>
+    <p className="stats-note">趋势由当前项目数据重建，不是历史快照；删除或重开任务、修改截止日期、清理计时/专注记录会改变历史结果。</p>
+  </section>
+}
+
+interface StatsPageProps {
+  projects: Project[]
+  trendProjects: Project[]
+  timeEntries: TimeEntry[]
+  focusSessions: FocusSession[]
+  overdueMarks: OverdueMark[]
+  totals: { tasks: number; done: number }
+  today: string
+  reviewForm: ReviewForm
+  setReviewForm: (form: ReviewForm) => void
+  onSaveReview: () => void
+  onAutoSummary: () => void
+  onOpenHistory: () => void
+}
+
+export function StatsPage({projects,trendProjects,timeEntries,focusSessions,overdueMarks,totals,today,reviewForm,setReviewForm,onSaveReview,onAutoSummary,onOpenHistory}:StatsPageProps) {
   const pct=totals.tasks?Math.round(totals.done/totals.tasks*100):0
   const all=projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({p,s,t}))))
-  const weekStartDate=weekStart(today)
-  const weeklyDone=all.filter(item=>item.t.status==='done'&&item.t.completedAt&&item.t.completedAt>=weekStartDate).length
-  const overdue=all.filter(item=>item.t.status!=='done'&&item.t.dueDate&&item.t.dueDate<today).length
+  const weekPeriod=periodFor('week',today,today)
+  const weekStartDate=weekPeriod.start
+  const cumulativeDone=projects.reduce((sum,project)=>sum+doneCount(project),0)
+  const currentOverdue=all.filter(item=>item.t.status!=='done'&&item.t.dueDate&&item.t.dueDate<today).length
+  const cumulativeOverdue=countOverdueMarks(overdueMarks)
   const plannedHours=all.reduce((sum,item)=>sum+item.t.estimatedHours,0)
   const actualHours=all.reduce((sum,item)=>sum+(item.t.actualHours??0),0)
   const recent=all.filter(item=>item.t.completedAt).sort((a,b)=>(b.t.completedAt||'').localeCompare(a.t.completedAt||'')).slice(0,6)
   return <>
     <div className="page-heading"><div><div className="eyebrow">YOUR PROGRESS</div><h1>复盘统计</h1><p>回顾当前规划进度，填写本周复盘。</p></div><div className="page-actions"><button type="button" className="secondary-btn" onClick={onOpenHistory}>查看历史复盘</button></div></div>
-    <div className="stats-grid"><div className="panel stat-large"><span>所有项目任务完成率</span><b>{pct}%</b><Progress value={pct}/><small>已完成 {totals.done} 项 / 共 {totals.tasks} 项</small></div><div className="panel stat-large"><span>本周完成任务</span><b>{weeklyDone}</b><small>自 {weekStartDate} 起完成的任务</small></div><div className="panel stat-large"><span>逾期任务</span><b className={overdue>0?'danger-number':''}>{overdue}</b><small>需要尽快处理</small></div><div className="panel stat-large"><span>计划 / 实际耗时</span><b>{formatHours(plannedHours)} / {formatHours(actualHours)}<small> h</small></b><small>预计 {formatHours(plannedHours)} 小时 · 实际 {formatHours(actualHours)} 小时</small></div></div>
+    <div className="stats-grid"><div className="panel stat-large"><span>当前任务完成率</span><b>{pct}%</b><Progress value={pct}/><small>已完成 {totals.done} 项 / 共 {totals.tasks} 项 · 不含归档项目</small></div><div className="panel stat-large"><span>累计完成任务</span><b>{cumulativeDone}</b><small>当前状态为已完成 · 不含归档项目</small></div><div className="panel stat-large"><span>累计逾期任务</span><b className={cumulativeOverdue>0?'danger-number':''}>{cumulativeOverdue}</b><small>历史首次逾期 · 同一任务只计一次</small></div><div className="panel stat-large"><span>当前累计计划 / 实际耗时</span><b>{formatHours(plannedHours)} / {formatHours(actualHours)}<small> h</small></b><small>预计 {formatHours(plannedHours)}h · 实际 {formatHours(actualHours)}h（含手工、计时、专注）</small></div></div>
+    <StatsTrendPanel projects={trendProjects} timeEntries={timeEntries} focusSessions={focusSessions} today={today} overdue={currentOverdue}/>
     <section className="panel stats-projects"><div className="panel-heading"><div><h3>项目进度</h3><p>每个项目的当前完成情况</p></div></div>{projects.map(project=><div className="stat-project-row" key={project.id}><div><b>{project.title}</b><small>{doneCount(project)} / {allTasks(project).length} 个任务 · {projectStatusLabel[project.status]}</small></div><Progress value={progress(project)} color={project.color}/><strong>{progress(project)}%</strong></div>)}</section>
     {recent.length>0&&<section className="panel"><div className="panel-heading"><div><h3>最近完成任务</h3><p>按完成日期排列</p></div></div><div className="recent-list">{recent.map(item=><div key={item.t.id}><CheckCircle2 size={15}/><span><b>{item.t.title}</b><small>{item.p.title} · {item.t.completedAt}</small></span></div>)}</div></section>}
     <section className="panel review-panel"><div className="panel-heading"><div><h3>写本周复盘</h3><p>每次保存都会生成独立记录 · 复盘随项目数据同步</p></div><span className="muted-label">本周从 {weekStartDate} 开始</span></div><div className="review-form"><label>关联项目（可选）<Select value={reviewForm.projectId} onChange={e=>setReviewForm({...reviewForm,projectId:e.target.value})}><option value="">不关联具体项目</option>{projects.map(project=><option key={project.id} value={project.id}>{project.title}</option>)}</Select></label><label>本周完成了什么<textarea rows={2} value={reviewForm.done} onChange={e=>setReviewForm({...reviewForm,done:e.target.value})} placeholder="列出已经完成的关键任务"/></label><label>哪些任务没有完成<textarea rows={2} value={reviewForm.unfinished} onChange={e=>setReviewForm({...reviewForm,unfinished:e.target.value})} placeholder="列出未完成的任务"/></label><label>未完成的原因<textarea rows={2} value={reviewForm.reasons} onChange={e=>setReviewForm({...reviewForm,reasons:e.target.value})} placeholder="分析阻碍和原因"/></label><label>下周准备完成什么<textarea rows={2} value={reviewForm.next} onChange={e=>setReviewForm({...reviewForm,next:e.target.value})} placeholder="制定下周重点"/></label><div className="review-form-actions"><button className="primary-btn" onClick={onSaveReview}><Check size={15}/> 保存本周复盘</button><button className="secondary-btn" onClick={onAutoSummary}>自动汇总本周</button><button className="secondary-btn" onClick={onOpenHistory}>查看历史</button></div></div></section>

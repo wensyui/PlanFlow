@@ -24,6 +24,18 @@ export interface Review {
   updatedAt?: string; copiedFrom?: string; projectId?: string; projectTitle?: string
 }
 
+export interface OverdueMark {
+  taskId: string
+  /** First time a client observed the task as overdue; not a reconstructed historical timestamp. */
+  firstOverdueAt: string
+  firstOverdueDate: string
+  projectId: string
+  stageId: string
+  taskTitle?: string
+  projectTitle?: string
+  stageTitle?: string
+}
+
 export const PLAN_META_PROJECT_ID = '__planflow_meta__'
 
 export interface TimeEntry {
@@ -131,5 +143,6 @@ export interface PlanMeta {
   tombstones?: Tombstone[]
   hourlySummaries?: HourlySummary[]
   checkinSummaries?: CheckinSummary[]
+  overdueMarks?: OverdueMark[]
   legacyReviewsMigrated?: boolean
 }

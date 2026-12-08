@@ -5,6 +5,7 @@ import { resolveActiveTimers } from './lib/timer'
 import { manualActualHours, timedHours, totalActualHours } from './lib/actualHours'
 import { filterTombstonedMeta, isTombstoned, mergeTombstones, pruneTombstones } from './lib/tombstones'
 import { mergeCheckinSummaryLists, mergeHourlySummaryLists } from './lib/summaries'
+import { mergeOverdueMarks } from './lib/overdue'
 
 export interface MergeConflict {
   id: string
@@ -46,6 +47,7 @@ function defaultMeta(): PlanMeta {
     tombstones: [],
     hourlySummaries: [],
     checkinSummaries: [],
+    overdueMarks: [],
   }
 }
 
@@ -167,6 +169,7 @@ function mergeMetaValue(base: PlanMeta | undefined, local: PlanMeta | undefined,
       : remoteMeta.pomodoroSettings[key]
     return result
   }, { ...baseMeta.pomodoroSettings })
+  const overdueMarks = mergeOverdueMarks(baseMeta.overdueMarks, localMeta.overdueMarks, remoteMeta.overdueMarks)
 
   const meta: PlanMeta = {
     schemaVersion: 1,
@@ -183,6 +186,7 @@ function mergeMetaValue(base: PlanMeta | undefined, local: PlanMeta | undefined,
     tombstones: pruneTombstones(tombstones),
     hourlySummaries: mergeHourlySummaryLists(baseMeta.hourlySummaries, localMeta.hourlySummaries, remoteMeta.hourlySummaries),
     checkinSummaries: mergeCheckinSummaryLists(baseMeta.checkinSummaries, localMeta.checkinSummaries, remoteMeta.checkinSummaries),
+    overdueMarks,
     ...(baseMeta.legacyReviewsMigrated || localMeta.legacyReviewsMigrated || remoteMeta.legacyReviewsMigrated ? { legacyReviewsMigrated: true } : {}),
   }
   return { meta: filterTombstonedMeta(meta), copies, timerConflicts: timerResolution.archived.length }

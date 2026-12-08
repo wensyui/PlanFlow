@@ -25,6 +25,9 @@ try {
     path.join(root, 'src', 'cloudDraft.ts'),
     path.join(root, 'src', 'lib', 'plan.ts'),
     path.join(root, 'src', 'lib', 'reviews.ts'),
+    path.join(root, 'src', 'lib', 'statsPeriod.ts'),
+    path.join(root, 'src', 'lib', 'statsMetrics.ts'),
+    path.join(root, 'src', 'lib', 'overdue.ts'),
     path.join(root, 'src', 'lib', 'meta.ts'),
     path.join(root, 'src', 'lib', 'checkin.ts'),
     path.join(root, 'src', 'lib', 'checklist.ts'),
@@ -86,6 +89,9 @@ try {
   const { projectDateError, stageDateError, validateProjectDateRanges } = require(path.join(outDir, 'lib', 'validation.js'))
   const { formatHours, manualActualHours, timedHours, totalActualHours } = require(path.join(outDir, 'lib', 'actualHours.js'))
   const { weekStartOf, weeklyReviewSummary } = require(path.join(outDir, 'lib', 'reviews.js'))
+  const { periodFor, shiftAnchor, previousPeriod, nextPeriod, recentPeriods } = require(path.join(outDir, 'lib', 'statsPeriod.js'))
+  const { computePeriodMetrics, comparePeriods } = require(path.join(outDir, 'lib', 'statsMetrics.js'))
+  const { countOverdueMarks, isDemoOnlyOverdueHistory, mergeImportedOverdueMarks, mergeOverdueMarks, mergeRestoredOverdueMarks, recordOverdueTasks, resetDemoKeepingHistory } = require(path.join(outDir, 'lib', 'overdue.js'))
   const { clearMetaTaskRefs, defaultPlanMeta, getPlanMeta, upsertPlanMeta, migrateLegacyReviews } = require(path.join(outDir, 'lib', 'meta.js'))
   const { analyzeProjects, analyzeLocalStorage, readStorageEstimate, describeStorageEntry, formatBytes, sizeLevel, utf8Bytes, SIZE_NOTICE_BYTES, SIZE_WARNING_BYTES, SIZE_DANGER_BYTES } = require(path.join(outDir, 'lib', 'storageStats.js'))
   const { applyCleanup, previewCleanup } = require(path.join(outDir, 'lib', 'dataCleanup.js'))
@@ -110,6 +116,19 @@ try {
   const time_entry_fixture = (id, project) => ({
     id, taskId: project.stages[0].tasks[0].id, projectId: project.id, stageId: project.stages[0].id,
     startedAt: '2026-01-10T10:00:00.000Z', endedAt: '2026-01-10T11:00:00.000Z', seconds: 3600,
+  })
+  const statsTask = (id, extra = {}) => ({
+    id, title: id, description: '', status: 'todo', priority: 'medium', startDate: '', dueDate: '',
+    estimatedHours: 0, completionCriteria: '', steps: [], cautions: [], subtasks: [], notes: [], resources: [], ...extra,
+  })
+  const statsProject = (id, tasks, extra = {}) => ({
+    id, title: id, description: '', category: '', color: '#6d75df', priority: 'medium', status: 'active',
+    startDate: '', endDate: '', stages: [{ id: `${id}-s`, title: '阶段', description: '', startDate: '', endDate: '', tasks }],
+    ...extra,
+  })
+  const statsMetrics = (overrides = {}) => ({
+    completedCount: 0, dueCount: 0, completedByEndCount: 0, completionDenominator: 0, completionRate: null,
+    plannedHours: 0, timerHours: 0, focusHours: 0, actualHours: 0, ...overrides,
   })
 
   const tests = [
@@ -240,6 +259,419 @@ try {
       assert.equal(weekStartOf('2026-11-30'), '2026-11-30')
       assert.equal(weekStartOf('2026-12-06'), '2026-11-30')
       assert.equal(weekStartOf('2026-12-07'), '2026-12-07')
+    }],
+    ['stats week periods use Monday and left-closed right-open boundaries', () => {
+      const week = periodFor('week', '2026-12-02', '2026-12-02')
+      assert.equal(week.kind, 'week')
+      assert.equal(week.start, '2026-11-30')
+      assert.equal(week.endExclusive, '2026-12-07')
+      assert.equal(week.days, 7)
+      assert.equal(week.label, '2026-11-30 ~ 2026-12-06')
+      assert.equal(week.isCurrent, true)
+      assert.equal(periodFor('week', '2026-12-06', '2026-12-06').start, '2026-11-30')
+      assert.equal(periodFor('week', '2026-12-07', '2026-12-07').start, '2026-12-07')
+      assert.equal(periodFor('week', '2026-11-30', '2026-12-06').isCurrent, true)
+      assert.equal(periodFor('week', '2026-11-30', '2026-12-07').isCurrent, false)
+    }],
+    ['stats month periods handle month, year and leap boundaries', () => {
+      const jan = periodFor('month', '2026-01-15', '2026-01-15')
+      assert.equal(jan.start, '2026-01-01')
+      assert.equal(jan.endExclusive, '2026-02-01')
+      assert.equal(jan.days, 31)
+      assert.equal(jan.label, '2026-01')
+      assert.equal(jan.isCurrent, true)
+      const dec = periodFor('month', '2026-12-31', '2026-12-31')
+      assert.equal(dec.start, '2026-12-01')
+      assert.equal(dec.endExclusive, '2027-01-01')
+      assert.equal(dec.days, 31)
+      const leap = periodFor('month', '2024-02-10', '2024-02-10')
+      assert.equal(leap.endExclusive, '2024-03-01')
+      assert.equal(leap.days, 29)
+      const common = periodFor('month', '2026-02-10', '2026-02-10')
+      assert.equal(common.endExclusive, '2026-03-01')
+      assert.equal(common.days, 28)
+      const weekAcrossYear = periodFor('week', '2026-12-31', '2026-12-31')
+      assert.equal(weekAcrossYear.start, '2026-12-28')
+      assert.equal(weekAcrossYear.endExclusive, '2027-01-04')
+      assert.equal(weekAcrossYear.days, 7)
+    }],
+    ['stats periods move by week and month', () => {
+      assert.equal(shiftAnchor('week', '2026-12-02', 1), '2026-12-07')
+      assert.equal(shiftAnchor('week', '2026-12-02', -1), '2026-11-23')
+      assert.equal(shiftAnchor('month', '2026-12-15', 1), '2027-01-01')
+      assert.equal(shiftAnchor('month', '2026-01-15', -1), '2025-12-01')
+      const week = periodFor('week', '2026-12-02', '2026-12-02')
+      const previous = previousPeriod(week, '2026-12-02')
+      assert.equal(previous.start, '2026-11-23')
+      assert.equal(previous.endExclusive, '2026-11-30')
+      const next = nextPeriod(week, '2026-12-02')
+      assert.equal(next.start, '2026-12-07')
+      assert.equal(next.endExclusive, '2026-12-14')
+    }],
+    ['stats recent periods end at the selected period', () => {
+      const weeks = recentPeriods('week', '2026-12-02', 3, '2026-12-02')
+      assert.deepEqual(weeks.map(period => period.start), ['2026-11-16', '2026-11-23', '2026-11-30'])
+      assert.equal(weeks[2].isCurrent, true)
+      const months = recentPeriods('month', '2026-12-15', 3, '2026-12-15')
+      assert.deepEqual(months.map(period => period.start), ['2026-10-01', '2026-11-01', '2026-12-01'])
+      assert.deepEqual(recentPeriods('week', '2026-12-02', 0, '2026-12-02'), [])
+      assert.deepEqual(recentPeriods('week', '2026-12-02', -2, '2026-12-02'), [])
+      assert.deepEqual(recentPeriods('week', '2026-12-02', Number.NaN, '2026-12-02'), [])
+    }],
+    ['stats periods safely fall back for invalid input', () => {
+      const fallback = periodFor('week', 'not-a-date', '2026-12-08')
+      assert.equal(fallback.start, '2026-12-07')
+      assert.equal(fallback.endExclusive, '2026-12-14')
+      assert.equal(fallback.days, 7)
+      const invalidKind = periodFor('quarter', '2026-12-02', '2026-12-02')
+      assert.equal(invalidKind.kind, 'week')
+      assert.equal(isDateString(shiftAnchor('week', 'bad', Number.NaN)), true)
+      assert.equal(isDateString(shiftAnchor('month', 'bad', Number.POSITIVE_INFINITY)), true)
+      const current = periodFor('week', 'bad', 'bad')
+      assert.equal(isDateString(current.start), true)
+      assert.equal(isDateString(current.endExclusive), true)
+      assert.ok(current.days > 0)
+      const recent = recentPeriods('month', 'bad', 2, 'bad')
+      assert.equal(recent.length, 2)
+      assert.ok(recent.every(period => isDateString(period.start) && isDateString(period.endExclusive)))
+    }],
+    ['stats metrics count completions and due-date completion rate within period', () => {
+      const period = periodFor('week', '2026-12-02', '2026-12-02')
+      const projects = [statsProject('project', [
+        statsTask('t1', { dueDate: '2026-12-02', completedAt: '2026-12-03', estimatedHours: 2 }),
+        statsTask('t2', { dueDate: '2026-12-06', completedAt: '2026-11-29', estimatedHours: 3 }),
+        statsTask('t3', { dueDate: '2026-12-07', completedAt: '2026-12-07', estimatedHours: 4 }),
+        statsTask('t4', { dueDate: '2026-12-01', completedAt: '2026-12-08', estimatedHours: 4 }),
+        statsTask('t5', { completedAt: '2026-12-04', estimatedHours: 1 }),
+      ])]
+      const metrics = computePeriodMetrics(projects, [], [], period)
+      assert.equal(metrics.completedCount, 2)
+      assert.equal(metrics.dueCount, 3)
+      assert.equal(metrics.completedByEndCount, 2)
+      assert.equal(metrics.completionDenominator, 3)
+      assert.equal(metrics.completionRate, 66.667)
+      assert.equal(metrics.plannedHours, 9)
+    }],
+    ['stats metrics total timer and focus hours by endedAt without manual or task totals', () => {
+      const period = periodFor('week', '2026-12-02', '2026-12-02')
+      const entries = [
+        { id: 'e1', endedAt: '2026-11-30T10:00:00', seconds: 3600 },
+        { id: 'e2', endedAt: '2026-12-07T00:00:00', seconds: 9999 },
+        { id: 'e3', endedAt: '2026-12-01T10:00:00', seconds: 1800 },
+        { id: 'e4', endedAt: 'bad', seconds: 9999 },
+        { id: 'e5', endedAt: '2026-12-02T10:00:00', seconds: 7200 },
+      ]
+      const focusSessions = [
+        { id: 'f1', mode: 'focus', endedAt: '2026-12-01T11:00:00', seconds: 1500, minutes: 25, completed: true },
+        { id: 'f2', mode: 'short', endedAt: '2026-12-02T11:00:00', seconds: 300, minutes: 5, completed: true },
+        { id: 'f3', mode: 'focus', endedAt: '2026-12-03T11:00:00', minutes: 25, completed: true },
+        { id: 'f4', mode: 'focus', endedAt: '2026-12-04T11:00:00', minutes: 25, completed: false },
+        { id: 'f5', mode: 'focus', endedAt: '2026-12-07T00:00:00', seconds: 9999, minutes: 25, completed: true },
+        { id: 'f6', mode: 'focus', endedAt: '2026-12-05T11:00:00', seconds: 0, minutes: 25, completed: true },
+      ]
+      const projects = [statsProject('project', [statsTask('t1', { actualHours: 100, manualActualHours: 50 })])]
+      const metrics = computePeriodMetrics(projects, entries, focusSessions, period)
+      assert.equal(metrics.timerHours, 3.5)
+      assert.equal(metrics.focusHours, 0.833)
+      assert.equal(metrics.actualHours, 4.333)
+    }],
+    ['stats metrics include archived projects but exclude system and template projects', () => {
+      const period = periodFor('week', '2026-12-02', '2026-12-02')
+      const archived = statsProject('archived', [
+        statsTask('archived-task', { dueDate: '2026-12-02', completedAt: '2026-12-02', estimatedHours: 2 }),
+      ], { status: 'archived' })
+      const system = statsProject('system', [
+        statsTask('system-task', { dueDate: '2026-12-02', completedAt: '2026-12-02', estimatedHours: 9 }),
+      ], { isSystem: true })
+      const template = statsProject('template', [
+        statsTask('template-task', { dueDate: '2026-12-02', completedAt: '2026-12-02', estimatedHours: 9 }),
+      ], { isTemplate: true })
+      const metrics = computePeriodMetrics([archived, system, template], [], [], period)
+      assert.equal(metrics.completedCount, 1)
+      assert.equal(metrics.dueCount, 1)
+      assert.equal(metrics.completedByEndCount, 1)
+      assert.equal(metrics.completionDenominator, 1)
+      assert.equal(metrics.completionRate, 100)
+      assert.equal(metrics.plannedHours, 2)
+    }],
+    ['stats completion rate uses completed tasks plus unfinished due tasks', () => {
+      const period = periodFor('week', '2026-12-02', '2026-12-02')
+      const metrics = computePeriodMetrics([statsProject('project', [
+        statsTask('completed-outside-due', { completedAt: '2026-12-02', dueDate: '2026-12-10' }),
+        statsTask('completed-inside-due', { completedAt: '2026-12-03', dueDate: '2026-12-04' }),
+        statsTask('due-incomplete', { dueDate: '2026-12-05' }),
+        statsTask('due-completed-late', { dueDate: '2026-12-06', completedAt: '2026-12-08' }),
+        statsTask('completed-before-period', { completedAt: '2026-11-29', dueDate: '2026-12-03' }),
+      ])], [], [], period)
+      assert.equal(metrics.completedCount, 2)
+      assert.equal(metrics.dueCount, 4)
+      assert.equal(metrics.completedByEndCount, 2)
+      assert.equal(metrics.completionDenominator, 4)
+      assert.equal(metrics.completionRate, 50)
+      assert.ok(metrics.completionRate > 0 && metrics.completionRate <= 100)
+    }],
+    ['stats completion rate handles boundaries and deduplicates task ids', () => {
+      const period = periodFor('week', '2026-12-02', '2026-12-02')
+      const boundary = computePeriodMetrics([statsProject('project', [
+        statsTask('completed-start', { completedAt: '2026-11-30' }),
+        statsTask('completed-end', { completedAt: '2026-12-07' }),
+        statsTask('due-start', { dueDate: '2026-11-30' }),
+        statsTask('due-end', { dueDate: '2026-12-07' }),
+      ])], [], [], period)
+      assert.equal(boundary.completedCount, 1)
+      assert.equal(boundary.dueCount, 1)
+      assert.equal(boundary.completionDenominator, 2)
+      assert.equal(boundary.completionRate, 50)
+
+      const duplicate = computePeriodMetrics([statsProject('project', [
+        statsTask('duplicate-id', { completedAt: '2026-12-02' }),
+        statsTask('duplicate-id', { dueDate: '2026-12-03' }),
+      ])], [], [], period)
+      assert.equal(duplicate.completedCount, 1)
+      assert.equal(duplicate.completionDenominator, 1)
+      assert.equal(duplicate.completionRate, 100)
+      assert.ok(duplicate.completionRate <= 100)
+    }],
+    ['stats completion rate is null when the denominator is zero', () => {
+      const period = periodFor('week', '2026-12-02', '2026-12-02')
+      const metrics = computePeriodMetrics([statsProject('project', [
+        statsTask('completed-before-period', { completedAt: '2026-11-29', dueDate: '2026-12-03' }),
+      ])], [], [], period)
+      assert.equal(metrics.completedCount, 0)
+      assert.equal(metrics.dueCount, 1)
+      assert.equal(metrics.completedByEndCount, 1)
+      assert.equal(metrics.completionDenominator, 0)
+      assert.equal(metrics.completionRate, null)
+    }],
+    ['stats metrics return empty values for empty and invalid data', () => {
+      const period = periodFor('week', '2026-12-02', '2026-12-02')
+      assert.deepEqual(computePeriodMetrics([], [], [], period), statsMetrics())
+      const invalidTask = computePeriodMetrics([
+        statsProject('project', [statsTask('bad', { dueDate: 'bad', completedAt: 'bad', estimatedHours: Number.NaN })]),
+      ], [{ endedAt: 'bad', seconds: Number.NaN }], [{ mode: 'focus', endedAt: 'bad', seconds: Number.NaN }], period)
+      assert.deepEqual(invalidTask, statsMetrics())
+      assert.deepEqual(computePeriodMetrics([], [], [], {
+        kind: 'week', start: 'bad', endExclusive: 'bad', label: '', days: 0, isCurrent: false,
+      }), statsMetrics())
+    }],
+    ['stats comparison computes deltas, percentage points and equal-length percentages', () => {
+      const currentPeriod = periodFor('week', '2026-11-23', '2026-12-08')
+      const previous = previousPeriod(currentPeriod, '2026-12-08')
+      const current = statsMetrics({ completedCount: 5, dueCount: 4, completedByEndCount: 2, completionRate: 50, plannedHours: 12, timerHours: 5, focusHours: 3, actualHours: 8 })
+      const prior = statsMetrics({ completedCount: 3, dueCount: 4, completedByEndCount: 1, completionRate: 25, plannedHours: 10, timerHours: 4, focusHours: 2, actualHours: 6 })
+      const comparison = comparePeriods(current, prior, currentPeriod, previous)
+      assert.equal(comparison.allowed, true)
+      assert.equal(comparison.equalLength, true)
+      assert.equal(comparison.currentInProgress, false)
+      assert.equal(comparison.metrics.completedCount.absolute, 2)
+      assert.equal(comparison.metrics.completedCount.percent, 66.667)
+      assert.equal(comparison.metrics.completionRate.absolute, 25)
+      assert.equal(comparison.metrics.completionRate.percent, null)
+      assert.equal(comparison.metrics.completionRate.unit, 'percentage-point')
+      assert.equal(comparison.metrics.plannedHours.absolute, 2)
+      assert.equal(comparison.metrics.plannedHours.percent, 20)
+      assert.equal(comparison.metrics.timerHours.absolute, 1)
+      assert.equal(comparison.metrics.timerHours.percent, 25)
+      assert.equal(comparison.metrics.focusHours.absolute, 1)
+      assert.equal(comparison.metrics.focusHours.percent, 50)
+      assert.equal(comparison.metrics.actualHours.absolute, 2)
+      assert.equal(comparison.metrics.actualHours.percent, 33.333)
+    }],
+    ['stats comparison skips in-progress, unequal months, zero baselines and null rates', () => {
+      const current = statsMetrics({ completedCount: 5, dueCount: 4, completedByEndCount: 2, completionRate: 50, plannedHours: 12, timerHours: 5, focusHours: 3, actualHours: 8 })
+      const prior = statsMetrics({ completedCount: 3, dueCount: 4, completedByEndCount: 1, completionRate: 25, plannedHours: 10, timerHours: 4, focusHours: 2, actualHours: 6 })
+      const inProgressPeriod = periodFor('week', '2026-12-02', '2026-12-02')
+      const inProgress = comparePeriods(current, prior, inProgressPeriod, previousPeriod(inProgressPeriod, '2026-12-02'))
+      assert.equal(inProgress.allowed, false)
+      assert.equal(inProgress.currentInProgress, true)
+      assert.equal(inProgress.metrics.completedCount.current, 5)
+      assert.equal(inProgress.metrics.completedCount.previous, 3)
+      assert.equal(inProgress.metrics.completedCount.absolute, null)
+      assert.equal(inProgress.metrics.completedCount.percent, null)
+
+      const february = periodFor('month', '2026-02-15', '2026-03-01')
+      const january = previousPeriod(february, '2026-03-01')
+      const unequal = comparePeriods(current, prior, february, january)
+      assert.equal(unequal.allowed, true)
+      assert.equal(unequal.equalLength, false)
+      assert.equal(unequal.metrics.plannedHours.absolute, 2)
+      assert.equal(unequal.metrics.plannedHours.percent, null)
+
+      const historical = periodFor('week', '2026-11-23', '2026-12-08')
+      const zeroBase = comparePeriods(current, statsMetrics({ completedCount: 0 }), historical, previousPeriod(historical, '2026-12-08'))
+      assert.equal(zeroBase.metrics.completedCount.absolute, 5)
+      assert.equal(zeroBase.metrics.completedCount.percent, null)
+
+      const nullRates = comparePeriods(statsMetrics(), statsMetrics(), historical, previousPeriod(historical, '2026-12-08'))
+      assert.equal(nullRates.metrics.completionRate.absolute, null)
+      assert.equal(nullRates.metrics.completionRate.percent, null)
+    }],
+    ['overdue marks record first detection and survive later task changes', () => {
+      const today = '2026-12-08'
+      const now = '2026-12-08T10:00:00.000Z'
+      const active = statsProject('active', [
+        statsTask('overdue-active', { dueDate: '2026-12-01' }),
+        statsTask('due-today', { dueDate: '2026-12-08' }),
+        statsTask('future', { dueDate: '2026-12-09' }),
+        statsTask('no-date'),
+        statsTask('done-overdue', { dueDate: '2026-12-01', status: 'done' }),
+      ])
+      const archived = statsProject('archived', [
+        statsTask('overdue-archived', { dueDate: '2026-12-02' }),
+      ], { status: 'archived' })
+      const system = statsProject('system', [
+        statsTask('overdue-system', { dueDate: '2026-12-01' }),
+      ], { isSystem: true })
+      const template = statsProject('template', [
+        statsTask('overdue-template', { dueDate: '2026-12-01' }),
+      ], { isTemplate: true })
+
+      const recorded = recordOverdueTasks([active, archived, system, template], today, now)
+      const marks = getPlanMeta(recorded).overdueMarks
+      assert.deepEqual(marks.map(mark => mark.taskId).sort(), ['overdue-active', 'overdue-archived'])
+      assert.equal(countOverdueMarks(marks), 2)
+      assert.equal(marks[0].firstOverdueAt, now)
+      assert.equal(marks[0].firstOverdueDate, today)
+
+      const again = recordOverdueTasks(recorded, today, now)
+      assert.deepEqual(getPlanMeta(again).overdueMarks, marks)
+
+      const completed = recorded.map(project => project.id !== 'active' ? project : {
+        ...project,
+        stages: project.stages.map(stage => ({
+          ...stage,
+          tasks: stage.tasks.map(task => task.id === 'overdue-active'
+            ? { ...task, status: 'done', completedAt: today }
+            : task),
+        })),
+      })
+      assert.deepEqual(getPlanMeta(recordOverdueTasks(completed, today, now)).overdueMarks, marks)
+
+      const movedDueDate = recorded.map(project => project.id !== 'active' ? project : {
+        ...project,
+        stages: project.stages.map(stage => ({
+          ...stage,
+          tasks: stage.tasks.map(task => task.id === 'overdue-active'
+            ? { ...task, dueDate: '2027-01-01' }
+            : task),
+        })),
+      })
+      assert.deepEqual(getPlanMeta(recordOverdueTasks(movedDueDate, today, now)).overdueMarks, marks)
+
+      const deleted = recordOverdueTasks(recorded.filter(project => project.id !== 'active'), today, now)
+      assert.deepEqual(getPlanMeta(deleted).overdueMarks, marks)
+    }],
+    ['overdue marks merge by task id and survive import and demo reset', () => {
+      const mark = (taskId, firstOverdueAt, title = taskId) => ({
+        taskId,
+        firstOverdueAt,
+        firstOverdueDate: firstOverdueAt.slice(0, 10),
+        projectId: 'project',
+        stageId: 'stage',
+        taskTitle: title,
+      })
+      const merged = mergeOverdueMarks(
+        [mark('a', '2026-12-08T10:00:00.000Z', 'late'), mark('b', '2026-12-08T11:00:00.000Z')],
+        [mark('a', '2026-12-07T10:00:00.000Z', 'early'), mark('c', '2026-12-06T10:00:00.000Z')],
+      )
+      assert.deepEqual(merged.map(item => item.taskId), ['c', 'a', 'b'])
+      assert.equal(merged.find(item => item.taskId === 'a').firstOverdueAt, '2026-12-07T10:00:00.000Z')
+      assert.equal(countOverdueMarks(merged), 3)
+
+      const current = upsertPlanMeta([statsProject('current', [])], {
+        ...defaultPlanMeta(),
+        overdueMarks: [mark('a', '2026-12-07T10:00:00.000Z', 'current')],
+      })
+      const imported = upsertPlanMeta([statsProject('imported', [])], {
+        ...defaultPlanMeta(),
+        overdueMarks: [mark('a', '2026-12-08T10:00:00.000Z', 'late'), mark('b', '2026-12-08T11:00:00.000Z')],
+      })
+      const importedMerged = mergeImportedOverdueMarks(current, imported)
+      const importedMarks = getPlanMeta(importedMerged).overdueMarks
+      assert.deepEqual(importedMarks.map(item => item.taskId), ['a', 'b'])
+      assert.equal(importedMarks[0].firstOverdueAt, '2026-12-07T10:00:00.000Z')
+
+      const reset = resetDemoKeepingHistory(current, demo())
+      const resetMarks = getPlanMeta(reset).overdueMarks
+      assert.deepEqual(resetMarks.map(item => item.taskId), ['a'])
+      assert.equal(getPlanMeta(reset).reviews.length, 0)
+
+      const restored = upsertPlanMeta([statsProject('restored', [])], {
+        ...defaultPlanMeta(),
+        overdueMarks: [mark('a', '2026-12-08T10:00:00.000Z', 'late'), mark('b', '2026-12-08T11:00:00.000Z')],
+      })
+      const restoredMerged = mergeRestoredOverdueMarks(current, restored)
+      assert.equal(restoredMerged.some(project => project.id === 'restored'), true)
+      assert.equal(restoredMerged.some(project => project.id === 'current'), false)
+      const restoredMarks = getPlanMeta(restoredMerged).overdueMarks
+      assert.deepEqual(restoredMarks.map(item => item.taskId), ['a', 'b'])
+      assert.equal(restoredMarks[0].firstOverdueAt, '2026-12-07T10:00:00.000Z')
+
+      const legacyRestored = mergeRestoredOverdueMarks(current, [statsProject('legacy-restored', [])])
+      assert.deepEqual(getPlanMeta(legacyRestored).overdueMarks.map(item => item.taskId), ['a'])
+    }],
+    ['auto overdue history on untouched demo data keeps it pristine', () => {
+      const demoWithMarks = recordOverdueTasks(demo(), '2026-12-08', '2026-12-08T10:00:00.000Z')
+      assert.ok(getPlanMeta(demoWithMarks).overdueMarks.length > 0)
+      assert.equal(isDemoOnlyOverdueHistory(demoWithMarks), true)
+
+      const edited = demoWithMarks.map(project => project.id !== 'demo-thesis' ? project : {
+        ...project,
+        stages: project.stages.map((stage, index) => index !== 0 ? stage : {
+          ...stage,
+          tasks: stage.tasks.map((task, taskIndex) => taskIndex !== 0 ? task : { ...task, title: '用户改过的标题' }),
+        }),
+      })
+      assert.equal(isDemoOnlyOverdueHistory(edited), false)
+
+      const withUserProject = [...demoWithMarks, statsProject('user-project', [])]
+      assert.equal(isDemoOnlyOverdueHistory(withUserProject), false)
+
+      const withTemplate = [...demoWithMarks, statsProject('template-project', [], { isTemplate: true })]
+      assert.equal(isDemoOnlyOverdueHistory(withTemplate), false)
+
+      const withReview = upsertPlanMeta(demoWithMarks, {
+        ...getPlanMeta(demoWithMarks),
+        reviews: [{ id: 'r1', weekStart: '2026-12-07', done: 'done', unfinished: '', reasons: '', next: '', createdAt: '2026-12-08T00:00:00.000Z' }],
+      })
+      assert.equal(isDemoOnlyOverdueHistory(withReview), false)
+    }],
+    ['overdue marks normalize legacy data and merge cloud documents without duplicates', () => {
+      const mark = (taskId, firstOverdueAt) => ({
+        taskId,
+        firstOverdueAt,
+        firstOverdueDate: firstOverdueAt.slice(0, 10),
+        projectId: 'project',
+        stageId: 'stage',
+      })
+      const oldMeta = { ...defaultPlanMeta() }
+      delete oldMeta.overdueMarks
+      const oldProjects = normalizeProjects([metaProject(oldMeta)]).projects
+      assert.deepEqual(getPlanMeta(oldProjects).overdueMarks, [])
+
+      const duplicateMeta = {
+        ...defaultPlanMeta(),
+        overdueMarks: [
+          mark('a', '2026-12-08T10:00:00.000Z'),
+          mark('a', '2026-12-07T10:00:00.000Z'),
+          mark('b', '2026-12-06T10:00:00.000Z'),
+        ],
+      }
+      const normalized = normalizeProjects([metaProject(duplicateMeta)])
+      const normalizedMarks = getPlanMeta(normalized.projects).overdueMarks
+      assert.deepEqual(normalizedMarks.map(item => item.taskId), ['b', 'a'])
+      assert.equal(normalizedMarks[1].firstOverdueAt, '2026-12-07T10:00:00.000Z')
+
+      const base = upsertPlanMeta([], { ...defaultPlanMeta(), overdueMarks: [mark('a', '2026-12-07T10:00:00.000Z')] })
+      const local = upsertPlanMeta([], {
+        ...defaultPlanMeta(),
+        overdueMarks: [mark('a', '2026-12-08T10:00:00.000Z'), mark('b', '2026-12-08T11:00:00.000Z')],
+      })
+      const remote = upsertPlanMeta([], { ...defaultPlanMeta(), overdueMarks: [mark('c', '2026-12-06T10:00:00.000Z')] })
+      const cloudMerged = mergeProjectDocuments(base, local, remote, () => 'overdue-copy')
+      const cloudMarks = getPlanMeta(cloudMerged.merged).overdueMarks
+      assert.deepEqual(cloudMarks.map(item => item.taskId), ['c', 'a', 'b'])
+      assert.equal(cloudMarks[1].firstOverdueAt, '2026-12-07T10:00:00.000Z')
     }],
     ['planned start/end normalize and reject invalid datetimes', () => {
       const input = demo()
@@ -491,10 +923,11 @@ try {
     ['deleting a task clears its active timer and pomodoro but keeps history', () => {
       const activeTimer = { projectId: 'p1', stageId: 's1', taskId: 't1', startedAt: '2026-12-03T08:00:00.000Z', runningSince: '2026-12-03T08:00:00.000Z', accumulatedSeconds: 0 }
       const activePomodoro = { mode: 'focus', taskId: 't1', startedAt: '2026-12-03T08:00:00.000Z', endsAt: null, remainingSeconds: 600, deviceId: 'd1' }
-      const meta = { ...defaultPlanMeta(), activeTimer, activePomodoro, timeEntries: [{ id: 'e1', projectId: 'p1', stageId: 's1', taskId: 't1', startedAt: '2026-12-03T07:00:00.000Z', endedAt: '2026-12-03T07:30:00.000Z', seconds: 1800 }], focusSessions: [{ id: 'f1', taskId: 't1', projectId: 'p1', stageId: 's1', mode: 'focus', startedAt: '2026-12-03T08:00:00.000Z', endedAt: '2026-12-03T08:25:00.000Z', minutes: 25, seconds: 1500, creditedSeconds: 1500, completed: true, taskTitle: '历史任务' }] }
+      const meta = { ...defaultPlanMeta(), activeTimer, activePomodoro, overdueMarks: [{ taskId: 't1', firstOverdueAt: '2026-12-02T00:00:00.000Z', firstOverdueDate: '2026-12-02', projectId: 'p1', stageId: 's1' }], timeEntries: [{ id: 'e1', projectId: 'p1', stageId: 's1', taskId: 't1', startedAt: '2026-12-03T07:00:00.000Z', endedAt: '2026-12-03T07:30:00.000Z', seconds: 1800 }], focusSessions: [{ id: 'f1', taskId: 't1', projectId: 'p1', stageId: 's1', mode: 'focus', startedAt: '2026-12-03T08:00:00.000Z', endedAt: '2026-12-03T08:25:00.000Z', minutes: 25, seconds: 1500, creditedSeconds: 1500, completed: true, taskTitle: '历史任务' }] }
       const cleared = clearMetaTaskRefs(meta, new Set(['t1']))
       assert.equal(cleared.activeTimer, null)
       assert.equal(cleared.activePomodoro, null)
+      assert.deepEqual(cleared.overdueMarks.map(mark => mark.taskId), ['t1'])
       assert.equal(cleared.timeEntries[0].id, 'e1')
       assert.equal(cleared.focusSessions.length, 1)
       assert.equal(cleared.focusSessions[0].taskId, undefined)
