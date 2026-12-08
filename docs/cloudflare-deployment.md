@@ -2,7 +2,7 @@
 
 本文只描述部署步骤，不包含任何真实密钥。所有命令由项目维护者在本地执行。
 
-> 当前状态（2026-12-07）：已知生产地址 `https://planflow-c6a.pages.dev`。P0-2/P0-3 代码和 Phase 28/29 测试已完成本地提交；P1-1 Web Push 客户端、Pages Functions、SQL 草案和测试是未提交工作区修改；Cloudflare Pages 对 `99e69ca` 的检查记录为 `success`，但**这些修改尚未 push/部署，不能写成生产已验证**。未打开控制台或生产页面核对实际运行提交，线上内容以人工核验为准。本轮完成 P0 收口与 P1-1 客户端/服务端代码和 SQL 草案，未配置 VAPID、未执行 SQL、未 push/部署、未修改 Supabase。
+> 当前状态（2026-12-08）：已知生产地址 `https://planflow-c6a.pages.dev`。P0-2/P0-3、P1-1 客户端/Pages Functions/Web Crypto/订阅/状态/退订/SQL 迁移和 Mock 已在本地提交；当前分支 `preview/p1-1-web-push`，收尾提交 `2258861`，远程分支仍为 `bb824a7`（未 push）。P1-1 Preview 已配置 VAPID、执行 migration、部署并完成桌面端订阅/通知验证；Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 Push Service/FCM 注册失败，不泛化到所有 Android；Cron/Secret 尚无完整、可复核的真实定时推送验收。Preview-only 测试通知 UI/路由已移除。Production 未部署、未验收。
 
 ## 0. 当前部署状态与风险
 
@@ -10,11 +10,11 @@
 |---|---|
 | 生产地址 | `https://planflow-c6a.pages.dev` |
 | 线上提交 | **待核实**。Cloudflare Pages 对 `99e69ca` 的检查记录为 `success`，但未核对生产页面实际运行提交 |
-| 本地 HEAD | 本地 P0 提交（见 `git log`）；未 push |
-| 本地与远端 | 本地领先 `origin/main`；改动不在远端 |
-| 工作区 | P0-2/P0-3 源码/测试和 Phase 28/29 测试已本地提交；P1-1 Web Push 客户端、Pages Functions、SQL 草案和测试未提交；均未 push/部署 |
+| 本地 HEAD | `preview/p1-1-web-push` 的 P1-1 代码收尾提交 `2258861`，文档收尾紧随其后；未 push |
+| 本地与远端 | 本地预览分支领先 `origin/preview/p1-1-web-push`（远程仍为 `bb824a7`）；本地 `main` 领先 `origin/main`；均未 push |
+| 工作区 | P0-2/P0-3、P1-1 客户端/服务端/诊断修复已提交；Preview-only 测试通知 UI/API/路由已移除；`.claude/`、`.wrangler/`、截图、workspace-status、P2 SQL、`wrangler.push-cron.preview.toml` 未跟踪 |
 | 自动部署 | 若 Pages 连接 `main`，push 会触发生产部署；不希望立即上线时应先推临时分支或关闭自动部署 |
-| 本轮操作 | P0 收口 + P1-1 客户端/服务端代码：unit 78、Phase 28 13、Phase 29 8、Phase 30 4、server 16 通过；本地构建 798.43KB JS；VAPID/SQL/部署未授权，未 push/部署/修改 Supabase |
+| 本轮操作 | P1-1 收尾：Commit A 诊断修复、移除测试通知、文档更新；unit 78、Phase 28 13、Phase 29 8、Phase 30 4、server 18 通过；构建 799.37KB JS；未 push/部署/执行 SQL/真实 Supabase |
 
 ## 1. 部署前检查
 
@@ -28,7 +28,7 @@ ls dist
 确认：
 
 - 构建成功，产物在 `dist/`。
-- 当前主 JS 798.43KB（未拆包），CSS 146.08KB；Vite 可能给出大于 500KB 的提示，这是当前已知状态，不是构建失败。
+- 当前主 JS 799.37KB（未拆包），CSS 146.08KB；Vite 可能给出大于 500KB 的提示，这是当前已知状态，不是构建失败。
 - `VITE_SUPABASE_URL` 和公开的 publishable/anon 公钥已准备；推荐变量名 `VITE_SUPABASE_PUBLISHABLE_KEY`，代码同时兼容 `VITE_SUPABASE_ANON_KEY`，不要混填不同值。
 - `.env`、`.env.*`、私钥文件均被 `.gitignore` 忽略；不要提交 `tests/e2e/.a-backups/`、`.c-backups/`、`.d-backups/`。
 - 前端只允许使用 anon/public key，绝不能放入 `service_role` 或数据库密码。
@@ -105,18 +105,19 @@ git push -u origin main
 6. 在 Supabase Auth 中把该地址补进 Site URL 和 Redirect URLs。
 7. 自定义域名可选；绑定后同步更新 Supabase Auth 地址。
 
-### 4.1 P1-1 Web Push Functions/Cron（未配置）
+### 4.1 P1-1 Web Push Functions/Cron（Preview 已验证，Cron 未完整验收）
 
-- `functions/api/push/subscriptions.ts`、`status.ts`、`dispatch.ts` 由 Cloudflare Pages Functions 自动构建；`workers/push-cron.ts` 是独立 Cron Trigger Worker 入口；本轮均未部署。
-- Pages Functions 没有原生 `scheduled` 入口；Cron 需要单独配置 Cloudflare Cron Trigger Worker、外部定时任务或 GitHub Actions，携带 `x-planflow-cron-secret` 调用 `/api/push/dispatch`。该调度和生产 Secret 本轮未配置。
+- `functions/api/push/subscriptions.ts`、`status.ts`、`dispatch.ts` 由 Cloudflare Pages Functions 自动构建；`workers/push-cron.ts` 是独立 Cron Trigger Worker 入口。Preview 已部署并完成桌面端订阅/通知验证；Production 未部署、未验收。
+- Pages Functions 没有原生 `scheduled` 入口；Cron 需要单独配置 Cloudflare Cron Trigger Worker、外部定时任务或 GitHub Actions，携带 `x-planflow-cron-secret` 调用 `/api/push/dispatch`。Cron/Secret 尚无完整、可复核的真实定时推送验收；此前出现过 `invalid_cron_secret`，不能写成已通过。
 - Secrets：`SUPABASE_SERVICE_ROLE_KEY`、`VAPID_PRIVATE_KEY_JWK`、`PUSH_CRON_SECRET` 只能放 Pages/Worker Secret；`VAPID_SUBJECT`、`PUSH_REMINDER_HOUR` 可按环境配置；前端只使用 `VITE_VAPID_PUBLIC_KEY`。
-- 上线前必须先执行并验证 `supabase/migrations/20261207_p1_web_push.sql`，保留回滚 SQL；本轮未执行 SQL/DDL。
+- `supabase/migrations/20261207_p1_web_push.sql` 已在当前 Supabase 项目执行并验证，保留回滚脚本；不要重复执行。Production Functions/Cron 未验收。
 - Functions 的 Supabase 配置接受 `SUPABASE_URL` / `SUPABASE_ANON_KEY`，也兼容 `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY`；dispatch 额外必须有 `SUPABASE_SERVICE_ROLE_KEY`。仅配置四个 Web Push 变量时，订阅鉴权可能缺少 URL/anon，dispatch 一定会因缺少 service role 返回 503。
 - `/api/push/dispatch` 只接受 Cron Secret；不要把它暴露给浏览器，也不要使用 anon key 调用发送端。
+- Preview-only 的测试通知 UI、`/api/push/test`、`PUSH_TEST_ENABLED`/`CF_PAGES_BRANCH` 专用类型、`getOwnSubscriptionByEndpoint` 和测试路由用例已移除，不进入 P1-2；已部署 Preview 的旧测试路由需下次部署才会消失。
 
 ## 5. 部署后验收
 
-> 以下清单是部署后必须人工完成的项目；本轮只做 P0 收口和 P1-1 客户端核查，未执行部署后验收，不能视为已通过。
+> 以下清单是部署后必须人工完成的项目；P1-1 已在 Preview 完成桌面端订阅/通知验证，但 Android 一加 Ace 5 Pro 的 Chrome/Edge 受系统 Push Service/FCM 限制，Cron 和 Production 未验收，不能视为生产已通过。
 
 - [ ] 生产页面实际运行提交与构建产物核对（当前只记录 Cloudflare Pages 对 `99e69ca` 的检查为 `success`，未核对页面内容）。
 - [ ] 首页能加载，刷新 `/#/...` 或任意路径不出现 404；`_redirects` 生效。
@@ -149,7 +150,7 @@ Cloudflare Pages 在中国大陆的可用性和速度不稳定，不能仅凭海
 - Supabase 数据结构变更必须先备份；本项目当前不为部署新增 SQL。
 - 回滚前先导出用户数据 JSON，避免前端版本与数据结构不匹配。
 
-## 8. 当前功能与验收边界（2026-12-07）
+## 8. 当前功能与验收边界（2026-12-08）
 
 - 已实现：项目/阶段/任务/多级子任务、任务工作台、日历、每日计划、甘特图、四象限、复盘统计、打卡、计时/番茄钟、模板、搜索、JSON 导入/导出、归档/清理/恢复、响应式布局、PWA manifest/图标/预缓存/更新提示。
 - 已由用户实际走查（Android 一加 Ace 5 Pro，修复前基线）：PWA 主要交互、离线修改任务后恢复网络、日历、每日计划、项目看板及触屏拖动、双设备基础同步/断网恢复。P0-2/P0-3 修复后尚未真机复测，不能把这些记录当作修复后通过。
@@ -158,7 +159,7 @@ Cloudflare Pages 在中国大陆的可用性和速度不稳定，不能仅凭海
 - 已实现但待真实网络验收：P0-3 修复后的双设备 Realtime、迟到请求、断线重连、离线恢复、中国大陆多运营商网络。
 - P0-2/P0-3 代码已通过本地 Mock（Phase 28 13 项、Phase 29 8 项；unit 78 项；Phase 26 C8/Phase 27A realflow 使用本地固定备份运行通过），但本地提交尚未 push/部署；生产不能写成已验证。`phase14_desktop_restore.py` 的 reviews 1280px 断言在 HEAD 基线同样失败，属既有布局断言，不是 P0 回归。
 - 部分实现：站内提醒（未来 N 天窗口/分组、每日汇总通知未实现）、看板（项目看板及触屏拖动已有用户 Android 走查，更多机型/回归待补）、统计（趋势/周期对比未实现，P1-2）。
-- P1-1 Web Push 客户端、Pages Functions、Web Crypto 发送和 SQL 草案已在本地实现；VAPID/订阅表/RLS/Function/Cron 部署和真实推送待授权，PWA 真机待验收。
+- P1-1 Web Push 客户端、Pages Functions、Web Crypto 发送、订阅/状态/退订、SQL 迁移和 Mock 已实现并提交；Preview 已配置 VAPID、执行 migration、部署并完成桌面端订阅/通知验证。Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 Push Service/FCM 注册失败，不作为 PlanFlow 代码缺陷，也不能泛化到所有 Android；Cron/Secret 尚无完整、可复核的真实定时推送验收；Preview-only 测试通知入口已移除。
 - 未实现：P1-3 DeepSeek AI 助手、任务跨阶段移动、构建拆包。
 - 暂缓：账号恢复/密码重置由管理员通过 Supabase 管理端处理，不开放公开注册；不计入当前 P1。
 - 明确不做：任务附件/对象存储、任务模板、邮件/短信、多人协作、P2 Sidecar、P3 关系化。

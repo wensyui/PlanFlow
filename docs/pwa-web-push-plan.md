@@ -1,6 +1,6 @@
 # PWA Web Push 技术方案（P1-1）
 
-> 状态（2026-12-07）：**客户端、Cloudflare Pages Functions 和 SQL 草案已在本地实现，尚未授权配置或部署**。已完成设置页、订阅/退订、Service Worker `push`/`notificationclick`、深链、提醒候选、Web Crypto aes128gcm/VAPID 发送、订阅/状态/Cron 路由和 Mock 测试；VAPID 密钥、SQL/DDL 执行、生产/Preview 部署、真实 Push 和真机验收均未执行。
+> 状态（2026-12-08）：**P1-1 客户端、Cloudflare Pages Functions、Web Crypto 发送、订阅/状态/退订、SQL 迁移和 Mock 已实现并提交到 `preview/p1-1-web-push`（收尾提交 `2258861`）**。Preview 已配置 VAPID、执行 migration、部署，桌面端完成订阅和通知验证。Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 `pushManager.subscribe()` 报 `AbortError: Registration failed - push service error`；权限、SW、公钥和订阅状态正常，判断为该设备/浏览器系统的 Push Service/FCM 注册失败，不作为 PlanFlow 代码缺陷，也不能泛化到所有 Android。Cron/Secret 尚无完整、可复核的真实定时推送验收；Preview-only 测试通知入口及路由已移除，不进入 P1-2。
 
 ## 1. 目标
 
@@ -8,7 +8,7 @@
 
 ## 2. 当前已实现与未实现
 
-已实现（本轮，不依赖真实 Supabase）：
+已实现：
 
 - `src/lib/webPush.ts`：VAPID/订阅格式校验、订阅序列化、深链、提醒候选、通知 payload、去重 key。
 - `src/lib/pushApi.ts`：同源订阅/退订 API 客户端；JWT 只放 `Authorization`，不写日志。
@@ -18,16 +18,17 @@
 - `tests/unit.test.mjs`：订阅校验、深链、提醒候选、API 合约 Mock。
 - `tests/e2e/phase30_web_push.py`：本地深链、设置页和订阅/退订 API Mock。
 - `functions/_lib/`、`functions/api/push/`：JWT 验证、订阅/状态、Cron dispatch、Web Crypto 加密/VAPID、去重与失败处理；`workers/push-cron.ts`：独立 Cron Trigger Worker 入口。
-- `supabase/migrations/20261207_p1_web_push.sql` 和回滚草案：未执行。
-- `tests/server/push.test.mjs`：16 项服务端 Mock 测试。
+- `supabase/migrations/20261207_p1_web_push.sql` 和回滚脚本：已在当前 Supabase 项目执行并验证权限，不要重复执行。
+- `tests/server/push.test.mjs`：收尾后 18 项服务端 Mock 测试。
+- Preview-only 的测试通知 UI、`/api/push/test` 路由和专用 Store 方法已移除，不进入 P1-2 基线。
 
-未实现/待授权：
+未完成/待复核：
 
-- `push_subscriptions`、`push_deliveries` 的 SQL/RLS/索引执行（草案已写）；
-- VAPID 公私钥生成和 Secret 配置；
-- Cloudflare Pages Functions/Cron 的部署与生产路由；
-- 真实 Push 服务、真机、Android/iOS、中国网络和多设备验收；
-- 生产环境变量 `VITE_VAPID_PUBLIC_KEY` 的实际值。
+- Android 一加 Ace 5 Pro 的 Chrome/Edge 原生 Push Service/FCM 注册失败；Android Web Push 未验证；
+- iOS 16.4+ 已安装 PWA 真机未验收；
+- Cloudflare Cron/Secret 的完整、可复核真实定时推送验收；
+- 其他 Android 设备、中国网络、多设备真实推送；
+- Production 的 Functions/Cron 部署与验收（当前只在 Preview 验证）。
 
 ## 3. 架构与数据流
 
@@ -187,18 +188,19 @@ RLS：`auth.uid() = user_id` 的 select/insert/update/delete 策略。客户端�
 
 - 单元：VAPID/endpoint/订阅格式；深链编码与解析；提醒候选（overdue/due-today/important/归档/完成）；通知 payload；API 请求头/错误/缺 token。
 - Phase 30：4/4 通过；深链打开任务并清理 query；未知任务不打开数据；设置页登录要求；订阅/退订 API Mock。
-- 服务端：`tests/server/push.test.mjs` 16/16 通过；加密/VAPID/JWT/订阅隔离/多设备/Cron 去重/时区/410/退避。
+- 服务端：`tests/server/push.test.mjs` 18/18 通过；加密/VAPID/JWT/订阅隔离/多设备/Cron 去重/时区/410/退避/诊断脱敏。
 - 既有 PWA：`phase16_pwa.py` 生产预览预缓存/更新；`phase28/29` 的账号切换/同步回归。
+- Preview：桌面端订阅和通知验证通过；Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 Push Service/FCM 注册失败，未通过。
 
-仍需授权后测试：
+仍需授权/真实环境测试：
 
-- 真实 Supabase Auth JWT → 订阅 API → RLS；
-- 真实 Push Service（Android Chrome、iOS 16.4+ 已安装 PWA）；
+- 真实 Supabase Auth JWT → 订阅 API → RLS（当前代码/Mock 已覆盖，未重新执行真实测试）；
+- 真实 Push Service：桌面 Preview 已验证；Android 该设备受系统 Push Service/FCM 限制；iOS 16.4+ 已安装 PWA 未验收；
 - 多设备、多标签、账号切换、410/失效、权限拒绝、断网/恢复；
-- Cloudflare Cron 时区/去重/退避/额度；
+- Cloudflare Cron 的部署、Secret、时区/去重/退避/额度；
 - 中国网络和推送通道可用性单独记录。
 
-## 8.1 服务端环境变量（本轮未读取/修改）
+## 8.1 服务端环境变量（不在前端暴露）
 
 | 变量 | 位置 | 说明 |
 |---|---|---|
@@ -210,24 +212,35 @@ RLS：`auth.uid() = user_id` 的 select/insert/update/delete 策略。客户端�
 | `PUSH_CRON_SECRET` | Cloudflare Secret + Cron Worker Secret | 保护 `/api/push/dispatch`；两个运行环境使用同一值 |
 | `PUSH_REMINDER_HOUR` | Pages Functions env（可选） | 本地提醒小时，默认 9 |
 
-前端只使用公开的 `VITE_VAPID_PUBLIC_KEY`。本轮未读取、打印或修改这些真实值；Preview 配置需在部署验收时核对名称、格式和公私钥配对。
+前端只使用公开的 `VITE_VAPID_PUBLIC_KEY`。Preview 已配置并验证；Production 未部署/未验收。不要把私钥、service role 或 Cron Secret 写入前端变量或仓库。
 
-## 9. 待授权的实施步骤
+## 9. 实施状态（2026-12-08）
 
-1. 生成 VAPID 公私钥；私钥只写入 Cloudflare Secret，公钥写入 Pages 环境变量。
-2. 评审并执行 `push_subscriptions`/`push_deliveries` SQL、索引、RLS、清理策略；先备份，提供回滚 SQL。
-3. 实现并本地 Mock Cloudflare Pages Function：JWT 校验、订阅 upsert/delete/status、Cron 发送、410 清理、去重。
-4. 本地 Mock 通过后再部署 Preview；不直接推送生产。
-5. 配置 Pages 环境变量和 Supabase redirect/URL；验证 CORS/认证/限流。
-6. Android 一加 Ace 5 Pro 真机：授权、后台/关闭页面、点击深链、多设备、退订、账号切换、权限拒绝。
-7. 记录中国网络结果；不以桌面 Chrome 通过代替移动真机。
+已完成：
+
+1. 生成 VAPID 公私钥；私钥只写入 Cloudflare Secret，公钥写入 Preview 前端变量。
+2. 执行 `push_subscriptions`/`push_deliveries` SQL、索引和 RLS，并验证权限；保留回滚脚本。
+3. 实现并 Mock Cloudflare Pages Functions：JWT 校验、订阅 upsert/delete/status、Cron 发送、410 清理、去重。
+4. 本地 Mock 通过后部署 Preview，未直接推送 Production。
+5. 配置 Preview 环境变量和 Supabase 相关地址；完成桌面端订阅/通知验证。
+
+待完成/待复核：
+
+6. Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 Push Service/FCM 注册失败；不继续修改 PlanFlow 订阅代码，其他 Android 设备另测。
+7. Cloudflare Cron/Secret 尚无完整、可复核的真实定时推送验收。
+8. iOS 16.4+ 已安装 PWA、其他 Android、中国网络和多设备真机未验收。
+9. Production Functions/Cron 未部署、未验收。
 
 ## 10. 验收标准
 
-- Android Chrome 和 iOS 16.4+ 已安装 PWA 能在用户授权后收到到期/逾期/重要任务通知；
+- 桌面 Preview 已在用户授权后完成订阅并收到通知；Android 一加 Ace 5 Pro 的 Chrome/Edge 因原生 Push Service/FCM 注册失败未通过，不能宣称 Android 已支持；iOS 16.4+ 已安装 PWA 未验收；
 - 点击通知进入正确任务，不打开其他账号数据；
 - 同一任务同一周期不重复；关闭开关后当前设备不再收到；
 - 410/失效订阅被清理，其他设备不受影响；
 - 权限拒绝、服务端 5xx、断网、Cron 重跑均有明确降级；
 - 站内提醒、同步、离线草稿、CAS、账号隔离不回归；
 - VAPID 私钥、service role、JWT 不出现在 bundle、日志或仓库。
+
+## 11. P1-2 基线
+
+P1-2 从清理后的 `preview/p1-1-web-push` 创建。保留正式 Push 订阅、退订、状态查询、Cron dispatch 代码和核心测试；Preview-only 测试通知 UI、`/api/push/test`、专用环境变量、专用 Store 方法和测试路由用例不进入 P1-2。P1-2 只开发统计趋势与周期对比，不依赖 PWA 或真实 Push。

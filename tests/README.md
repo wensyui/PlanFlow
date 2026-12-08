@@ -31,7 +31,7 @@ npx tsc -p tsconfig.functions.json
 node tests/server/push.test.mjs
 ```
 
-覆盖 Web Push aes128gcm 加密/解密、VAPID ES256、Supabase Auth JWT 缺失/伪造、VITE Supabase 环境别名、VAPID 公私钥不匹配、订阅跨账号隔离、endpoint 转移拒绝、多设备、Cron 去重/并发、410 清理、时区边界、失败退避、Cron Secret 和 Cron Worker。当前基线：**16/16 通过**（2026-12-07）；不连接真实 Supabase、不发送真实 Push。
+覆盖 Web Push aes128gcm 加密/解密、VAPID ES256、Supabase Auth JWT 缺失/伪造、VITE Supabase 环境别名、VAPID 公私钥不匹配、订阅跨账号隔离、endpoint 转移拒绝、多设备、Cron 去重/并发、410 清理、时区边界、失败退避、Cron Secret、Cron Worker、诊断脱敏和 fetch 绑定。当前基线：**18/18 通过**（2026-12-08）；不连接真实 Supabase、不发送真实 Push。
 
 ## 浏览器回归测试
 
@@ -87,12 +87,24 @@ python tests/e2e/ui_smoke.py
 
 > 备份依赖说明：`phase26_c8_restore_mock.py` 需要本地 `tests/e2e/.c-backups/` 中的固定 C v6 备份；`phase27a_realflow_mock.py` 需要固定 C v20 备份。这些目录被 `.gitignore` 忽略，干净 clone 不能直接运行这两个 Mock。真实执行器还依赖 `.a/.c/.d-backups/` 和已授权的测试账号；它们不是 CI 测试。缺少备份时必须停止，不能用猜测数据替代。
 
+## P1-1 收尾记录（2026-12-08）
+
+- Commit A `2258861`：绑定注入的 fetch、增加脱敏诊断（method/fetcherIsGlobal/errorMessage），并刷新 VAPID JWT 测试夹具；不包含测试通知路由。
+- 移除 Preview-only 测试通知：UI、`sendTestPush`、`/api/push/test`、`PUSH_TEST_ENABLED`/`CF_PAGES_BRANCH` 专用类型、`getOwnSubscriptionByEndpoint` 和测试路由用例；保留正式订阅、退订、状态查询、Cron dispatch 和核心测试。
+- `node tests/unit.test.mjs`：**78/78 通过**。
+- `node tests/server/push.test.mjs`：**18/18 通过**。
+- `python tests/e2e/phase30_web_push.py`：**4/4 通过**。
+- `npm run build` 通过；主 JS 799.37KB、CSS 146.08KB，Vite >500KB 提示为已知未拆包状态。
+- Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 `pushManager.subscribe()` 报 `AbortError: Registration failed - push service error`；权限、SW、公钥正常，判断为该设备/浏览器系统的 Push Service/FCM 注册失败，不作为 PlanFlow 代码缺陷，不泛化到所有 Android。
+- Cron/Secret 尚无完整、可复核的真实定时推送验收；真实 Supabase 测试未运行。
+- 本轮未 push、未合并 main、未部署、未执行 SQL/DDL、未连接真实 Supabase。
+
 ## P0 / P1-1 收口记录（2026-12-07）
 
 本轮不连接真实 Supabase，实跑结果：
 
 - `node tests/unit.test.mjs`：**78/78 通过**（含 P1-1 Web Push 3 组用例）。
-- `tests/server/push.test.mjs`：**16/16 通过**；覆盖加密/VAPID/JWT/订阅隔离/多设备/Cron 去重/时区/410/退避/Cron Worker。
+- `tests/server/push.test.mjs`：**16/16 通过**（2026-12-07 当时）；覆盖加密/VAPID/JWT/订阅隔离/多设备/Cron 去重/时区/410/退避/Cron Worker。
 - `phase28_startup_gate.py`：**13/13 通过**；覆盖离线 ACK、未同步草稿、无 session、首次登录、登出、账号切换、直接 A→B、本地来源选择、无 ACK 失败、手动重试、云端加载超时、Auth 超时/迟到返回、本地模式/首次使用。
 - `phase30_web_push.py`：**4/4 通过**；覆盖通知深链打开任务、未知任务安全降级、设置页登录要求、订阅 API 请求/退订 Mock。
 - `phase29_sync_reliability.py`：**8/8 通过**；覆盖 Realtime 异常重建、重复订阅防护、Token 刷新、跨账号重试预算重置、GET/RPC 超时、RPC 已提交但响应丢失、迟到响应隔离、快速任务状态切换、重试耗尽、账号切换。
@@ -100,8 +112,8 @@ python tests/e2e/ui_smoke.py
 - `phase8_p1.py` 的同步状态断言已从“精确等于已同步”改为“以已同步开头”，以兼容 P0-3 新增的“已同步 · 实时中断”后缀；业务断言未放宽。
 - 既有失败：`phase14_desktop_restore.py` 的 reviews 1280px 布局断言在 **HEAD `99e69ca` 基线同样失败**（clear 按钮 top 差 4.5px，超过 4px 容差），不是 P0-2/P0-3 回归；本轮未修改该 UI。
 - 未运行：真实 Supabase 执行器需单独授权，未运行。`phase26_c8_restore_mock.py`、`phase27a_realflow_mock.py` 已使用本地固定备份运行通过；干净 clone 仍不能直接运行。
-- 离线安全闸门 `real_supabase_guard_test.py` 通过；生产构建 798.43KB JS / 146.08KB CSS，Vite >500KB 提示为已知未拆包状态。
-- P0 已完成本地 commit；P1-1 Web Push 客户端/测试/文档尚未 commit；未 push/deploy。
+- 离线安全闸门 `real_supabase_guard_test.py` 通过；当时生产构建 798.43KB JS / 146.08KB CSS，Vite >500KB 提示为已知未拆包状态。
+- P0 已完成本地 commit；P1-1 已在 `preview/p1-1-web-push` 提交，2026-12-08 收尾 Commit A 为 `2258861`；测试通知功能已移除；未 push/deploy。
 
 真实设备记录见 [`docs/technical-roadmap.md`](../docs/technical-roadmap.md) 的 5.3.1：用户已完成 Android 一加 Ace 5 Pro PWA 主要交互、离线修改/恢复、日历/每日计划/项目看板及触屏拖动、双设备基础同步/断网恢复；这些属于修复前基线，P0-2/P0-3 修复后尚未真机复验。
 
@@ -182,7 +194,7 @@ python tests/e2e/real_phase27a.py --account C   # 已执行并通过；需单独
 - Mock `phase27a_debounce_mock.py` 验证 <500ms 合并为 1 次保存、>500ms 产生 2 次保存、CAS false/额外 RPC/版本 overshoot 拒绝，以及异常时输出事件与最后 C 行。
 - Mock `phase28_startup_gate.py` 使用本地 Mock Auth/REST，不连接真实 Supabase；覆盖云端离线重开 ACK、未同步草稿、无 session、首次登录、登出、账号切换（含同一 Auth 生命周期 A→B）、本地来源选择、无 ACK 云端失败、手动重试、云端加载超时、Auth 恢复超时/迟到返回以及本地模式/首次使用，并断言示例数据不会在启动门期间渲染、迟到请求不会覆盖当前账号数据。
 - Mock `phase29_sync_reliability.py` 使用本地 Mock Auth/REST/Realtime，不连接真实 Supabase；覆盖 Realtime 异常重建、重复订阅防护、Token 刷新、跨账号重试预算重置、GET/RPC 超时、RPC 已提交但响应丢失、迟到响应隔离、账号切换、快速连续任务状态切换、重试耗尽和手动恢复。
-- `phase30_web_push.py` 使用本地模式数据和 Playwright，不连接真实 Supabase/Push 服务；覆盖通知深链打开任务、未知任务安全降级、设置页登录要求。真实 VAPID、订阅 API、Service Worker 推送和真机通知需单独授权。
+- `phase30_web_push.py` 使用本地模式数据和 Playwright，不连接真实 Supabase/Push 服务；覆盖通知深链打开任务、未知任务安全降级、设置页登录要求。真实 VAPID、订阅 API、Service Worker 推送和真机通知不在该 Mock 范围；Preview 桌面端已验证，Android 一加 Ace 5 Pro 的 Chrome/Edge 受系统 Push Service/FCM 限制。
 
 ```bash
 python tests/e2e/real_supabase.py --account B [test ...]

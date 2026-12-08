@@ -1,19 +1,19 @@
 # PlanFlow 技术路线与后续实施计划
 
-- 日期：2026-12-07
-- 状态：**P0-1/P0-2/P0-3 已完成本轮代码/本地 Mock 核查，但完整产品需求仍未完成**。P0-2 离线启动门、P0-3 同步可靠性已通过本地 Mock 测试并完成本地提交，尚未 push/部署，生产内容与真实环境未验收；PWA 真机、双设备 Realtime、中国网络仍待真实证据。P1-1 Web Push 客户端、Pages Functions、Web Crypto 发送和 SQL 草案已实现；VAPID/订阅表/RLS/Function/Cron 和真实推送待授权。P1 最新顺序为 **Web Push → 统计趋势与周期对比 → DeepSeek AI 助手**；账号恢复/密码重置暂缓，由管理员通过 Supabase 管理端处理。P2 Sidecar 与 P3 关系化继续暂停。
+- 日期：2026-12-08
+- 状态：**P0-1/P0-2/P0-3 已完成本轮代码/本地 Mock 核查，但完整产品需求仍未完成**。P0-2 离线启动门、P0-3 同步可靠性已通过本地 Mock 测试并完成本地提交，尚未 push/部署，生产内容与真实环境未验收；PWA 真机、双设备 Realtime、中国网络仍待真实证据。P1-1 Web Push 客户端、Pages Functions、Web Crypto 发送、订阅/状态/退订、SQL 迁移和 Mock 已实现并提交到 `preview/p1-1-web-push`；Preview 已配置 VAPID、执行 migration、部署并完成桌面端订阅/通知验证。Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 Push Service/FCM 注册失败，不泛化到所有 Android；Cron/Secret 尚无完整、可复核的真实定时推送验收。P1 最新顺序为 **Web Push → 统计趋势与周期对比 → DeepSeek AI 助手**；账号恢复/密码重置暂缓，由管理员通过 Supabase 管理端处理。P2 Sidecar 与 P3 关系化继续暂停。
 - 产品定位：**个人单用户使用**，不以多人协作或大规模数据分析为目标
 - 当前架构：**保留 JSONB + Supabase**，不删除已有功能、数据结构或历史数据
 - AI 服务端：**Cloudflare Pages Functions 同域无服务器函数**；DeepSeek API Key 仅存 Cloudflare Secret
-- 当前部署：已知生产地址 `https://planflow-c6a.pages.dev`。截至 2026-12-07，P0-2/P0-3 代码和 Phase 28/29 测试已完成本地提交；P1-1 Web Push 客户端、Pages Functions、SQL 草案和测试是未提交工作区修改。两者都**尚未 push/部署，不能写成生产已验证**。Cloudflare Pages 对 `99e69ca` 的检查记录成功，但生产页面实际内容未核对。
-- 当前测试基线（2026-12-07）：`node tests/unit.test.mjs` 78 项通过；`phase28_startup_gate.py` 13 项、`phase29_sync_reliability.py` 8 项、`phase30_web_push.py` 4 项、服务端 `tests/server/push.test.mjs` 16 项通过；`phase26_c8_restore_mock.py`、`phase27a_realflow_mock.py` 使用本地固定备份运行通过；本地构建主 JS 798.43KB、CSS 146.08KB（未拆包）。P0 相关既有浏览器/Mock 回归已实跑；`phase14_desktop_restore.py` 的 reviews 1280px 断言在 HEAD 基线同样失败，属既有布局断言。真实 Supabase 测试按 `tests/README.md` 单独授权，不能视为已自动通过。
+- 当前部署：已知生产地址 `https://planflow-c6a.pages.dev`。截至 2026-12-08，当前分支为 `preview/p1-1-web-push`，P1-1 代码收尾提交 `2258861`，文档收尾紧随其后；远程 `origin/preview/p1-1-web-push` 仍为 `bb824a7`（未 push）。P0-2/P0-3、P1-1 客户端/服务端和诊断修复已在本地提交；本地 `main` 为 `e3594e1`，`origin/main` 仍为 `99e69ca`。P1-1 只在 Preview 验证，Production 未部署、未验收。
+- 当前测试基线（2026-12-08）：`node tests/unit.test.mjs` 78 项通过；`phase28_startup_gate.py` 13 项、`phase29_sync_reliability.py` 8 项、`phase30_web_push.py` 4 项、服务端 `tests/server/push.test.mjs` 18 项通过；`phase26_c8_restore_mock.py`、`phase27a_realflow_mock.py` 使用本地固定备份运行通过；本地构建主 JS 799.37KB、CSS 146.08KB（未拆包）。P0 相关既有浏览器/Mock 回归已实跑；`phase14_desktop_restore.py` 的 reviews 1280px 断言在 HEAD 基线同样失败，属既有布局断言。真实 Supabase 测试按 `tests/README.md` 单独授权，不能视为已自动通过。
 - 真机/验收记录说明：仓库内已有 Chromium 移动上下文、PWA 本地预览和部分移动端走查记录；用户已在 Android 一加 Ace 5 Pro 完成修复前走查，详见 5.3.1。`docs/mobile-ui-audit.md` 明确注明物理 iPhone/Android 安全区、系统手势和 iOS Safari 未完成。**仓库缺少完整真机报告不等于用户从未测试**；用户提供的真机记录应追加，不得覆盖或反向推断。
 - 关联文档：
   - [`docs/p2-sidecar-design.md`](p2-sidecar-design.md)（已标记 PAUSED）
   - [`docs/p2-sidecar-b-precheck.md`](p2-sidecar-b-precheck.md)（已标记 PAUSED）
   - [`docs/p2-sidecar-b0-runbook.md`](p2-sidecar-b0-runbook.md)（已标记 PAUSED）
   - [`docs/cloudflare-deployment.md`](cloudflare-deployment.md)
-  - [`docs/pwa-web-push-plan.md`](pwa-web-push-plan.md)（P1-1，客户端框架已实现；服务端待授权）
+  - [`docs/pwa-web-push-plan.md`](pwa-web-push-plan.md)（P1-1，客户端/服务端/SQL/Mock 已实现并提交；Preview 桌面端验证；Android 该设备受系统 Push 限制）
 
 ---
 
@@ -225,7 +225,7 @@ React SPA（Cloudflare Pages 同域）
 | `docs/p2-sidecar-b-precheck.md` | PAUSED | 只读参考；不代表已验证 |
 | `docs/p2-sidecar-b0-runbook.md` | PAUSED | 不得据此连接 staging |
 | `supabase/p2_sidecar_draft.sql` | PAUSED / Do not execute | 不在 migrations；不得执行 |
-| `docs/pwa-web-push-plan.md` | P1-1，客户端框架已实现；服务端待授权 | 与 P2 无关；不据此执行 SQL/部署 |
+| `docs/pwa-web-push-plan.md` | P1-1，客户端/服务端/SQL/Mock 已实现并提交；Preview 桌面端验证；Android 该设备受系统 Push 限制 | 与 P2 无关；不据此执行 SQL/部署 |
 
 ---
 
@@ -250,7 +250,7 @@ React SPA（Cloudflare Pages 同域）
 | 搜索与数据管理 | 已实现 | 全局搜索、JSON 导入/导出、备份提醒、存储体检、归档/清理/恢复 |
 | 账号与云同步 | 部分实现 | 管理员预建账号登录、Supabase RLS、JSONB 同步、CAS、草稿/ACK、离线恢复、冲突合并、Realtime 代码已实现；**密码重置/账号恢复暂缓，由管理员在 Supabase 管理端处理；双设备真实网络验收未完成** |
 | PWA | 部分实现 | manifest、PNG 图标、Service Worker 预缓存、更新提示已实现；仓库记录未形成完整真机验收报告，已有部分移动端/模拟记录保留 |
-| Web Push | 部分实现（P1-1） | 客户端、Pages Functions、Web Crypto 发送、SQL 草案和 Mock 已实现；VAPID、SQL/RLS 执行、Functions/Cron 部署和真实推送待授权 |
+| Web Push | 部分实现（P1-1） | 客户端、Pages Functions、Web Crypto 发送、订阅/状态/退订、SQL 迁移和 Mock 已实现并提交；Preview 已完成桌面端订阅/通知验证；Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 Push Service/FCM 注册失败；Cron/Secret 尚无完整、可复核验收 |
 | 统计趋势/周期对比 | 未实现（P1-2） | 现有完成率/工时/最近完成/复盘不等于趋势；需定义周期口径和历史数据限制 |
 | DeepSeek AI 助手 | 未实现（P1-3） | Cloudflare Pages Functions、Key Secret、结构化协议、命令层、预览确认、隐私/限额均未实现 |
 | 明确不做 | 已冻结 | 附件上传/对象存储、任务模板、邮件/短信、多人协作、P2 Sidecar、P3 关系化 |
@@ -259,7 +259,7 @@ React SPA（Cloudflare Pages 同域）
 
 | 项目 | 现状 | 影响 | 建议优先级 |
 |---|---|---|---|
-| 浏览器系统级推送（Web Push） | 客户端、Pages Functions、Web Crypto 发送、SQL 草案和 Mock 已实现；部署和真机验收未实现 | 关闭页面后的真实系统通知尚不可用 | **P1-1**；部署/真实推送待授权，依赖 PWA 真机安装/离线验收 |
+| 浏览器系统级推送（Web Push） | 客户端、Pages Functions、Web Crypto 发送、订阅/状态/退订、SQL 迁移和 Mock 已实现并提交；Preview 桌面端验证通过；Android 该设备受系统 Push Service/FCM 限制；Cron 未完整验收 | 桌面 Preview 可用；Android 一加 Ace 5 Pro 的 Chrome/Edge 不可用；关闭页面后的真实定时推送尚未完成完整验收 | **P1-1**；Android 限制按具体设备记录，Cron/真实定时推送待复核 |
 | 统计趋势与周期对比 | 未实现；当前只有完成率、本周完成、逾期、计划/实际耗时、项目进度和最近完成 | 无法比较周/月变化，无法看趋势 | **P1-2**；优先复用现有数据，不新增数据库结构 |
 | 任务附件上传/对象存储 | 已明确不做；参考资料仅保留外部链接，支持添加/编辑/删除 | 不是缺口 | 不做 |
 | 邮件/短信通知 | 未实现 | 不适合纯前端免费架构 | 不做 |
@@ -321,14 +321,14 @@ React SPA（Cloudflare Pages 同域）
 - 任务附件上传、图片/文件上传、本地文件路径、对象存储；
 - AI 直接操作数据库，或绕过现有状态机、校验、同步、事务机制。
 
-### 5.5 P1 最新规划（2026-12-07）
+### 5.5 P1 最新规划（2026-12-08）
 
-> P1-1 客户端、Pages Functions、Web Crypto 发送、SQL 草案和 Mock 已实现；VAPID/订阅表/RLS/Function/Cron 部署和真实推送尚未授权。P1 顺序按产品优先级排列；Web Push 依赖 PWA，统计趋势不依赖 PWA，AI 为独立轨道。
+> P1-1 客户端、Pages Functions、Web Crypto 发送、订阅/状态/退订、SQL 迁移和 Mock 已实现并提交；Preview 已完成桌面端订阅/通知验证；Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 Push Service/FCM 注册失败，不泛化到所有 Android；Cron/Secret 尚无完整、可复核的真实定时推送验收。P1 顺序按产品优先级排列；统计趋势不依赖 PWA，AI 为独立轨道。
 
 | 顺序 | 需求 | 依赖 | 当前状态 |
 |---|---|---|---|
-| P1-1 | Web Push：到期/逾期/重要任务提醒 | PWA 真机安装/离线验收、VAPID、Supabase、Edge Function/Cron；需要单独授权 SQL/RLS | 客户端、Pages Functions、SQL 草案和 Mock 已实现；部署/真实推送待授权 |
-| P1-2 | 统计趋势与周期对比 | 现有 Task/TimeEntry/FocusSession/Review 数据；不依赖 PWA | 部分基础存在，趋势未实现 |
+| P1-1 | Web Push：到期/逾期/重要任务提醒 | PWA 真机安装/离线验收、VAPID、Supabase、Edge Function/Cron；SQL 已执行 | 客户端、Pages Functions、订阅/状态/退订、SQL 迁移和 Mock 已实现并提交；Preview 桌面端验证通过；Android 该设备受系统 Push Service/FCM 限制；Cron 未完整验收 |
+| P1-2 | 统计趋势与周期对比 | 现有 Task/TimeEntry/FocusSession/Review 数据；不依赖 PWA | 部分基础存在，趋势未实现；从清理后的 `preview/p1-1-web-push` 开始 |
 | P1-3 | DeepSeek AI 助手 | 命令层、结构化协议、预览确认；Cloudflare Pages Functions；Key 仅服务端 | 未实现 |
 | 暂缓 | 账号恢复/密码重置 | 管理员通过 Supabase 管理端处理；不开放公开注册 | 暂缓，不计入当前 P1 |
 
@@ -338,9 +338,13 @@ React SPA（Cloudflare Pages 同域）
 - 用户授权、订阅/退订、多设备、通知点击深链、去重、失效订阅清理。
 - 依赖 PWA 安装/离线验收、VAPID、Supabase、Edge Function/Cron。
 - 必须保留站内提醒作为降级；Realtime 不是唯一提醒/一致性保障。
-- 客户端已实现设置、订阅/退订、SW 推送/点击、深链、提醒候选和 Mock；Pages Functions、Web Crypto 发送、SQL 草案已实现；SQL/RLS 执行、VAPID 私钥、Functions 部署仍需单独授权。
+- 客户端设置、订阅/退订、SW 推送/点击、深链、提醒候选、Pages Functions、Web Crypto 发送、订阅/状态/退订、SQL 迁移和 Mock 已实现并提交；Preview 已配置 VAPID、执行 migration、部署并完成桌面端订阅/通知验证。
+- Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 `pushManager.subscribe()` 报 `AbortError: Registration failed - push service error`；权限、SW、公钥和订阅状态正常，判断为该设备/浏览器系统的 Push Service/FCM 注册失败，不作为 PlanFlow 代码缺陷，也不能泛化到所有 Android。
+- Cron/Secret 尚无完整、可复核的真实定时推送验收；Preview-only 测试通知入口及路由已移除，不进入 P1-2。
 
-**验收：** Android Chrome、iOS 16.4+ 已安装 PWA 收到提醒；点击通知进入对应任务；同任务不重复；关闭开关不再发送；410/失效订阅清理；权限拒绝时站内提醒仍可用；中国网络单独记录。
+**验收：** 桌面 Preview 已在用户授权后订阅并收到通知；Android 一加 Ace 5 Pro 的 Chrome/Edge 因原生 Push Service/FCM 注册失败未通过，不能宣称 Android 已支持；iOS 16.4+ 已安装 PWA 未验收；点击通知进入对应任务；同任务不重复；关闭开关不再发送；410/失效订阅清理；权限拒绝时站内提醒仍可用；中国网络、Cron 定时推送单独记录。
+
+**P1-2 基线：** 从清理后的 `preview/p1-1-web-push` 创建；保留正式 Push 订阅、退订、状态查询、Cron dispatch 代码和核心测试；不包含 Preview-only 测试通知 UI、`/api/push/test`、专用环境变量、专用 Store 方法和测试路由用例。
 
 #### P1-2 统计趋势与周期对比
 
@@ -440,13 +444,13 @@ React SPA（Cloudflare Pages 同域）
 | Supabase 配置错误 | RLS/anon key/Auth URL 配置错误会导致数据不可见或风险 | schema、RLS、部署文档 | 真实 staging 双账号验收 |
 | Realtime 不可用 | 网络/免费额度/区域延迟 | 手动刷新、同步状态、离线草稿 | 真实网络验收，不假设必达 |
 | PWA 缓存陈旧 | 已有版本化预缓存和更新提示；用户未刷新时仍可能停留在旧版本 | `sw.js` 预缓存、构建哈希缓存名、更新提示 | 移动端更新流程真机验收 |
-| 无系统推送 | 关闭页面后无真实系统通知；客户端/SW/深链已实现 | 站内铃铛、到期/逾期/高优先级提醒 | P1-1 服务端/真机待授权 |
+| 无系统推送 | 桌面 Preview 已有系统通知；Android 一加 Ace 5 Pro 的 Chrome/Edge 受原生 Push Service/FCM 限制；Cron 定时推送未完整验收 | 站内铃铛、到期/逾期/高优先级提醒 | P1-1：Android 按设备记录，Cron/真实定时推送待复核 |
 | 附件上传不支持（已冻结） | 只能存链接，链接可能失效 | URL 校验 | 仅外部链接；不做对象存储 |
 | 看板触屏/跨阶段移动缺失 | 看板仅 HTML5 鼠标拖动；任务不能跨阶段移动 | 桌面拖动和状态切换可用 | P2 视真实使用反馈排期 |
 | 统计趋势口径 | 现有完成率/工时是当前汇总；历史逾期/实际工时无法精确重建 | 复用 completedAt/timeEntries/focusSessions；不新增表 | P1-2 先明确口径；需要精确历史再评估快照 |
 | 真实环境未验收 | P0-2/P0-3 修改已本地提交但未 push；用户已完成 Android 一加 Ace 5 Pro 的修复前走查，但 P0-2/P0-3 修复后未真机复验；生产页面、双设备 Realtime、中国网络无本轮证据 | 部署文档、`real_supabase.py`、只读验收脚本、phase28/29 | P0 收口：部署后做修复后真机/双设备/中国网络验收 |
 | 账号恢复缺失 | 产品不提供公开注册；账号恢复/密码重置**暂缓**，由管理员通过 Supabase 管理端处理 | 管理员手动处理 | 未来可选需求，不计入当前 P1 |
-| 构建体积 | 主 JS 798.43KB、CSS 146.08KB，未拆包；移动网络/中国网络首屏未实测 | 现有构建可部署 | P2 拆包并实测 |
+| 构建体积 | 主 JS 799.37KB、CSS 146.08KB，未拆包；移动网络/中国网络首屏未实测 | 现有构建可部署 | P2 拆包并实测 |
 | P0 代码未部署 | P0-2/P0-3 已通过本地 Mock 并完成本地提交，尚未 push/部署；不能写成生产已验证 | 本地测试记录 | 经授权后 push/部署并真实验收 |
 | 文档状态过时 | 三份文档刚更新 P1 规划，但仍需补 P0-2/P0-3 代码与 phase28/29 的持续记录 | 2026-12-07 本轮更新 | 后续每次状态变化同步三份文档 |
 | 测试可移植性 | 多个真实执行器和两个 Mock 依赖被忽略的 `.a/.c/.d-backups/` 固定文件 | 文档说明；禁止直接重跑 | 参数化备份路径或改为合成 fixture |
@@ -666,7 +670,7 @@ P1-3 AI 助手       P1-1 Web Push
 ## 9. 近期建议动作
 
 1. **P0 收口：push/部署 + 真实环境验收**：P0-2/P0-3 代码与本地 Mock 已核查并完成本地提交，Phase 28/29 和 P0 相关回归已实跑；经授权后 push/部署当前代码，再完成 P0-3 修复后的双设备 Realtime、PWA 真机、中国网络、生产页面验收。P0-2/P0-3 代码**尚未部署，不能写成生产已验证**；用户已完成的 Android 走查属于修复前基线，不能替代修复后复验。
-2. **P1-1 Web Push**：客户端、Pages Functions、Web Crypto 发送和 SQL 草案已完成；经授权后配置 VAPID、执行 SQL/RLS、部署 Functions/Cron、真实推送、多设备与失效订阅清理，并完成 PWA 真机验收。
+2. **P1-1 Web Push**：客户端、Pages Functions、Web Crypto 发送、订阅/状态/退订和 SQL 迁移已完成并提交；Preview 已完成桌面端订阅/通知验证；Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 Push Service/FCM 注册失败，按设备记录，不继续代码修复；Cron/Secret 尚无完整、可复核的真实定时推送验收，Production 未部署。
 3. **P1-2 统计趋势与周期对比**：按 5.5 已确认口径实现周/月趋势和相邻周期对比；当前执行排除归档，历史趋势保留归档贡献；历史逾期只展示当前值；周期工时只用 endedAt；完成率按 dueDate + completedAt < periodEndExclusive；复用现有 Task/TimeEntry/FocusSession/Review，不新增数据库表。
 4. **P1-3 DeepSeek AI**：先做命令层、结构化协议、预览确认和客户端 UI，再接入 Cloudflare Pages Functions；Key 仅放 Cloudflare Secret；写操作必须复用现有业务函数。
 5. **账号恢复/密码重置：暂缓**：继续由管理员通过 Supabase 管理端处理；不开发忘记密码/邮件重置，不开放公开注册；保留为未来可选需求。
@@ -679,6 +683,7 @@ P1-3 AI 助手       P1-1 Web Push
 
 | 日期 | 变更 |
 |---|---|
+| 2026-12-08 | P1-1 收尾：提交 fetcher 绑定与诊断脱敏修复 `2258861`；移除 Preview-only 测试通知 UI/API/路由/专用类型、Store 方法和测试路由用例，保留正式订阅、退订、状态查询和推送；unit 78、server 18、phase30 4 通过；构建 799.37KB/146.08KB；更新 P1-1 状态、Android 一加 Ace 5 Pro 的 Push Service/FCM 限制、Cron/Secret 未完整验收和 P1-2 基线。未 push/合并/部署/执行 SQL。 |
 | 2026-12-07 | P0 收口核查：实跑 unit 75、Phase 28 13、Phase 29 8 和 P0 相关既有回归；Phase 26 C8/Phase 27A realflow 使用本地固定备份通过；记录 P0 构建 786.45KB/145.62KB；P1-1 后构建 798.43KB/146.08KB；补 Android 一加 Ace 5 Pro 的真实设备记录及“修复前/修复后未复测/未测试”分类；明确 Bug1 暂缓、Bug2/Bug3 仅代码+Mock 通过；Phase 8 断言兼容“已同步 · 实时中断”后缀；记录 Phase 14 1280px 既有断言失败；未实现 P1、未连接 Supabase、未执行 SQL；已完成本地 commit，未 push/deploy。 |
 | 2026-12-07 | P1 需求调整：P1-1 Web Push、P1-2 统计趋势与周期对比、P1-3 DeepSeek AI；账号恢复/密码重置暂缓，由管理员通过 Supabase 管理端处理，不开放公开注册。补充 P0-2/P0-3 本地 Mock 验收与未部署/未真实环境验收的区别；保留已有真机/移动端部分记录；统计趋势明确复用现有数据、不新增数据库结构，并记录历史逾期/实际工时/重开任务等口径限制。未执行 SQL。 |
 | 2026-12-07 | P1-1 Web Push：新增客户端设置/订阅/退订/SW/深链、Cloudflare Pages Functions、Web Crypto aes128gcm/VAPID、订阅/状态/Cron 路由、SQL 草案和 16 项服务端 Mock；Phase 30 与单测通过；VAPID 密钥、SQL 执行、部署和真实 Push 未授权/未执行。 |
