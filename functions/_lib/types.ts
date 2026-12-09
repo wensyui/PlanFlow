@@ -17,6 +17,16 @@ export interface Env {
   AI_USAGE_MAINTENANCE_SECRET?: string
   AI_ALLOWED_PORTS?: string
   AI_REQUEST_TIMEOUT_MS?: string
+  /** Preview-only gate. Production must leave this unset or 'false'. */
+  AI_CHAT_ENABLED?: string
+  /** Second Preview-only gate for structured write proposals. */
+  AI_WRITE_ENABLED?: string
+  /** Comma-separated exact branch allowlist for chat; falls back to AI_WRITE_ALLOWED_BRANCHES. */
+  AI_CHAT_ALLOWED_BRANCHES?: string
+  /** Comma-separated exact branch allowlist for write proposals. */
+  AI_WRITE_ALLOWED_BRANCHES?: string
+  /** Cloudflare Pages branch name, used as a second production safety gate. */
+  CF_PAGES_BRANCH?: string
 }
 
 export interface PagesContext {

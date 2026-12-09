@@ -1,0 +1,76 @@
+import { authenticate } from '../../_lib/auth'
+import { checkRateLimit } from '../../_lib/rateLimit'
+import { HttpError, errorResponse, json, methodNotAllowed } from '../../_lib/http'
+import { utf8ByteLength } from '../../../src/lib/ai/chatContextProtocol'
+import { aiChatEnabled, aiWriteEnabled } from '../../_lib/ai/runtime'
+import { createAiChatDependencies } from '../../_lib/ai/routeDeps'
+import { runAiChat, type AiChatDependencies, type AiChatInput } from '../../_lib/ai/chatService'
+import type { PagesContext } from '../../_lib/types'
+
+/**
+ * Best-effort in-isolate limits (see rateLimit.ts). They protect a single
+ * Worker instance, not the whole edge: Cloudflare may run many isolates and
+ * cold starts reset the counters. Production-grade global limits would need
+ * Cloudflare Rate Limiting/KV/Durable Objects, which is out of scope for A3-1.
+ */
+export const AI_CHAT_RATE_LIMIT = 30
+export const AI_CHAT_RATE_WINDOW_MS = 60_000
+export const AI_CHAT_BURST_LIMIT = 10
+export const AI_CHAT_BURST_WINDOW_MS = 10_000
+
+const AI_CHAT_MAX_BODY_BYTES = 192 * 1024
+
+/**
+ * Usage ids are server-derived. `x-request-id` is client-controlled and is
+ * deliberately ignored so a client cannot merge distinct requests into one
+ * ledger row; `cf-ray` is set by the edge and is safe to trust when present.
+ */
+export function serverChatRequestId(request: Request): string {
+  const ray = (request.headers.get('cf-ray') || '').trim()
+  if (/^[0-9a-z-]{8,128}$/i.test(ray)) return `chat:${ray}`
+  return `chat:${crypto.randomUUID()}`
+}
+
+async function readChatJson<T>(request: Request): Promise<T> {
+  const raw = await request.text()
+  if (utf8ByteLength(raw) > AI_CHAT_MAX_BODY_BYTES) {
+    throw new HttpError(413, 'body_too_large', '请求体过大')
+  }
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    throw new HttpError(400, 'invalid_json', '请求体必须是 JSON')
+  }
+}
+
+export async function handleChat(
+  context: PagesContext,
+  dependencies?: AiChatDependencies,
+): Promise<Response> {
+  const { request, env } = context
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { Allow: 'POST, OPTIONS' } })
+  if (request.method !== 'POST') return methodNotAllowed(['POST', 'OPTIONS'])
+  const auth = await authenticate(request, env)
+  const chatEnabled = dependencies?.chatEnabled ?? aiChatEnabled(env)
+  const writeEnabled = dependencies?.writeEnabled ?? aiWriteEnabled(env)
+  if (!chatEnabled) throw new HttpError(503, 'ai_chat_disabled', 'AI 聊天暂未启用')
+  checkRateLimit(`ai-chat:minute:${auth.userId}`, AI_CHAT_RATE_LIMIT, AI_CHAT_RATE_WINDOW_MS)
+  checkRateLimit(`ai-chat:burst:${auth.userId}`, AI_CHAT_BURST_LIMIT, AI_CHAT_BURST_WINDOW_MS)
+  const declaredLength = Number(request.headers.get('content-length') || '')
+  if (Number.isFinite(declaredLength) && declaredLength > AI_CHAT_MAX_BODY_BYTES) {
+    throw new HttpError(413, 'body_too_large', '请求体过大')
+  }
+  const body = await readChatJson<AiChatInput>(request)
+  const deps = dependencies
+    ? { ...dependencies, chatEnabled, writeEnabled }
+    : createAiChatDependencies(env, serverChatRequestId(request))
+  return json(await runAiChat(auth.userId, body, deps))
+}
+
+export async function onRequest(context: PagesContext): Promise<Response> {
+  try {
+    return await handleChat(context)
+  } catch (error) {
+    return errorResponse(error)
+  }
+}
