@@ -389,7 +389,7 @@ function formatStorageTime(value: string | null): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
 }
 
-export function SettingsPage({userEmail,projects,cloudInfo,onOpenDataManagement,onLogin,onExport,onImport,onReset,webPush}:{userEmail:string|null;projects:Project[];cloudInfo:CloudInfo;onOpenDataManagement:()=>void;onLogin:()=>void;onExport:()=>void;onImport:(e:React.ChangeEvent<HTMLInputElement>)=>void;onReset:()=>void;webPush?:ReactNode}) {
+export function SettingsPage({userEmail,projects,cloudInfo,onOpenDataManagement,onLogin,onExport,onImport,onReset,webPush,ai}:{userEmail:string|null;projects:Project[];cloudInfo:CloudInfo;onOpenDataManagement:()=>void;onLogin:()=>void;onExport:()=>void;onImport:(e:React.ChangeEvent<HTMLInputElement>)=>void;onReset:()=>void;webPush?:ReactNode;ai?:ReactNode}) {
   const dataStats = useMemo(() => analyzeProjects(projects), [projects])
   const [localStats, setLocalStats] = useState<LocalStorageStats | null>(null)
   const [estimate, setEstimate] = useState<StorageEstimateResult>({ status: 'loading', usage: null, quota: null })
@@ -426,6 +426,7 @@ export function SettingsPage({userEmail,projects,cloudInfo,onOpenDataManagement,
   return <>
     <div className="page-heading settings-heading"><div><div className="eyebrow">SETTINGS</div><h1>设置与数据</h1><p>管理账号、云端同步和数据备份。</p></div></div>
     <section className="panel settings-panel"><div className="panel-heading"><div><h3>数据与账号</h3><p>管理数据备份和云端同步</p></div></div><div className="setting-row"><div className="setting-icon"><Cloud size={18}/></div><div><b>云端同步</b><small>{userEmail?`当前账号：${userEmail}`:'当前使用本地模式。配置 Supabase 并登录后可开启多端同步。'}</small></div>{userEmail?null:<button type="button" className="secondary-btn small" onClick={onLogin}>登录账号</button>}</div><div className="setting-row"><div className="setting-icon"><Download size={18}/></div><div><b>导出数据备份</b><small>将项目、阶段、任务和执行记录导出为 JSON 文件。</small></div><button type="button" className="secondary-btn small" onClick={onExport}>导出 JSON</button></div><div className="setting-row"><div className="setting-icon"><Archive size={18}/></div><div><b>导入数据备份</b><small>从之前导出的 PlanFlow JSON 文件恢复数据。</small></div><label className="secondary-btn small file-button">选择文件<input type="file" accept="application/json,.json" onChange={onImport}/></label></div><div className="setting-row"><div className="setting-icon"><RefreshCw size={18}/></div><div><b>恢复示例数据</b><small>重新载入内置毕业设计和学习计划示例。当前修改将被覆盖。</small></div><button type="button" className="secondary-btn small" onClick={onReset}>恢复示例</button></div></section>
+    {ai&&<section className="panel settings-panel" data-settings="ai"><div className="panel-heading"><div><h3>AI 服务</h3><p>配置 OpenAI Compatible 服务；API Key 只在服务端加密保存。</p></div></div>{ai}</section>}
     {webPush&&<section className="panel settings-panel" data-settings="web-push"><div className="panel-heading"><div><h3>系统通知</h3><p>离开页面后仍能收到任务提醒</p></div></div>{webPush}</section>}
     <section className="panel settings-panel storage-panel" data-storage="panel">
       <div className="panel-heading"><div><h3><Database size={17}/> 数据与存储</h3><p>只读统计，不会修改、清理或上传任何数据。</p></div><button type="button" className="secondary-btn small" onClick={refreshStorage}><RefreshCw size={14}/> 刷新统计</button></div>

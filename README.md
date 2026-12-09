@@ -15,6 +15,8 @@ npm run dev
 
 终端会显示本地访问地址，通常是 `http://localhost:5173`。数据默认保存在当前浏览器的 localStorage 中。换浏览器或清除网站数据前，请先在「复盘与设置」导出 JSON 备份。
 
+`npm run dev` 会通过 Vite 开发桥把同源 `/api/*` 交给 `functions/` 中真实的 Cloudflare Pages Functions 执行，不再返回空 404。AI 配置接口还需要 `.env` 中提供服务端变量：`SUPABASE_SERVICE_ROLE_KEY`、`AI_CONFIG_KEYRING`、`AI_CONFIG_ACTIVE_KEY_VERSION`；缺少这些变量时接口会返回结构化 503，而不是 404。服务端变量不会进入浏览器包，生产环境应使用 Cloudflare Pages Secrets。
+
 构建生产版本：
 
 ```bash
@@ -40,7 +42,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=你的publishable公钥
 5. 重新启动开发服务。在 Supabase Dashboard → Authentication → Users 中由管理员预先创建账号；产品不提供公开注册。使用该账号登录后，会在云端创建用户项目数据。
 6. 将同一账号用于手机和电脑，即可读取同一份项目数据。数据库 Realtime 需要在 SQL 中启用，脚本已包含 publication 配置。
 
-**安全提示：** 前端只允许使用 Supabase anon/public key。绝对不要把 `service_role` / secret key 放入 `.env`、前端代码或 Git 仓库。RLS 是用户数据隔离的关键，不要关闭。
+**安全提示：** 前端只允许使用 Supabase anon/public key。`SUPABASE_SERVICE_ROLE_KEY`、AI Key 加密材料等只允许以**不带 `VITE_` 前缀**的服务端变量存在，供本地 Functions 或 Cloudflare Pages Secrets 读取；绝不能加 `VITE_` 前缀、写入前端代码或提交 `.env`。RLS 是用户数据隔离的关键，不要关闭。
 
 ### 云端数据说明
 
