@@ -27,6 +27,8 @@ try {
     path.join(root, 'src', 'lib', 'reviews.ts'),
     path.join(root, 'src', 'lib', 'statsPeriod.ts'),
     path.join(root, 'src', 'lib', 'statsMetrics.ts'),
+    path.join(root, 'src', 'lib', 'ai', 'types.ts'),
+    path.join(root, 'src', 'lib', 'ai', 'retention.ts'),
     path.join(root, 'src', 'lib', 'overdue.ts'),
     path.join(root, 'src', 'lib', 'meta.ts'),
     path.join(root, 'src', 'lib', 'checkin.ts'),
@@ -91,6 +93,7 @@ try {
   const { weekStartOf, weeklyReviewSummary } = require(path.join(outDir, 'lib', 'reviews.js'))
   const { periodFor, shiftAnchor, previousPeriod, nextPeriod, recentPeriods } = require(path.join(outDir, 'lib', 'statsPeriod.js'))
   const { computePeriodMetrics, comparePeriods } = require(path.join(outDir, 'lib', 'statsMetrics.js'))
+  const { aiUsageDaySource, aiUsageRawCutoff, canCleanupAiUsageDay, isAiUsageRawDay, subtractUtcMonths, utcDateString } = require(path.join(outDir, 'lib', 'ai', 'retention.js'))
   const { countOverdueMarks, isDemoOnlyOverdueHistory, mergeImportedOverdueMarks, mergeOverdueMarks, mergeRestoredOverdueMarks, recordOverdueTasks, resetDemoKeepingHistory } = require(path.join(outDir, 'lib', 'overdue.js'))
   const { clearMetaTaskRefs, defaultPlanMeta, getPlanMeta, upsertPlanMeta, migrateLegacyReviews } = require(path.join(outDir, 'lib', 'meta.js'))
   const { analyzeProjects, analyzeLocalStorage, readStorageEstimate, describeStorageEntry, formatBytes, sizeLevel, utf8Bytes, SIZE_NOTICE_BYTES, SIZE_WARNING_BYTES, SIZE_DANGER_BYTES } = require(path.join(outDir, 'lib', 'storageStats.js'))
@@ -505,6 +508,29 @@ try {
       const nullRates = comparePeriods(statsMetrics(), statsMetrics(), historical, previousPeriod(historical, '2026-12-08'))
       assert.equal(nullRates.metrics.completionRate.absolute, null)
       assert.equal(nullRates.metrics.completionRate.percent, null)
+    }],
+    ['AI retention policy uses UTC months, source selection and cleanup guards', () => {
+      const now = new Date('2026-12-08T10:00:00.000Z')
+      assert.equal(utcDateString(subtractUtcMonths(new Date('2026-08-31T00:00:00.000Z'), 6)), '2026-02-28')
+      assert.equal(utcDateString(subtractUtcMonths(new Date('2024-08-31T00:00:00.000Z'), 6)), '2024-02-29')
+      assert.equal(aiUsageRawCutoff(now), '2026-06-08')
+      assert.equal(isAiUsageRawDay('2026-06-08', now), true)
+      assert.equal(isAiUsageRawDay('2026-06-07', now), false)
+      assert.equal(aiUsageDaySource('2026-12-07', now, false), 'events')
+      assert.equal(aiUsageDaySource('2026-06-07', now, true), 'daily')
+      assert.equal(aiUsageDaySource('2026-06-07', now, false), 'events')
+
+      const rollup = (extra = {}) => ({
+        usageDate: '2026-06-07', status: 'completed', attempts: 1,
+        sourceEvents: 3, aggregatedRows: 2, cleanedEvents: 0,
+        lastError: null, startedAt: null, completedAt: null, cleanedAt: null, ...extra,
+      })
+      assert.equal(canCleanupAiUsageDay({ day: '2026-06-07', now, rollup: null, currentEventCount: 3 }).reason, 'rollup_missing')
+      assert.equal(canCleanupAiUsageDay({ day: '2026-12-07', now, rollup: rollup(), currentEventCount: 3 }).reason, 'inside_retention')
+      assert.equal(canCleanupAiUsageDay({ day: '2026-06-07', now, rollup: rollup({ status: 'running' }), currentEventCount: 3 }).reason, 'rollup_incomplete')
+      assert.equal(canCleanupAiUsageDay({ day: '2026-06-07', now, rollup: rollup({ cleanedAt: '2026-12-07T00:00:00.000Z' }), currentEventCount: 3 }).reason, 'already_cleaned')
+      assert.equal(canCleanupAiUsageDay({ day: '2026-06-07', now, rollup: rollup(), currentEventCount: 4 }).reason, 'source_changed')
+      assert.equal(canCleanupAiUsageDay({ day: '2026-06-07', now, rollup: rollup(), currentEventCount: 3 }).ok, true)
     }],
     ['overdue marks record first detection and survive later task changes', () => {
       const today = '2026-12-08'

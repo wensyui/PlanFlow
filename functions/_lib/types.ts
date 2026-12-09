@@ -11,6 +11,10 @@ export interface Env {
   VAPID_SUBJECT?: string
   PUSH_CRON_SECRET?: string
   PUSH_REMINDER_HOUR?: string
+  AI_CONFIG_KEYRING?: string
+  AI_CONFIG_ACTIVE_KEY_VERSION?: string
+  AI_USAGE_RECEIPT_SECRET?: string
+  AI_ALLOWED_PORTS?: string
 }
 
 export interface PagesContext {
