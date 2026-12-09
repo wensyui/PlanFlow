@@ -6,7 +6,7 @@ import {
   FolderKanban, LayoutDashboard, ListTodo, LogIn, LogOut,
   Settings, Target,
   PanelLeftClose, PanelLeftOpen,
-  Search, Layers, BellRing, Timer, Plus, BookOpen, UserRound, X, Sparkles
+  Search, Layers, BellRing, Timer, Plus, BookOpen, UserRound, X, Sparkles, FlaskConical
 } from 'lucide-react'
 import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSession, PlanMeta, PomodoroMode, PomodoroSettings, Priority, Project, ProjectStatus, QuadrantLevel, Review, Stage, Status, Task, TimeEntry } from './types'
 import { PLAN_META_PROJECT_ID } from './types'
@@ -51,8 +51,9 @@ import { moveItemBy, moveItemTo } from './lib/reorder'
 import { clearTemplateDraft, readTemplateDraft, writeTemplateDraft } from './lib/templateDraft'
 import { manualActualHours, timedHours, totalActualHours } from './lib/actualHours'
 import { projectDateError, stageDateError, validateProjectDateRanges } from './lib/validation'
-import { clearMetaTaskRefs, findTaskRef, getPlanMeta, hasPlanMeta, mergeReviewsInto, migrateLegacyReviews, upsertPlanMeta, updatePlanMeta, elapsedTimerSeconds, formatDuration } from './lib/meta'
+import { findTaskRef, getPlanMeta, hasPlanMeta, mergeReviewsInto, migrateLegacyReviews, upsertPlanMeta, updatePlanMeta, elapsedTimerSeconds, formatDuration } from './lib/meta'
 import { addTombstones, filterTombstonedMeta, mergeTombstones, releaseTombstonesForRestore, tombstoneIdSet } from './lib/tombstones'
+import { pruneTaskMetaRefs, removeTaskFromDocument, snapshotTaskHistory } from './lib/taskWrites'
 import { applyCleanup, previewCleanup } from './lib/dataCleanup'
 import type { CleanupRequest, CleanupResult } from './lib/dataCleanup'
 import { describeStorageEntry, utf8Bytes } from './lib/storageStats'
@@ -68,6 +69,11 @@ import { isDirectAccountSwitch, isInteractiveInitialLogin } from './lib/account'
 import { BACKUP_REMINDER_DAYS, backupDaysSince, dismissBackupReminder, markBackupExported, markFirstSeenDate, readBackupReminderDismissed, readFirstSeenDate, readLastBackupDate, shouldShowBackupReminder } from './lib/backupReminder'
 import { WebPushSettings } from './components/webPushSettings'
 import { AiManagementPage } from './components/ai/aiManagement'
+import { AiLabPage } from './components/ai/aiLab'
+import { AI_LAB_UI_ENABLED, AI_WRITE_LAB_ENABLED } from './lib/ai/labConfig'
+import { AiWriteSession } from './lib/ai/writeSession'
+import { isAiWriteFailure } from './lib/ai/writeProtocol'
+import type { AiWriteCandidate, AiWritePermission } from './lib/ai/writeOperations'
 import { PUSH_CONSENT_VERSION, getBrowserPushSubscription, getPushPermission, isPushSupported, parsePushTarget, parsePushTargetMessage, readPushOwner, releaseBrowserPush, retryPendingPushRevoke, stripPushQuery, subscribeBrowserPush, type PushTaskTarget } from './lib/webPush'
 import { submitPushSubscription } from './lib/pushApi'
 
@@ -349,6 +355,8 @@ function App() {
   const draftErrorNotifiedRef = useRef(false)
   const userRef = useRef<{ id: string | null; email: string | null }>({ id: null, email: null })
   const projectsRef = useRef(projects)
+  const aiWriteSessionRef = useRef<AiWriteSession | null>(null)
+  if (!aiWriteSessionRef.current) aiWriteSessionRef.current = new AiWriteSession()
   const startupHandledRef = useRef(false)
   const localErrorNotifiedRef = useRef(false)
   const localWriteBlockedRef = useRef(false)
@@ -649,6 +657,10 @@ function App() {
     void retryPendingPushRevoke()
     void recoverPushSubscription()
   }, [startupReady, cloudUserId])
+
+  useEffect(() => {
+    aiWriteSessionRef.current?.reset()
+  }, [cloudUserId])
 
   useEffect(() => {
     const previous = lastCloudUserIdRef.current
@@ -2332,6 +2344,22 @@ function App() {
     const { data } = await supabase.auth.getSession()
     return data.session?.access_token ?? null
   }
+  function applyAiOperation(candidate: AiWriteCandidate): { ok: boolean; error?: string; code?: string; cloud?: 'local' | 'pending' } {
+    if (!AI_WRITE_LAB_ENABLED) return { ok: false, error: 'AI 写操作未在当前环境启用' }
+    const session = aiWriteSessionRef.current
+    if (!session) return { ok: false, error: '写操作会话不可用' }
+    const result = session.confirm(candidate, projectsRef.current, {
+      permissions: new Set<AiWritePermission>(['plan:write']),
+      now: new Date().toISOString(),
+      newTaskId: uid(),
+      apply: next => {
+        updateProjects(() => next)
+        return { cloud: supabase && userRef.current.id ? 'pending' : 'local' }
+      },
+    })
+    if (isAiWriteFailure(result)) return { ok: false, error: result.error, code: result.code }
+    return { ok: true, cloud: result.value.cloud }
+  }
   async function signIn(e: React.FormEvent) {
     e.preventDefault(); if (!supabase) return
     const { error } = await supabase.auth.signInWithPassword({ email: authEmail, password: authPassword })
@@ -2358,30 +2386,6 @@ function App() {
     })
   }
 
-  function snapshotHistory(next: Project[], refs: { taskId: string; taskTitle: string; projectTitle: string; stageTitle: string }[]): Project[] {
-    if (refs.length === 0) return next
-    const map = new Map(refs.map(ref => [ref.taskId, ref]))
-    const meta = getPlanMeta(next)
-    const touchedTimer = meta.timeEntries.some(entry => map.has(entry.taskId))
-    const touchedFocus = meta.focusSessions.some(session => session.taskId && map.has(session.taskId))
-    if (!touchedTimer && !touchedFocus) return next
-    return updatePlanMeta(next, current => ({
-      ...current,
-      timeEntries: current.timeEntries.map(entry => {
-        const ref = map.get(entry.taskId)
-        return ref ? { ...entry, taskTitle: ref.taskTitle, projectTitle: ref.projectTitle, stageTitle: ref.stageTitle } : entry
-      }),
-      focusSessions: current.focusSessions.map(session => {
-        const ref = session.taskId ? map.get(session.taskId) : undefined
-        return ref ? { ...session, taskTitle: ref.taskTitle, projectTitle: ref.projectTitle, stageTitle: ref.stageTitle } : session
-      }),
-    }))
-  }
-  function pruneTaskMeta(next: Project[], taskIds: Set<string>) {
-    const meta = getPlanMeta(next)
-    const cleared = clearMetaTaskRefs(meta, taskIds)
-    return cleared === meta ? next : upsertPlanMeta(next, cleared)
-  }
   function patchProject(projectId: string, fn: (p: Project) => Project) {
     if (templateDraft && templateDraft.draft.id === projectId) {
       setTemplateDraft(current => current ? { ...current, draft: fn(current.draft) } : current)
@@ -2571,7 +2575,7 @@ function App() {
         else updateProjects(prev => {
           const removed = prev.map(p => p.id === projectId ? remove(p) : p)
           const refs = stage.tasks.map(task => ({ taskId: task.id, taskTitle: task.title, projectTitle: project?.title || '', stageTitle: stage.title }))
-          return pruneTaskMeta(snapshotHistory(removed, refs), new Set(stage.tasks.map(task => task.id)))
+          return pruneTaskMetaRefs(snapshotTaskHistory(removed, refs), new Set(stage.tasks.map(task => task.id)))
         })
         broadcastTimer('timer', { activeTimer: getPlanMeta(projectsRef.current).activeTimer })
         notify('阶段已删除')
@@ -2615,13 +2619,7 @@ function App() {
       onConfirm: () => {
         const remove = (p: Project) => ({ ...p, stages: p.stages.map(s => s.id === stageId ? { ...s, tasks: s.tasks.filter(t => t.id !== taskId) } : s) })
         if (templateDraft?.draft.id === projectId) patchProject(projectId, remove)
-        else updateProjects(prev => {
-          const removed = prev.map(p => p.id === projectId ? remove(p) : p)
-          const project = prev.find(item => item.id === projectId)
-          const stage = project?.stages.find(item => item.id === stageId)
-          const refs = [{ taskId, taskTitle: task.title, projectTitle: project?.title || '', stageTitle: stage?.title || '' }]
-          return pruneTaskMeta(snapshotHistory(removed, refs), new Set([taskId]))
-        })
+        else updateProjects(prev => removeTaskFromDocument(prev, projectId, stageId, taskId).projects)
         broadcastTimer('timer', { activeTimer: getPlanMeta(projectsRef.current).activeTimer })
         setSelectedTask(null); notify('任务已删除')
       },
@@ -2818,8 +2816,8 @@ function App() {
         const taskIds = new Set(project.stages.flatMap(stage => stage.tasks.map(task => task.id)))
         updateProjects(prev => {
           const refs = project.stages.flatMap(stage => stage.tasks.map(task => ({ taskId: task.id, taskTitle: task.title, projectTitle: project.title, stageTitle: stage.title })))
-          const snapshotted = snapshotHistory(prev.filter(item => item.id !== project.id), refs)
-          const next = pruneTaskMeta(snapshotted, taskIds)
+          const snapshotted = snapshotTaskHistory(prev.filter(item => item.id !== project.id), refs)
+          const next = pruneTaskMetaRefs(snapshotted, taskIds)
           return updatePlanMeta(next, meta => addTombstones(meta, [{ id: project.id, kind: 'project' }], new Date().toISOString()))
         })
         broadcastTimer('timer', { activeTimer: getPlanMeta(projectsRef.current).activeTimer })
@@ -2839,8 +2837,8 @@ function App() {
     const taskIds = new Set(project.stages.flatMap(stage => stage.tasks.map(task => task.id)))
     const refs = project.stages.flatMap(stage => stage.tasks.map(task => ({ taskId: task.id, taskTitle: task.title, projectTitle: project.title, stageTitle: stage.title })))
     const withHistory = recordOverdueTasks(projectsRef.current, today)
-    let next = snapshotHistory(withHistory.filter(item => item.id !== project.id), refs)
-    next = pruneTaskMeta(next, taskIds)
+    let next = snapshotTaskHistory(withHistory.filter(item => item.id !== project.id), refs)
+    next = pruneTaskMetaRefs(next, taskIds)
     next = updatePlanMeta(next, current => addTombstones(current, [{ id: project.id, kind: 'project' }], now))
     const commit = commitProjectsTransaction(next)
     if (!commit.ok) return { ok: false, error: commit.error || '删除失败，原数据未改变' }
@@ -3996,6 +3994,7 @@ function App() {
         <NavButton icon={<Activity size={18}/>} label="复盘统计" active={page === 'stats'} collapsed={collapsed} onClick={() => {setPage('stats')}}/>
         <NavButton icon={<BookOpen size={18}/>} label="复盘历史" active={page === 'reviews'} collapsed={collapsed} onClick={() => {setPage('reviews')}} count={reviews.length}/>
         <NavButton icon={<Sparkles size={18}/>} label="AI 管理" active={page === 'ai'} collapsed={collapsed} onClick={() => {setPage('ai')}}/>
+        {AI_LAB_UI_ENABLED && <NavButton icon={<FlaskConical size={18}/>} label="AI 测试" active={page === 'ai-lab'} collapsed={collapsed} onClick={() => {setPage('ai-lab')}}/>}
       </nav>
       <div className="sidebar-bottom">
         <button type="button" className="sidebar-toggle" onClick={()=>setCollapsed(!collapsed)} title={collapsed?'展开导航':'收起导航'} aria-label={collapsed?'展开导航':'收起导航'}>{collapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}{!collapsed&&<span>收起导航</span>}</button>
@@ -4014,11 +4013,14 @@ function App() {
         {page === 'calendar' && <CalendarPage projects={liveProjects} today={today} view={calendarView} cursor={calendarCursor} selected={calendarSelected} onViewChange={setCalendarView} onCursorChange={setCalendarCursor} onSelectedChange={setCalendarSelected} onReschedule={(p,s,t,date)=>rescheduleTaskDueDate({p,s,t},date)} onOpen={(p,s,t)=>{setActiveProjectId(p.id);setSelectedTask({projectId:p.id,stageId:s.id,taskId:t.id})}}/>}
         {page === 'schedule' && <SchedulePage projects={liveProjects} today={today} date={scheduleDate} onDateChange={setScheduleDate} onSchedule={scheduleTask} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}}/>}
         {page === 'checkin' && <CheckinPage tasks={planMeta.checkinTasks} records={planMeta.checkinRecords} today={today} onSave={saveCheckinTask} onDeleteTask={deleteCheckinTask} onCheckIn={checkIn} onDeleteRecord={deleteCheckinRecord}/>}
-        {page === 'more' && <MobileMorePage userEmail={userEmail} onNavigate={setPage} onLogin={()=>setAuthOpen(true)} onLogout={signOut}/>}
+        {page === 'more' && <MobileMorePage userEmail={userEmail} onNavigate={setPage} onLogin={()=>setAuthOpen(true)} onLogout={signOut} aiLabEnabled={AI_LAB_UI_ENABLED}/>}
         {page === 'templates' && (templateEditorProject ? <TemplateEditorPage template={templateEditorProject} draftMode={Boolean(templateDraft)} expandedStages={expandedStages} onBack={discardTemplateDraft} onSaveDraft={saveTemplateDraft} onEditInfo={()=>setEditingProject(templateEditorProject)} onApply={()=>instantiateTemplate(templateEditorProject)} onAddStage={()=>setShowStageModal({projectId:templateEditorProject.id})} onToggleStage={toggleStage} onEditStage={stage=>setShowStageModal({projectId:templateEditorProject.id,stage})} onDeleteStage={stageId=>removeStage(templateEditorProject.id,stageId)} onMoveStage={(stageId,direction)=>reorderStage(templateEditorProject.id,stageId,direction)} onReorderStage={(draggedId,targetId,after)=>reorderStageTo(templateEditorProject.id,draggedId,targetId,after)} onReorderTask={(stageId,draggedId,targetId,after)=>reorderTaskTo(templateEditorProject.id,stageId,draggedId,targetId,after)} onMoveTask={(stageId,taskId,direction)=>moveTask(templateEditorProject.id,stageId,taskId,direction)} onToggleStageDone={stage=>toggleStageDone(templateEditorProject.id,stage)} onAddTask={stageId=>setShowTaskModal({projectId:templateEditorProject.id,stageId})} onOpenTask={(stageId,taskId)=>{const stage=templateEditorProject.stages.find(item=>item.id===stageId);const task=stage?.tasks.find(item=>item.id===taskId);if(stage&&task)setShowTaskModal({projectId:templateEditorProject.id,stageId,task})}} onEditTask={(stage,task)=>setShowTaskModal({projectId:templateEditorProject.id,stageId:stage.id,task})} onDeleteTask={(stage,task)=>deleteTask(templateEditorProject.id,stage.id,task.id)} onTaskStatus={(stage,task,status)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))} onToggleTaskStatus={(stage,task)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,x.status==='done'?'doing':'done'))}/> : <TemplatesPage templates={templates} builtIns={builtInTemplates} onNewTemplate={createBlankTemplate} onApply={instantiateTemplate} onEditTemplate={template=>setEditingTemplateId(template.id)} onEditCopy={startTemplateDraft} onDelete={removeTemplate} onBack={()=>setPage('projects')}/>)}
         {page === 'stats' && <StatsPage projects={liveProjects} trendProjects={workProjects} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} overdueMarks={planMeta.overdueMarks ?? []} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
         {page === 'ai' && <AiManagementPage userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>}
+        {page === 'ai-lab' && (AI_LAB_UI_ENABLED
+          ? <AiLabPage projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_LAB_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken} onApplyWrite={applyAiOperation}/>
+          : <section className="panel"><p className="muted-paragraph">AI 测试工作台未在当前环境启用。</p></section>)}
         {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} webPush={<WebPushSettings userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
         {page === 'data-management' && <DataManagementPage projects={projects} planMeta={planMeta} protectedKeys={protectedStorageKeys} userEmail={userEmail} cloudSession={cloudSession} offline={offline} syncLabel={syncLabelText} pending={cloudSession ? draftUnsynced : false} onBack={()=>setPage('settings')} onRestoreProject={project=>archiveProject(project,false)} onPermanentDeleteProject={permanentlyDeleteArchivedProject} onCleanup={cleanupHistory} onExportJson={(value,filename)=>downloadJson(value,filename)} onExportStorageKey={exportStorageKey} onDeleteStorageKey={deleteStorageKey} onRestoreStorageKey={restoreStorageKey}/>}
         {page === 'today' && <TodayPage today={today} todayTasks={todayTasks} upcoming={upcoming} onOpen={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} onDone={ref=>patchTask(ref.p.id,ref.s.id,ref.t.id,t=>applyTaskStatus(t,'done'))}/>}
