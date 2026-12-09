@@ -40,9 +40,9 @@ try {
   const require = createRequire(import.meta.url)
   const { computeAiCost } = require(path.join(outDir, 'src', 'lib', 'ai', 'cost.js'))
   const { aiUsagePeriods, localDateKey, recentLocalDateKeys } = require(path.join(outDir, 'src', 'lib', 'ai', 'usagePeriods.js'))
-  const { createManualUsage, listUsageEvents, usageOverview, voidManualUsage } = require(path.join(outDir, 'functions', '_lib', 'ai', 'usageService.js'))
+  const { createManualUsage, deleteManualUsage, listUsageEvents, usageOverview, voidManualUsage } = require(path.join(outDir, 'functions', '_lib', 'ai', 'usageService.js'))
   const { rollupUtcDay, cleanupUtcDay } = require(path.join(outDir, 'functions', '_lib', 'ai', 'maintenanceService.js'))
-  const { createPricing, listPricing } = require(path.join(outDir, 'functions', '_lib', 'ai', 'pricingService.js'))
+  const { createPricing, listPricing, updatePricing } = require(path.join(outDir, 'functions', '_lib', 'ai', 'pricingService.js'))
 
   const userId = '11111111-1111-4111-8111-111111111111'
   const config = {
@@ -64,6 +64,7 @@ try {
       this.closed = []
       this.reopened = []
       this.failInsert = false
+      this.dailyReads = 0
     }
     async getProviderConfig(id, configId) {
       return id === userId && configId === config.id ? config : null
@@ -79,6 +80,19 @@ try {
       if (this.failInsert) throw new Error('insert failed')
       const row = { id: `price-${this.prices.length + 1}`, created_at: now.toISOString(), effective_to: null, ...input }
       this.prices.push(row)
+      return row
+    }
+    async getPricingById(id, pricingId) {
+      return this.prices.find(row => row.user_id === id && row.id === pricingId) || null
+    }
+    async updatePricing(id, pricingId, patch) {
+      const row = this.prices.find(item => item.user_id === id && item.id === pricingId && item.effective_to === null)
+      if (!row) {
+        const error = new Error('not active')
+        error.status = 409
+        throw error
+      }
+      Object.assign(row, patch)
       return row
     }
     async closeActivePricing(id, configId, model, effectiveTo) {
@@ -109,6 +123,12 @@ try {
       row.voided_at = now.toISOString(); row.voided_reason = reason
       return row
     }
+    async deleteUsageEvent(id, eventId) {
+      const row = this.events.find(item => item.user_id === id && item.id === eventId && item.usage_source === 'manual')
+      if (!row) return false
+      this.events = this.events.filter(item => !(item.user_id === id && item.id === eventId))
+      return true
+    }
     async listUsageEvents(id, query) {
       let rows = this.events.filter(row => row.user_id === id && !row.voided_at)
       if (query.from) rows = rows.filter(row => row.occurred_at >= query.from)
@@ -116,6 +136,7 @@ try {
       return rows.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).slice(query.offset || 0, (query.offset || 0) + (query.limit || 100))
     }
     async listUsageDaily(id, before) {
+      this.dailyReads += 1
       return this.daily.filter(row => row.user_id === id && (!before || row.usage_date < before))
     }
     async listUsageEventsForUtcDay(day, limit = 500, offset = 0) {
@@ -256,7 +277,7 @@ try {
     assert.equal(result.event.totalTokens, null)
   })
 
-  test('usage list and overview never add daily rows for recent raw days', async () => {
+  test('overview reads raw events only and ignores daily aggregates', async () => {
     const store = new MockStore()
     store.events.push({
       id: 'event-1', user_id: userId, request_id: '11111111-1111-4111-8111-111111111113',
@@ -281,11 +302,98 @@ try {
     assert.equal(events.events.length, 1)
     const overview = await usageOverview(userId, 'Asia/Shanghai', store, now)
     assert.equal(overview.periods.today.requests, 1)
-    assert.equal(overview.periods.all.requests, 4)
-    assert.equal(overview.periods.all.unknownUsageCount, 1)
-    assert.equal(overview.periods.all.knownCostCny, 0.001)
+    assert.equal(overview.periods.all.requests, 1)
+    assert.equal(overview.periods.all.unknownUsageCount, 0)
+    assert.equal(overview.periods.all.knownCostCny, 0)
     assert.equal(overview.breakdown.provider.some(row => row.key === 'openai_compatible'), true)
+    assert.equal(overview.breakdown.provider.length, 1)
     assert.equal(overview.trend.length, 30)
+    assert.equal(store.dailyReads, 0)
+    assert.equal(overview.statsLimited, false)
+  })
+
+  test('manual records can be truly deleted while automatic records are immutable', async () => {
+    const store = new MockStore()
+    const created = await createManualUsage(userId, {
+      providerConfigId: config.id, model: 'model-a', feature: 'query', status: 'success',
+      occurredAt: now.toISOString(), inputTokens: 10, cachedInputTokens: 0, outputTokens: 5,
+    }, store, now)
+    assert.equal((await usageOverview(userId, 'Asia/Shanghai', store, now)).periods.all.requests, 1)
+    const deleted = await deleteManualUsage(userId, created.event.id, store)
+    assert.equal(deleted.id, created.event.id)
+    assert.equal(store.events.length, 0)
+    assert.equal((await usageOverview(userId, 'Asia/Shanghai', store, now)).periods.all.requests, 0)
+
+    store.events.push({
+      id: 'auto-1', user_id: userId, request_id: '11111111-1111-4111-8111-111111111115',
+      provider_config_id: config.id, provider_key: 'openai_compatible', provider_name: 'Test',
+      protocol: 'openai_compatible', model: 'model-a', feature: 'query', status: 'success',
+      input_tokens: 10, cached_input_tokens: 0, output_tokens: 5, total_tokens: 15,
+      usage_source: 'provider', pricing_id: null, pricing_version: null, price_currency: null,
+      input_price_per_million: null, cached_input_price_per_million: null, output_price_per_million: null,
+      fx_rate_to_cny: null, input_cost_cny: null, cached_input_cost_cny: null, output_cost_cny: null,
+      total_cost_cny: null, cost_status: 'unknown', latency_ms: null, error_code: null,
+      occurred_at: now.toISOString(), created_at: now.toISOString(),
+    })
+    await assert.rejects(() => deleteManualUsage(userId, 'auto-1', store), error => error.status === 403)
+    assert.equal(store.events.length, 1)
+  })
+
+  test('current price edit updates in place and leaves usage snapshots unchanged', async () => {
+    const store = new MockStore()
+    const first = await createPricing(userId, {
+      providerConfigId: config.id, model: 'model-a', currency: 'CNY',
+      inputPricePerMillion: 10, cachedInputPricePerMillion: 1, outputPricePerMillion: 20,
+      effectiveFrom: '2026-12-01T00:00:00.000Z',
+    }, store)
+    const usage = await createManualUsage(userId, {
+      providerConfigId: config.id, model: 'model-a', feature: 'query', status: 'success',
+      occurredAt: now.toISOString(), inputTokens: 100, cachedInputTokens: 0, outputTokens: 20,
+    }, store, now)
+    assert.equal(usage.event.totalCostCny, 0.0014)
+
+    const updated = await updatePricing(userId, {
+      id: first.id, inputPricePerMillion: 30, cachedInputPricePerMillion: 2, outputPricePerMillion: 60,
+    }, store)
+    assert.equal(updated.inputPricePerMillion, 30)
+    assert.equal(updated.cachedInputPricePerMillion, 2)
+    assert.equal(updated.outputPricePerMillion, 60)
+    assert.equal(store.prices.length, 1)
+    assert.equal(store.events[0].total_cost_cny, 0.0014)
+    assert.equal(store.events[0].input_price_per_million, 10)
+
+    const second = await createPricing(userId, {
+      providerConfigId: config.id, model: 'model-a', currency: 'CNY',
+      inputPricePerMillion: 40, cachedInputPricePerMillion: null, outputPricePerMillion: 80,
+      effectiveFrom: '2026-12-10T00:00:00.000Z',
+    }, store)
+    assert.equal(store.prices.length, 2)
+    await assert.rejects(() => updatePricing(userId, {
+      id: first.id, inputPricePerMillion: 50, cachedInputPricePerMillion: null, outputPricePerMillion: 90,
+    }, store), error => error.status === 409)
+    assert.equal(second.effectiveFrom, '2026-12-10T00:00:00.000Z')
+  })
+
+  test('overview stops at 20000 raw events and reports the limit', async () => {
+    const store = new MockStore()
+    for (let index = 0; index < 20_001; index += 1) {
+      store.events.push({
+        id: `event-${index}`, user_id: userId, request_id: `11111111-1111-4111-8111-${String(index).padStart(12, '0')}`,
+        provider_config_id: config.id, provider_key: 'openai_compatible', provider_name: 'Test',
+        protocol: 'openai_compatible', model: 'model-a', feature: 'query', status: 'success',
+        input_tokens: 1, cached_input_tokens: 0, output_tokens: 1, total_tokens: 2,
+        usage_source: 'manual', pricing_id: null, pricing_version: null, price_currency: null,
+        input_price_per_million: null, cached_input_price_per_million: null, output_price_per_million: null,
+        fx_rate_to_cny: null, input_cost_cny: null, cached_input_cost_cny: null, output_cost_cny: null,
+        total_cost_cny: null, cost_status: 'unknown', latency_ms: null, error_code: null,
+        occurred_at: '2026-12-09T10:00:00.000Z', created_at: now.toISOString(),
+      })
+    }
+    const overview = await usageOverview(userId, 'Asia/Shanghai', store, now)
+    assert.equal(overview.periods.all.requests, 20_000)
+    assert.equal(overview.statsLimited, true)
+    assert.equal(overview.statsLimit, 20_000)
+    assert.equal(store.dailyReads, 0)
   })
 
   test('rollup and cleanup enforce retention and idempotent daily aggregation', async () => {

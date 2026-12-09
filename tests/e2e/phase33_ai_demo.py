@@ -108,13 +108,14 @@ def test_local_demo_tabs_and_readonly(browser, url):
         page.locator('[data-ai-tab="pricing"]').click()
         page.locator(".ai-price-card").first.wait_for(timeout=5000)
         assert page.get_by_role("button", name="新增价格").is_disabled()
+        assert page.locator("[data-ai-price-edit]").count() == 0
 
         page.locator('[data-ai-tab="usage"]').click()
         page.locator("[data-ai-usage-event]").first.wait_for(timeout=5000)
         assert page.get_by_role("button", name="补记用量").is_disabled()
         page.locator("[data-ai-usage-event]").first.click()
         page.locator("[data-ai-usage-drawer]").wait_for(timeout=5000)
-        assert page.locator("[data-ai-void]").count() == 0
+        assert page.locator("[data-ai-delete]").count() == 0
         page.locator("[data-ai-usage-drawer]").get_by_role("button", name="关闭用量详情").click()
 
         # Settings must not contain the old AI entry.

@@ -175,6 +175,6 @@ export interface AiUsageOverview {
     model: AiUsageBreakdownRow[]
     feature: AiUsageBreakdownRow[]
   }
-  dataIncomplete?: boolean
-  missingRollupDays?: string[]
+  statsLimited?: boolean
+  statsLimit?: number
 }

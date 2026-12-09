@@ -200,6 +200,29 @@ export class AiAdminStore {
     return rows[0] ?? null
   }
 
+  async getPricingById(userId: string, id: string): Promise<AiModelPricingRow | null> {
+    const params = new URLSearchParams({ user_id: `eq.${userId}`, id: `eq.${id}`, select: '*', limit: '1' })
+    const rows = await this.requestJson<AiModelPricingRow[]>(`ai_model_pricing?${params.toString()}`)
+    return rows[0] ?? null
+  }
+
+  async updatePricing(
+    userId: string,
+    id: string,
+    patch: Pick<AiModelPricingRow, 'input_price_per_million' | 'cached_input_price_per_million' | 'output_price_per_million'>,
+  ): Promise<AiModelPricingRow> {
+    const params = new URLSearchParams({ user_id: `eq.${userId}`, id: `eq.${id}`, effective_to: 'is.null' })
+    const response = await this.request(`ai_model_pricing?${params.toString()}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify(patch),
+    })
+    if (!response.ok) throw new HttpError(response.status, 'ai_pricing_write_failed', 'AI 价格更新失败')
+    const rows = await response.json() as AiModelPricingRow[]
+    if (!rows[0]) throw new HttpError(409, 'ai_pricing_not_active', '当前价格已变更，请刷新后重试')
+    return rows[0]
+  }
+
   async insertPricing(input: AiModelPricingInsert): Promise<AiModelPricingRow> {
     const response = await this.request('ai_model_pricing', {
       method: 'POST',
@@ -354,6 +377,17 @@ export class AiAdminStore {
     const rows = await response.json() as AiUsageEventRow[]
     if (!rows[0]) throw new HttpError(404, 'ai_usage_not_found', '用量记录不存在或已作废')
     return rows[0]
+  }
+
+  async deleteUsageEvent(userId: string, id: string): Promise<boolean> {
+    const params = new URLSearchParams({ user_id: `eq.${userId}`, id: `eq.${id}`, usage_source: 'eq.manual' })
+    const response = await this.request(`ai_usage_events?${params.toString()}`, {
+      method: 'DELETE',
+      headers: { Prefer: 'return=representation' },
+    })
+    if (!response.ok) throw new HttpError(response.status, 'ai_usage_delete_failed', '补记删除失败')
+    const rows = await response.json() as AiUsageEventRow[]
+    return rows.length > 0
   }
 
   async getUsageEventByRequestId(userId: string, requestId: string): Promise<AiUsageEventRow | null> {

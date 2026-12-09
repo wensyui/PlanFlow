@@ -3,6 +3,13 @@ import type { AiAdminStore } from './store'
 import type { AiModelPricingRow } from './types'
 import type { AiModelPrice } from '../../../src/lib/ai/types'
 
+export interface AiPricingUpdateInput {
+  id?: unknown
+  inputPricePerMillion?: unknown
+  cachedInputPricePerMillion?: unknown
+  outputPricePerMillion?: unknown
+}
+
 export interface AiPricingInput {
   providerConfigId?: unknown
   model?: unknown
@@ -106,4 +113,24 @@ export async function createPricing(userId: string, input: AiPricingInput, store
     if (active) await store.reopenPricing(userId, active.id).catch(() => undefined)
     throw error
   }
+}
+
+/** Edits the current price row in place. Historical rows and usage snapshots stay unchanged. */
+export async function updatePricing(userId: string, input: AiPricingUpdateInput, store: AiAdminStore): Promise<AiModelPrice> {
+  const id = text(input.id, '价格 ID', 80)
+  const inputPrice = price(input.inputPricePerMillion, '输入单价') as number
+  const cachedPrice = price(input.cachedInputPricePerMillion, '缓存输入单价', false)
+  const outputPrice = price(input.outputPricePerMillion, '输出单价') as number
+
+  const existing = await store.getPricingById(userId, id)
+  if (!existing) throw new HttpError(404, 'ai_pricing_not_found', '价格记录不存在')
+  if (existing.effective_to !== null) {
+    throw new HttpError(409, 'ai_pricing_history_readonly', '历史价格不可编辑')
+  }
+  const row = await store.updatePricing(userId, id, {
+    input_price_per_million: inputPrice,
+    cached_input_price_per_million: cachedPrice,
+    output_price_per_million: outputPrice,
+  })
+  return toPriceView(row)
 }

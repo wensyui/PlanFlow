@@ -9,12 +9,13 @@ import {
 } from '../../lib/ai/configApi'
 import { AiApiError } from '../../lib/ai/apiClient'
 import { formatAiCost, formatAiCostExact, formatAiPrice, formatAiTokens, formatAiUnknownCount } from '../../lib/ai/format'
-import { createAiPrice, listAiPrices, type AiPriceCreateInput, type AiPriceView } from '../../lib/ai/pricingApi'
+import { createAiPrice, listAiPrices, updateAiPrice, type AiPriceCreateInput, type AiPriceUpdateInput, type AiPriceView } from '../../lib/ai/pricingApi'
 import {
-  createManualAiUsage, getAiUsageOverview, listAiUsageEvents, voidManualAiUsage,
+  createManualAiUsage, deleteManualAiUsage, getAiUsageOverview, listAiUsageEvents,
   type AiManualUsageInput, type AiUsageEventFilters,
 } from '../../lib/ai/usageApi'
 import type { AiFeature, AiUsageEvent, AiUsageOverview, AiUsageStatus } from '../../lib/ai/types'
+import { computeAiCost } from '../../lib/ai/cost'
 import { resolvedTimeZone } from '../../lib/ai/usagePeriods'
 import { demoConfigs, demoEvents, demoOverview, demoPrices } from '../../lib/ai/demo'
 import { AiSettings } from './aiSettings'
@@ -65,6 +66,10 @@ function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—'
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
+}
+
+function statsLimitText(value: number | undefined): string {
+  return (value ?? 20_000).toLocaleString('en-US')
 }
 
 function sourceLabel(source: AiUsageEvent['usageSource']): string {
@@ -178,7 +183,7 @@ function AiOverviewTab({ getAccessToken, demo, refreshKey }: { getAccessToken: (
   return <div className={`ai-overview ${localDemo ? "is-demo" : ""}`} data-ai-overview>
     {localDemo && !demo && <AiDemoNotice reason={error || '用量 API 暂不可用。'}/>}
     {error && !localDemo && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{error}</span><button type="button" className="text-btn" onClick={() => void load()}>重试</button></div>}
-    {overview.dataIncomplete && <div className="ai-list-error" role="status"><AlertTriangle size={14}/><span>部分历史 UTC 日尚未完成聚合，累计数据可能不完整；不会把缺失数据当作 0。</span></div>}
+    {overview.statsLimited && <div className="ai-list-error" role="status"><AlertTriangle size={14}/><span>当前统计最多覆盖 {statsLimitText(overview.statsLimit)} 条记录，更早的记录未计入统计；用量明细不受影响。</span></div>}
     <div className="ai-usage-cards">{cards.map(([label, summary]) => <article className="panel ai-usage-card" key={label}>
       <span>{label}费用</span>
       <b>{formatAiCost(summary.knownCostCny)}</b>
@@ -189,7 +194,7 @@ function AiOverviewTab({ getAccessToken, demo, refreshKey }: { getAccessToken: (
       <section className="panel ai-trend-panel">
         <div className="panel-heading"><div><h3>最近 30 天费用</h3><p>已知费用；未知费用单独计数</p></div><span className="muted-label">{timezone}</span></div>
         <AiTrendChart trend={overview.trend} timezone={timezone}/>
-        <p className="stats-note">当前周期按 {timezone} 时区统计；超过 6 个月的历史日聚合按 UTC 日展示。未知费用不按 0 计算。</p>
+        <p className="stats-note">当前周期按 {timezone} 时区统计；累计与明细直接基于原始记录。未知费用不按 0 计算。</p>
       </section>
       <div className="ai-breakdown-grid">
         {(['provider', 'model', 'feature'] as const).map(kind => <section className="panel ai-breakdown" key={kind}><div className="panel-heading"><div><h3>{kind === 'provider' ? 'Provider' : kind === 'model' ? '模型' : '功能'}</h3><p>累计费用与未知费用</p></div></div>{overview.breakdown[kind].length === 0 ? <p className="muted-paragraph">暂无数据</p> : overview.breakdown[kind].map(row => <div className="ai-breakdown-row" key={row.key}><span><b>{row.label}</b><small>{row.requests} 次 · {formatAiTokens(row.totalTokens)} Token</small></span><strong>{formatAiCost(row.knownCostCny)}</strong>{row.unknownCostCount > 0 && <em>{formatAiUnknownCount(row.unknownCostCount)}</em>}</div>)}</section>)}
@@ -206,6 +211,7 @@ function AiPricingTab({ configs, demo, refreshKey, getAccessToken, onNotify }: {
   const [error, setError] = useState('')
   const [localDemo, setLocalDemo] = useState(demo)
   const [adding, setAdding] = useState(false)
+  const [editing, setEditing] = useState<AiPriceView | null>(null)
   useEffect(() => {
     if (!configId && configs[0]) setConfigId(configs[0].id)
   }, [configs, configId])
@@ -237,42 +243,57 @@ function AiPricingTab({ configs, demo, refreshKey, getAccessToken, onNotify }: {
   return <section className="panel ai-pricing-panel" data-ai-pricing>
     {localDemo && !demo && <AiDemoNotice reason={error || '价格 API 暂不可用。'}/>}
     {error && !localDemo && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{error}</span><button type="button" className="text-btn" onClick={() => void load()}>重试</button></div>}
-    <div className="panel-heading"><div><h3>模型价格</h3><p>仅支持 CNY；价格版本追加，不修改历史。费用在请求发生时快照。</p></div><button type="button" className="primary-btn small" onClick={() => setAdding(true)} disabled={!config || readOnly} title={readOnly ? '演示模式不支持新增价格' : undefined}><Plus size={14}/> 新增价格</button></div>
-    <label className="ai-inline-select">Provider 配置<Select value={configId} onChange={e => setConfigId(e.target.value)}>{configs.map(item => <option key={item.id} value={item.id}>{configLabel(item)}</option>)}</Select></label>
-    {loading ? <div className="ai-loading"><Loader2 size={16} className="ai-spinner"/> 正在加载价格…</div> : error ? <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{error}</span><button type="button" className="text-btn" onClick={() => void load()}>重试</button></div> : prices.length === 0 ? <EmptyState icon={<Wallet/>} title="还没有价格" desc="为当前 Provider 的模型添加输入、输出 Token 单价。" action={<button type="button" className="primary-btn small" onClick={() => setAdding(true)}>添加价格</button>}/> : <div className="ai-price-list">{prices.map(price => <article className={`ai-price-card ${price.effectiveTo === null ? 'current' : ''}`} key={price.id}><div><b>{price.model}</b>{price.effectiveTo === null ? <span className="ai-badge default">当前</span> : <span className="ai-badge disabled">历史</span>}<small>生效 {formatDateTime(price.effectiveFrom)}{price.effectiveTo ? ` · 截至 ${formatDateTime(price.effectiveTo)}` : ''}</small></div><dl><div><dt>输入 / 百万</dt><dd>{formatAiPrice(price.inputPricePerMillion)}</dd></div><div><dt>缓存输入 / 百万</dt><dd>{price.cachedInputPricePerMillion === null ? '未设置' : formatAiPrice(price.cachedInputPricePerMillion)}</dd></div><div><dt>输出 / 百万</dt><dd>{formatAiPrice(price.outputPricePerMillion)}</dd></div></dl><small className="ai-price-version">版本 {price.pricingVersion} · CNY</small></article>)}</div>}
-    {adding && config && !readOnly && <AiPriceModal config={config} onClose={() => setAdding(false)} onSave={async (input) => { const token = await getAccessToken(); if (!token) throw new Error('请先登录云端账号'); await createAiPrice(input, token); onNotify('模型价格已保存'); setAdding(false); await load() }}/>}
+    <div className="panel-heading"><div><h3>模型价格</h3><p>仅支持 CNY；当前价格可直接编辑，编辑不影响历史用量的价格快照。</p></div><button type="button" className="primary-btn small" onClick={() => { setEditing(null); setAdding(true) }} disabled={!config || readOnly} title={readOnly ? '演示模式不支持新增价格' : undefined}><Plus size={14}/> 新增价格</button></div>
+    <label className="ai-inline-select">Provider 配置<Select value={configId} onChange={e => { setConfigId(e.target.value); setEditing(null); setAdding(false) }}>{configs.map(item => <option key={item.id} value={item.id}>{configLabel(item)}</option>)}</Select></label>
+    {loading ? <div className="ai-loading"><Loader2 size={16} className="ai-spinner"/> 正在加载价格…</div> : error ? <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{error}</span><button type="button" className="text-btn" onClick={() => void load()}>重试</button></div> : prices.length === 0 ? <EmptyState icon={<Wallet/>} title="还没有价格" desc="为当前 Provider 的模型添加输入、输出 Token 单价。" action={<button type="button" className="primary-btn small" onClick={() => setAdding(true)}>添加价格</button>}/> : <div className="ai-price-list">{prices.map(price => <article className={`ai-price-card ${price.effectiveTo === null ? 'current' : ''}`} key={price.id}><div><b>{price.model}</b>{price.effectiveTo === null ? <span className="ai-badge default">当前</span> : <span className="ai-badge disabled">历史</span>}{price.effectiveTo === null && !readOnly && <button type="button" className="text-btn ai-price-edit" onClick={() => { setAdding(false); setEditing(price) }} data-ai-price-edit={price.id}>编辑</button>}<small>生效 {formatDateTime(price.effectiveFrom)}{price.effectiveTo ? ` · 截至 ${formatDateTime(price.effectiveTo)}` : ''}</small></div><dl><div><dt>输入 / 百万</dt><dd>{formatAiPrice(price.inputPricePerMillion)}</dd></div><div><dt>缓存输入 / 百万</dt><dd>{price.cachedInputPricePerMillion === null ? '未设置' : formatAiPrice(price.cachedInputPricePerMillion)}</dd></div><div><dt>输出 / 百万</dt><dd>{formatAiPrice(price.outputPricePerMillion)}</dd></div></dl><small className="ai-price-version">版本 {price.pricingVersion} · CNY</small></article>)}</div>}
+    {adding && config && !readOnly && <AiPriceModal config={config} onClose={() => setAdding(false)} onSave={async (input) => { const token = await getAccessToken(); if (!token) throw new Error('请先登录云端账号'); await createAiPrice(input as AiPriceCreateInput, token); onNotify('模型价格已保存'); setAdding(false); await load() }}/>}
+    {editing && config && !readOnly && <AiPriceModal config={config} price={editing} onClose={() => setEditing(null)} onSave={async (input) => { const token = await getAccessToken(); if (!token) throw new Error('请先登录云端账号'); await updateAiPrice(input as AiPriceUpdateInput, token); onNotify('当前价格已更新'); setEditing(null); await load() }}/>}
   </section>
 }
 
-function AiPriceModal({ config, onClose, onSave }: { config: AiConfigView; onClose: () => void; onSave: (input: AiPriceCreateInput) => Promise<void> }) {
-  const [model, setModel] = useState(config.defaultModelId || '')
-  const [inputPrice, setInputPrice] = useState('')
-  const [cachedPrice, setCachedPrice] = useState('')
-  const [outputPrice, setOutputPrice] = useState('')
-  const [effectiveFrom, setEffectiveFrom] = useState(dateTimeLocalValue())
+function AiPriceModal({ config, price, onClose, onSave }: { config: AiConfigView; price?: AiPriceView; onClose: () => void; onSave: (input: AiPriceCreateInput | AiPriceUpdateInput) => Promise<void> }) {
+  const editing = Boolean(price)
+  const [model, setModel] = useState(price?.model ?? config.defaultModelId ?? '')
+  const [inputPrice, setInputPrice] = useState(price ? String(price.inputPricePerMillion) : '')
+  const [cachedPrice, setCachedPrice] = useState(price?.cachedInputPricePerMillion === null || price?.cachedInputPricePerMillion === undefined ? '' : String(price.cachedInputPricePerMillion))
+  const [outputPrice, setOutputPrice] = useState(price ? String(price.outputPricePerMillion) : '')
+  const [effectiveFrom, setEffectiveFrom] = useState(price ? price.effectiveFrom : dateTimeLocalValue())
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError('')
-    if (!model.trim()) { setError('请填写模型 ID'); return }
+    if (!editing && !model.trim()) { setError('请填写模型 ID'); return }
     const input = Number(inputPrice); const output = Number(outputPrice)
     const cached = cachedPrice.trim() ? Number(cachedPrice) : null
     if (!Number.isFinite(input) || input < 0 || !Number.isFinite(output) || output < 0 || (cached !== null && (!Number.isFinite(cached) || cached < 0))) { setError('单价必须是非负数'); return }
-    const date = new Date(effectiveFrom)
-    if (Number.isNaN(date.getTime())) { setError('生效时间无效'); return }
+    if (!editing) {
+      const date = new Date(effectiveFrom)
+      if (Number.isNaN(date.getTime())) { setError('生效时间无效'); return }
+      setSaving(true)
+      try {
+        await onSave({ providerConfigId: config.id, model: model.trim(), currency: 'CNY', inputPricePerMillion: input, cachedInputPricePerMillion: cached, outputPricePerMillion: output, effectiveFrom: date.toISOString() })
+      } catch (caught) { setError(errorText(caught)) } finally { setSaving(false) }
+      return
+    }
     setSaving(true)
     try {
-      await onSave({ providerConfigId: config.id, model: model.trim(), currency: 'CNY', inputPricePerMillion: input, cachedInputPricePerMillion: cached, outputPricePerMillion: output, effectiveFrom: date.toISOString() })
+      await onSave({ id: price!.id, inputPricePerMillion: input, cachedInputPricePerMillion: cached, outputPricePerMillion: output })
     } catch (caught) { setError(errorText(caught)) } finally { setSaving(false) }
   }
-  return <Modal title="新增模型价格" onClose={onClose}><form className="form-stack ai-price-form" onSubmit={submit} data-ai-price-form>
+  return <Modal title={editing ? '编辑当前价格' : '新增模型价格'} onClose={onClose}><form className="form-stack ai-price-form" onSubmit={submit} data-ai-price-form>
     <div className="ai-form-context">Provider：<b>{configLabel(config)}</b></div>
-    <label>模型 ID<input value={model} onChange={e => setModel(e.target.value)} maxLength={200} placeholder="例如 deepseek-chat" data-ai-price-model/></label>
+    {editing ? <>
+      <div className="ai-form-context">模型：<b>{price!.model}</b></div>
+      <div className="ai-form-context">生效时间：<b>{formatDateTime(price!.effectiveFrom)}</b>（只读）</div>
+      <div className="ai-form-note">修改只影响之后保存的用量记录；已保存记录的价格快照和金额保持不变。</div>
+    </> : <>
+      <label>模型 ID<input value={model} onChange={e => setModel(e.target.value)} maxLength={200} placeholder="例如 deepseek-chat" data-ai-price-model/></label>
+      <label>生效时间<input type="datetime-local" value={effectiveFrom} onChange={e => setEffectiveFrom(e.target.value)} required/></label>
+    </>}
     <div className="form-two"><label>输入单价（元 / 百万 Token）<input type="number" min="0" step="0.000001" value={inputPrice} onChange={e => setInputPrice(e.target.value)} required data-ai-price-input/></label><label>输出单价（元 / 百万 Token）<input type="number" min="0" step="0.000001" value={outputPrice} onChange={e => setOutputPrice(e.target.value)} required data-ai-price-output/></label></div>
     <label>缓存输入单价（可选，元 / 百万 Token）<input type="number" min="0" step="0.000001" value={cachedPrice} onChange={e => setCachedPrice(e.target.value)} data-ai-price-cached/></label>
-    <label>生效时间<input type="datetime-local" value={effectiveFrom} onChange={e => setEffectiveFrom(e.target.value)} required/></label>
     {error && <div className="form-error" role="alert">{error}</div>}
-    <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose} disabled={saving}>取消</button><button type="submit" className="primary-btn" disabled={saving} data-ai-price-save>{saving ? '保存中…' : '保存价格'}</button></div>
+    <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose} disabled={saving}>取消</button><button type="submit" className="primary-btn" disabled={saving} data-ai-price-save>{saving ? '保存中…' : editing ? '保存修改' : '保存价格'}</button></div>
   </form></Modal>
 }
 
@@ -292,7 +313,7 @@ function AiUsageTab({ configs, demo, refreshKey, getAccessToken, onNotify }: { c
   const [error, setError] = useState('')
   const [localDemo, setLocalDemo] = useState(demo)
   const [selected, setSelected] = useState<AiUsageEvent | null>(null)
-  const [voidTarget, setVoidTarget] = useState<AiUsageEvent | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<AiUsageEvent | null>(null)
   const [backfill, setBackfill] = useState(false)
   const [mobileFilters, setMobileFilters] = useState(false)
   const load = async (nextFilters = filters) => {
@@ -331,13 +352,13 @@ function AiUsageTab({ configs, demo, refreshKey, getAccessToken, onNotify }: { c
       {hasMore && <div className="ai-load-more"><button type="button" className="secondary-btn small" onClick={loadMore} disabled={loading}>{loading ? '加载中…' : '加载更多'}</button></div>}
     </>}
     {mobileFilters && <Modal title="筛选用量" onClose={() => setMobileFilters(false)}><div className="form-stack ai-usage-filter-form" data-ai-usage-filter-form><label>Provider<Select value={filters.providerConfigId || ''} onChange={e => updateFilter({ providerConfigId: e.target.value || undefined })}><option value="">全部服务</option>{configs.map(config => <option key={config.id} value={config.id}>{configLabel(config)}</option>)}</Select></label><label>模型<input value={filters.model || ''} onChange={e => updateFilter({ model: e.target.value || undefined })} placeholder="全部模型"/></label><label>功能<Select value={filters.feature || ''} onChange={e => updateFilter({ feature: (e.target.value || '') as AiFeature | '' })}><option value="">全部功能</option><option value="query">问答</option><option value="review">复盘</option><option value="risk">风险</option><option value="breakdown">拆解</option><option value="daily-plan">每日计划</option><option value="mutate">修改</option><option value="config_test">连接测试</option></Select></label><div className="modal-actions"><button type="button" className="secondary-btn" onClick={() => { updateFilter({ providerConfigId: undefined, model: undefined, feature: undefined }); setMobileFilters(false) }}>清除</button><button type="button" className="primary-btn" onClick={() => setMobileFilters(false)}>完成</button></div></div></Modal>}
-    {selected && <AiUsageDrawer event={selected} onClose={() => setSelected(null)} onVoid={!readOnly && selected.usageSource === 'manual' ? () => setVoidTarget(selected) : undefined}/>}
-    {voidTarget && <AiVoidModal event={voidTarget} onClose={() => setVoidTarget(null)} onSave={async (reason) => { const token = await getAccessToken(); if (!token) throw new Error('请先登录云端账号'); await voidManualAiUsage(voidTarget.id, reason, token); onNotify('补记已作废'); setVoidTarget(null); setSelected(null); await load({ ...filters, offset: 0 }) }}/>}
-    {backfill && !readOnly && <AiBackfillModal configs={configs} onClose={() => setBackfill(false)} onSave={async (input) => { const token = await getAccessToken(); if (!token) throw new Error('请先登录云端账号'); const result = await createManualAiUsage(input, token); onNotify(result.duplicate ? '该补记已存在' : '用量已补记'); if (!result.duplicate) { setBackfill(false); await load({ ...filters, offset: 0 }) } }}/>}
+    {selected && <AiUsageDrawer event={selected} onClose={() => setSelected(null)} onDelete={!readOnly && selected.usageSource === 'manual' ? () => setDeleteTarget(selected) : undefined}/>}
+    {deleteTarget && <AiDeleteModal event={deleteTarget} onClose={() => setDeleteTarget(null)} onSave={async () => { const token = await getAccessToken(); if (!token) throw new Error('请先登录云端账号'); await deleteManualAiUsage(deleteTarget.id, token); onNotify('补记已删除'); setDeleteTarget(null); setSelected(null); await load({ ...filters, offset: 0 }) }}/>}
+    {backfill && !readOnly && <AiBackfillModal configs={configs} getAccessToken={getAccessToken} onClose={() => setBackfill(false)} onSave={async (input) => { const token = await getAccessToken(); if (!token) throw new Error('请先登录云端账号'); const result = await createManualAiUsage(input, token); onNotify(result.duplicate ? '该补记已存在' : '用量已补记'); if (!result.duplicate) { setBackfill(false); await load({ ...filters, offset: 0 }) } }}/>}
   </section>
 }
 
-function AiUsageDrawer({ event, onClose, onVoid }: { event: AiUsageEvent; onClose: () => void; onVoid?: () => void }) {
+function AiUsageDrawer({ event, onClose, onDelete }: { event: AiUsageEvent; onClose: () => void; onDelete?: () => void }) {
   return <div className="drawer-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
     <aside className="task-drawer ai-usage-drawer" role="dialog" data-ai-usage-drawer aria-modal="true" aria-label="AI 用量详情">
       <div className="drawer-top"><div className="drawer-breadcrumb">AI 用量 <ChevronRight size={13}/> 详情</div><button type="button" className="icon-btn" onClick={onClose} aria-label="关闭用量详情">×</button></div>
@@ -351,29 +372,36 @@ function AiUsageDrawer({ event, onClose, onVoid }: { event: AiUsageEvent; onClos
         </div>
         <p className="stats-note">费用为请求发生时价格快照的估算值，不是 Provider 账单。未知 Token 或价格不会按 0 计算。</p>
         <p className="stats-note">记录 ID：{event.requestId}</p>
-        {onVoid && <div className="modal-actions"><button type="button" className="danger-text" onClick={onVoid} data-ai-void>作废补记</button></div>}
+        {onDelete && <div className="modal-actions"><button type="button" className="danger-text" onClick={onDelete} data-ai-delete>删除补记</button></div>}
       </div>
     </aside>
   </div>
 }
 
-function AiVoidModal({ event, onClose, onSave }: { event: AiUsageEvent; onClose: () => void; onSave: (reason: string) => Promise<void> }) {
-  const [reason, setReason] = useState('')
+function AiDeleteModal({ event, onClose, onSave }: { event: AiUsageEvent; onClose: () => void; onSave: () => Promise<void> }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const submit = async (form: FormEvent) => {
     form.preventDefault(); setError(''); setSaving(true)
-    try { await onSave(reason.trim()) } catch (caught) { setError(errorText(caught)) } finally { setSaving(false) }
+    try { await onSave() } catch (caught) { setError(errorText(caught)) } finally { setSaving(false) }
   }
-  return <Modal title="作废补记" onClose={onClose}><form className="form-stack" onSubmit={submit}>
-    <div className="ai-delete-warning"><AlertTriangle size={17}/><div><b>{event.providerName} · {event.model}</b><small>作废不会删除历史行，只会从统计中排除；自动记录不能作废。</small></div></div>
-    <label>作废原因（可选）<textarea rows={2} value={reason} onChange={e => setReason(e.target.value)} maxLength={500} placeholder="例如：重复补记、Token 填错"/></label>
+  return <Modal title="删除补记" onClose={onClose}><form className="form-stack" onSubmit={submit}>
+    <div className="ai-delete-warning"><AlertTriangle size={17}/><div><b>{event.providerName} · {event.model}</b><small>{formatDateTime(event.occurredAt)} · {formatAiCost(event.totalCostCny, { precise: true })}。删除后记录和统计都会立即移除，无法恢复；自动记录不能删除。</small></div></div>
     {error && <div className="form-error" role="alert">{error}</div>}
-    <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose} disabled={saving}>取消</button><button type="submit" className="danger-btn" disabled={saving}>{saving ? '作废中…' : '确认作废'}</button></div>
+    <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose} disabled={saving}>取消</button><button type="submit" className="danger-btn" disabled={saving} data-ai-delete-confirm>{saving ? '删除中…' : '确认删除'}</button></div>
   </form></Modal>
 }
 
-function AiBackfillModal({ configs, onClose, onSave }: { configs: AiConfigView[]; onClose: () => void; onSave: (input: AiManualUsageInput) => Promise<void> }) {
+interface BackfillPreview {
+  ok: boolean
+  text: string
+  total?: number | null
+  input?: number | null
+  cached?: number | null
+  output?: number | null
+}
+
+function AiBackfillModal({ configs, getAccessToken, onClose, onSave }: { configs: AiConfigView[]; getAccessToken: () => Promise<string | null>; onClose: () => void; onSave: (input: AiManualUsageInput) => Promise<void> }) {
   const first = configs.find(config => config.enabled) || configs[0]
   const [configId, setConfigId] = useState(first?.id || '')
   const [model, setModel] = useState(first?.defaultModelId || '')
@@ -381,19 +409,66 @@ function AiBackfillModal({ configs, onClose, onSave }: { configs: AiConfigView[]
   const [status, setStatus] = useState<AiUsageStatus>('success')
   const [occurredAt, setOccurredAt] = useState(dateTimeLocalValue())
   const [inputTokens, setInputTokens] = useState('')
-  const [cachedTokens, setCachedTokens] = useState('')
+  const [cachedTokens, setCachedTokens] = useState('0')
   const [outputTokens, setOutputTokens] = useState('')
   const [latency, setLatency] = useState('')
   const [errorCode, setErrorCode] = useState('')
+  const [prices, setPrices] = useState<AiPriceView[]>([])
+  const [pricesLoading, setPricesLoading] = useState(false)
+  const [pricesError, setPricesError] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const requestId = useRef(crypto.randomUUID())
   const config = configs.find(item => item.id === configId)
   const numberOrNull = (value: string): number | null => value.trim() ? Number(value) : null
+  useEffect(() => {
+    let cancelled = false
+    if (!configId) { setPrices([]); setPricesError(''); return }
+    setPricesLoading(true); setPricesError('')
+    const run = async () => {
+      try {
+        const token = await getAccessToken(); if (!token) throw new Error('请先登录云端账号')
+        const rows = await listAiPrices(configId, token)
+        if (!cancelled) setPrices(rows)
+      } catch (caught) {
+        if (!cancelled) { setPrices([]); setPricesError(errorText(caught)) }
+      } finally {
+        if (!cancelled) setPricesLoading(false)
+      }
+    }
+    void run()
+    return () => { cancelled = true }
+  }, [configId])
+  const occurredMs = useMemo(() => new Date(occurredAt).getTime(), [occurredAt])
+  const matchedPrice = useMemo(() => {
+    if (!Number.isFinite(occurredMs)) return null
+    const wanted = model.trim()
+    return prices.find(price => price.providerConfigId === configId && price.model === wanted
+      && Date.parse(price.effectiveFrom) <= occurredMs
+      && (price.effectiveTo === null || Date.parse(price.effectiveTo) > occurredMs)) ?? null
+  }, [prices, configId, model, occurredMs])
+  const preview = useMemo<BackfillPreview>(() => {
+    const input = numberOrNull(inputTokens)
+    const cached = numberOrNull(cachedTokens)
+    const output = numberOrNull(outputTokens)
+    const invalid = [input, cached, output].some(value => value !== null && (!Number.isFinite(value) || !Number.isInteger(value) || value < 0))
+    if (invalid) return { ok: false, text: 'Token 必须是非负整数。' }
+    if (input === null || output === null) return { ok: false, text: '输入和输出 Token 都填写后才能计算金额；留空会记为未知。' }
+    if (!Number.isFinite(occurredMs)) return { ok: false, text: '发生时间无效。' }
+    if (pricesLoading) return { ok: false, text: '正在加载价格…' }
+    if (pricesError) return { ok: false, text: '价格读取失败，保存后仍由服务端计算；当前无法预览金额。' }
+    if (!matchedPrice) return { ok: false, text: '未找到该模型在此时间的有效价格，金额将记为未知。请先在「价格」页添加。' }
+    if (cached === null) return { ok: false, text: '缓存 Token 留空会记为未知；无缓存请填 0。' }
+    if (cached > input) return { ok: false, text: '缓存 Token 不能大于输入 Token。' }
+    const cost = computeAiCost({ inputTokens: input, cachedInputTokens: cached, outputTokens: output, totalTokens: null }, matchedPrice)
+    if (cost.costStatus !== 'estimated') return { ok: false, text: '当前 Token 或价格无法计算金额，将记为未知。' }
+    return { ok: true, text: '', total: cost.totalCostCny, input: cost.inputCostCny, cached: cost.cachedInputCostCny, output: cost.outputCostCny }
+  }, [inputTokens, cachedTokens, outputTokens, occurredMs, pricesLoading, pricesError, matchedPrice])
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError('')
     if (!configId) { setError('请选择 Provider 配置'); return }
     if (!model.trim()) { setError('请填写模型 ID'); return }
+    if (!preview.ok && /Token 必须|缓存 Token 不能大于/.test(preview.text)) { setError(preview.text); return }
     const date = new Date(occurredAt)
     if (Number.isNaN(date.getTime())) { setError('发生时间无效'); return }
     setSaving(true)
@@ -402,12 +477,17 @@ function AiBackfillModal({ configs, onClose, onSave }: { configs: AiConfigView[]
     } catch (caught) { setError(errorText(caught)) } finally { setSaving(false) }
   }
   return <Modal title="补记用量" onClose={onClose}><form className="form-stack ai-backfill-form" onSubmit={submit} data-ai-backfill>
-    <div className="ai-form-note">补记是不可变账本记录，不用于修改自动记录；费用由服务端按发生时间的价格快照计算。</div>
+    <div className="ai-form-note">补记只用于新增手工记录；费用由服务端按发生时间的价格快照计算，下面只是核对用预览。</div>
     <label>Provider 配置<Select value={configId} onChange={e => { setConfigId(e.target.value); const next = configs.find(item => item.id === e.target.value); setModel(next?.defaultModelId || '') }}>{configs.map(item => <option key={item.id} value={item.id}>{configLabel(item)}</option>)}</Select></label>
     <label>模型 ID<input value={model} onChange={e => setModel(e.target.value)} maxLength={200} data-ai-backfill-model/></label>
     <div className="form-two"><label>功能<Select value={feature} onChange={e => setFeature(e.target.value as AiFeature)}><option value="query">问答</option><option value="review">复盘</option><option value="risk">风险</option><option value="breakdown">拆解</option><option value="daily-plan">每日计划</option><option value="mutate">修改</option><option value="config_test">连接测试</option></Select></label><label>状态<Select value={status} onChange={e => setStatus(e.target.value as AiUsageStatus)}><option value="success">成功</option><option value="invalid_output">无效输出</option><option value="provider_error">Provider 错误</option><option value="timeout">超时</option></Select></label></div>
     <label>发生时间<input type="datetime-local" value={occurredAt} onChange={e => setOccurredAt(e.target.value)} required/></label>
-    <div className="form-three"><label>输入 Token<input type="number" min="0" step="1" value={inputTokens} onChange={e => setInputTokens(e.target.value)} placeholder="未知可留空" data-ai-backfill-input/></label><label>缓存输入 Token<input type="number" min="0" step="1" value={cachedTokens} onChange={e => setCachedTokens(e.target.value)} placeholder="未知可留空" data-ai-backfill-cached/></label><label>输出 Token<input type="number" min="0" step="1" value={outputTokens} onChange={e => setOutputTokens(e.target.value)} placeholder="未知可留空" data-ai-backfill-output/></label></div>
+    <div className="form-three"><label>输入 Token<input type="number" min="0" step="1" value={inputTokens} onChange={e => setInputTokens(e.target.value)} placeholder="未知可留空" data-ai-backfill-input/></label><label>缓存输入 Token<input type="number" min="0" step="1" value={cachedTokens} onChange={e => setCachedTokens(e.target.value)} placeholder="无缓存请填 0" data-ai-backfill-cached/></label><label>输出 Token<input type="number" min="0" step="1" value={outputTokens} onChange={e => setOutputTokens(e.target.value)} placeholder="未知可留空" data-ai-backfill-output/></label></div>
+    <p className="ai-form-note">无缓存请填 0；留空表示未知，不会按 0 计算。</p>
+    <div className={`ai-cost-preview ${preview.ok ? 'ok' : 'unknown'}`} data-ai-backfill-preview>
+      <div className="ai-cost-preview-head"><span>预计费用</span><b>{preview.ok ? formatAiCostExact(preview.total) : '无法计算'}</b></div>
+      {preview.ok ? <dl><div><dt>输入</dt><dd>{formatAiCostExact(preview.input)}</dd></div><div><dt>缓存输入</dt><dd>{formatAiCostExact(preview.cached)}</dd></div><div><dt>输出</dt><dd>{formatAiCostExact(preview.output)}</dd></div></dl> : <p>{preview.text}</p>}
+    </div>
     <div className="form-two"><label>延迟（毫秒，可选）<input type="number" min="0" step="1" value={latency} onChange={e => setLatency(e.target.value)}/></label><label>错误码（可选）<input value={errorCode} onChange={e => setErrorCode(e.target.value)} maxLength={100}/></label></div>
     {config && <p className="ai-form-note">当前配置：{configLabel(config)}。未知 Token 或价格会显示为「未知」，不会按 0 计算。</p>}
     {error && <div className="form-error" role="alert">{error}</div>}

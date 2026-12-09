@@ -2508,6 +2508,16 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
 .ai-price-card dt { color: var(--muted); font-size: 8px; }
 .ai-price-card dd { margin: 3px 0 0; font-size: 10px; font-weight: 600; overflow-wrap: anywhere; }
 .ai-price-version { color: var(--muted); font-size: 8px; }
+.ai-price-edit { margin-left: auto; font-size: 9px; padding: 2px 0; }
+.ai-cost-preview { display: grid; gap: 7px; border: 1px solid #e4e6f0; background: #f8f9ff; border-radius: 9px; padding: 10px 11px; }
+.ai-cost-preview.unknown { border-color: #eadfbf; background: #fffbf0; }
+.ai-cost-preview-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ai-cost-preview-head span { color: var(--muted); font-size: 9px; }
+.ai-cost-preview-head b { font-size: 14px; }
+.ai-cost-preview p { margin: 0; color: #8a7340; font-size: 9px; line-height: 1.5; }
+.ai-cost-preview dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 0; }
+.ai-cost-preview dt { color: var(--muted); font-size: 8px; }
+.ai-cost-preview dd { margin: 2px 0 0; font-size: 9px; font-weight: 600; overflow-wrap: anywhere; }
 .ai-form-context { color: var(--muted); font-size: 10px; line-height: 1.5; }
 .ai-form-context b { color: var(--ink); }
 .ai-usage-filter-bar { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 10px; }

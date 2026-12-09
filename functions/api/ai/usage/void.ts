@@ -10,6 +10,7 @@ interface VoidBody {
   reason?: unknown
 }
 
+/** Legacy endpoint: kept for older clients; current UI deletes manual rows instead. */
 export async function onRequest(context: PagesContext): Promise<Response> {
   try {
     const { request, env } = context

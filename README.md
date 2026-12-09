@@ -53,16 +53,16 @@ VITE_SUPABASE_PUBLISHABLE_KEY=你的publishable公钥
 登录后从「我的 → AI 管理」或桌面侧边栏「AI 管理」进入：
 
 - 服务：管理 OpenAI Compatible 配置；
-- 价格：按 Provider 配置和模型维护 CNY 价格版本；
-- 用量：查看最近 6 个月明细、手工补记和费用概览；
+- 价格：按 Provider 配置和模型维护 CNY 价格；当前价格可直接编辑，历史价格只读，已保存用量的金额快照不变；
+- 用量：查看明细、手工补记和费用概览；手工补记可真实删除，自动记录不可删除；
 - 费用为价格快照估算，未知 Token/价格显示为未知，不按 0 计算；
 - 未登录、AI 服务不可用或配置读取失败时，页面显示带「演示数据」标识的固定示例；演示模式禁用所有写操作，不写入数据库。
 - API 成功但没有记录时显示真实空状态，不使用演示数据冒充真实记录；API 恢复后刷新会切回真实数据。
-- 补记记录和自动记录均按不可变账本处理，不提供直接编辑或删除；手工记录只能作废并保留审计行。
+- 自动记录按不可变账本处理；手工补记删除后立即从列表和统计中移除。
 - 手工补记使用服务端生成的 request UUID；`AI_USAGE_RECEIPT_SECRET` 的 HMAC 凭证导入仍留待有可信签发方时启用。
-- A2 的 rollup/cleanup 维护入口需要可选的 `AI_USAGE_MAINTENANCE_SECRET`；未配置时不影响普通配置、价格和用量查询。
+- `ai_usage_events` 是唯一统计源；`ai_usage_daily` 的 rollup/cleanup 已停用，原始事件不自动清理。累计统计最多读取最新 20,000 条，超过时页面明确提示。
 
-A2 的数据库迁移 `supabase/migrations/20261209_p1_ai_usage.sql` 只增加手工来源、作废字段和日聚合计数，不修改 `user_projects`、Push 表或 Realtime。该迁移尚未在真实数据库执行，执行前需要单独授权。
+A2 的数据库迁移 `supabase/migrations/20261209_p1_ai_usage.sql` 已包含手工来源、删除所需授权和日聚合计数；当前测试 Supabase 项目已执行该迁移，部署流程不会自动执行 SQL。它不修改 `user_projects`、Push 表或 Realtime。
 
 ## 3. 免费部署到 Cloudflare Pages
 

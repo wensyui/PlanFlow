@@ -10,7 +10,10 @@ import {
 } from '../../../src/lib/ai/usagePeriods'
 import type { AiFeature, AiUsageEvent, AiUsageOverview, AiUsagePeriodSummary, AiUsageStatus } from '../../../src/lib/ai/types'
 import type { AiAdminStore, AiUsageQuery } from './store'
-import type { AiUsageDailyRow, AiUsageEventRow } from './types'
+import type { AiUsageEventRow } from './types'
+
+/** Raw events are the only usage source. Overview scans at most this many. */
+export const AI_USAGE_OVERVIEW_LIMIT = 20_000
 
 const FEATURES = new Set<AiFeature>(['query', 'review', 'risk', 'breakdown', 'daily-plan', 'mutate', 'config_test'])
 const STATUSES = new Set<AiUsageStatus>(['success', 'invalid_output', 'provider_error', 'timeout'])
@@ -210,6 +213,19 @@ export async function voidManualUsage(userId: string, id: string, reason: unknow
   return toUsageView(await store.voidUsageEvent(userId, id, reasonText))
 }
 
+export async function deleteManualUsage(userId: string, id: string, store: AiAdminStore): Promise<{ id: string }> {
+  const eventId = text(id, '用量记录 ID', 80)
+  const event = await store.getUsageEventById(userId, eventId)
+  if (!event) throw new HttpError(404, 'ai_usage_not_found', '用量记录不存在')
+  if (event.usage_source !== 'manual') {
+    throw new HttpError(403, 'ai_usage_immutable', '自动记录不可删除')
+  }
+  if (!await store.deleteUsageEvent(userId, eventId)) {
+    throw new HttpError(404, 'ai_usage_not_found', '用量记录不存在或已删除')
+  }
+  return { id: eventId }
+}
+
 export async function listUsageEvents(userId: string, filters: AiUsageEventFilters, store: AiAdminStore): Promise<{ events: AiUsageEvent[]; hasMore: boolean }> {
   const limit = Math.max(1, Math.min(100, Number(filters.limit) || 50))
   const offset = Math.max(0, Number(filters.offset) || 0)
@@ -249,24 +265,13 @@ function addEvent(summary: AiUsagePeriodSummary, event: AiUsageEvent): void {
   if (event.costStatus === 'unknown') summary.unknownCostCount += 1
 }
 
-function addDaily(summary: AiUsagePeriodSummary, row: AiUsageDailyRow): void {
-  summary.requests += row.requests
-  summary.inputTokens += row.input_tokens
-  summary.cachedInputTokens += row.cached_input_tokens
-  summary.outputTokens += row.output_tokens
-  summary.totalTokens += row.total_tokens
-  summary.knownCostCny += row.known_cost_cny
-  summary.unknownUsageCount += row.unknown_usage_requests
-  summary.unknownCostCount += row.unknown_cost_requests
-}
-
 function inPeriod(event: AiUsageEvent, period: AiUsagePeriod): boolean {
   if (!period.from || !period.to) return true
   const time = Date.parse(event.occurredAt)
   return Number.isFinite(time) && time >= Date.parse(period.from) && time < Date.parse(period.to)
 }
 
-function buildBreakdown(events: AiUsageEvent[], daily: AiUsageDailyRow[]) {
+function buildBreakdown(events: AiUsageEvent[]) {
   const create = () => new Map<string, { label: string; requests: number; totalTokens: number; knownCostCny: number; unknownCostCount: number }>()
   const provider = create()
   const model = create()
@@ -284,16 +289,27 @@ function buildBreakdown(events: AiUsageEvent[], daily: AiUsageDailyRow[]) {
     add(model, event.model, event.model, event.totalTokens ?? 0, event.totalCostCny, event.costStatus === 'unknown' ? 1 : 0)
     add(feature, event.feature, event.feature, event.totalTokens ?? 0, event.totalCostCny, event.costStatus === 'unknown' ? 1 : 0)
   }
-  for (const row of daily) {
-    add(provider, row.provider_key, row.provider_name, row.total_tokens, row.known_cost_cny, row.unknown_cost_requests)
-    add(model, row.model, row.model, row.total_tokens, row.known_cost_cny, row.unknown_cost_requests)
-    add(feature, row.feature, row.feature, row.total_tokens, row.known_cost_cny, row.unknown_cost_requests)
-  }
   const rows = (map: ReturnType<typeof create>) => [...map.entries()]
     .map(([key, value]) => ({ key, ...value }))
     .sort((a, b) => b.knownCostCny - a.knownCostCny || b.requests - a.requests)
     .slice(0, 20)
   return { provider: rows(provider), model: rows(model), feature: rows(feature) }
+}
+
+/** Loads the newest raw events only; daily aggregates are never read. */
+async function loadOverviewEvents(userId: string, store: AiAdminStore): Promise<{ events: AiUsageEvent[]; statsLimited: boolean }> {
+  const events: AiUsageEvent[] = []
+  const pageSize = 500
+  let offset = 0
+  while (events.length < AI_USAGE_OVERVIEW_LIMIT) {
+    const take = Math.min(pageSize, AI_USAGE_OVERVIEW_LIMIT - events.length)
+    const rows = await store.listUsageEvents(userId, { limit: take, offset })
+    events.push(...rows.map(toUsageView))
+    if (rows.length < take) return { events, statsLimited: false }
+    offset += rows.length
+  }
+  const extra = await store.listUsageEvents(userId, { limit: 1, offset: AI_USAGE_OVERVIEW_LIMIT })
+  return { events, statsLimited: extra.length > 0 }
 }
 
 export async function usageOverview(
@@ -303,47 +319,20 @@ export async function usageOverview(
   now = new Date(),
 ): Promise<AiUsageOverview> {
   const timezone = typeof timeZoneInput === 'string' && isValidTimeZone(timeZoneInput) ? timeZoneInput : 'UTC'
-  const cutoff = aiUsageRawCutoff(now)
-  const cutoffStart = `${cutoff}T00:00:00.000Z`
-  const events: AiUsageEvent[] = []
-  let offset = 0
-  while (offset < 10_000) {
-    const rows = await store.listUsageEvents(userId, { from: cutoffStart, limit: 500, offset })
-    events.push(...rows.map(toUsageView))
-    if (rows.length < 500) break
-    offset += rows.length
-  }
-  const dailyRows = await store.listUsageDaily(userId, cutoff)
-  const daily = dailyRows.map(row => ({
-    ...row,
-    requests: Number(row.requests),
-    failed_requests: Number(row.failed_requests),
-    invalid_output_requests: Number(row.invalid_output_requests),
-    unknown_usage_requests: Number(row.unknown_usage_requests),
-    estimated_usage_requests: Number(row.estimated_usage_requests),
-    manual_usage_requests: Number(row.manual_usage_requests ?? 0),
-    unknown_cost_requests: Number(row.unknown_cost_requests),
-    input_tokens: Number(row.input_tokens),
-    cached_input_tokens: Number(row.cached_input_tokens),
-    output_tokens: Number(row.output_tokens),
-    total_tokens: Number(row.total_tokens),
-    known_cost_cny: Number(row.known_cost_cny),
-  }))
+  const { events, statsLimited } = await loadOverviewEvents(userId, store)
   const periods = aiUsagePeriods(now, timezone)
-  const summaryFor = (period: AiUsagePeriod, includeDaily: boolean): AiUsagePeriodSummary => {
+  const summaryFor = (period: AiUsagePeriod): AiUsagePeriodSummary => {
     const summary = emptySummary()
     summary.from = period.localFrom
     summary.to = period.localTo
     for (const event of events) if (inPeriod(event, period)) addEvent(summary, event)
-    if (includeDaily) for (const row of daily) addDaily(summary, row)
     return summary
   }
-  const today = summaryFor(periods.today, false)
-  const week = summaryFor(periods.week, false)
-  const month = summaryFor(periods.month, false)
+  const today = summaryFor(periods.today)
+  const week = summaryFor(periods.week)
+  const month = summaryFor(periods.month)
   const all = emptySummary()
   for (const event of events) addEvent(all, event)
-  for (const row of daily) addDaily(all, row)
   const trendDates = recentLocalDateKeys(now, timezone, 30)
   const trendMap = new Map(trendDates.map(date => [date, { date, requests: 0, totalTokens: 0, knownCostCny: 0, unknownCostCount: 0 }]))
   for (const event of events) {
@@ -360,6 +349,8 @@ export async function usageOverview(
     generatedAt: now.toISOString(),
     periods: { today, week, month, all },
     trend: [...trendMap.values()],
-    breakdown: buildBreakdown(events, daily),
+    breakdown: buildBreakdown(events),
+    statsLimited,
+    statsLimit: AI_USAGE_OVERVIEW_LIMIT,
   }
 }

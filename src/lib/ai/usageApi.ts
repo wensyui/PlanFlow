@@ -57,15 +57,14 @@ export async function getAiUsageOverview(
   return await aiRequestJson<AiUsageOverview>(`/usage/overview?${query.toString()}`, accessToken, options)
 }
 
-export async function voidManualAiUsage(
+export async function deleteManualAiUsage(
   id: string,
-  reason: string,
   accessToken: string,
   options: AiApiOptions = {},
-): Promise<{ event: AiUsageEvent }> {
-  return await aiRequestJson<{ event: AiUsageEvent }>(`/usage/void`, accessToken, options, {
-    method: 'POST',
-    body: JSON.stringify({ id, reason }),
+): Promise<{ id: string }> {
+  const query = new URLSearchParams({ id })
+  return await aiRequestJson<{ id: string }>(`/usage/manual?${query.toString()}`, accessToken, options, {
+    method: 'DELETE',
   })
 }
 

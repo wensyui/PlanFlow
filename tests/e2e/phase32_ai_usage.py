@@ -103,9 +103,9 @@ def summary(requests=0, tokens=0, cost=0.0, unknown_usage=0, unknown_cost=0):
     }
 
 
-def overview(events):
+def overview(events, stats_limited=False):
     total = summary(len(events), sum(event["totalTokens"] or 0 for event in events), sum(event["totalCostCny"] or 0 for event in events), sum(1 for event in events if event["costStatus"] == "unknown"))
-    return {
+    result = {
         "timezone": "Asia/Shanghai",
         "generatedAt": NOW,
         "periods": {"today": total, "week": total, "month": total, "all": total},
@@ -119,6 +119,10 @@ def overview(events):
             "feature": [{"key": "query", "label": "query", "requests": len(events), "totalTokens": sum(event["totalTokens"] or 0 for event in events), "knownCostCny": sum(event["totalCostCny"] or 0 for event in events), "unknownCostCount": sum(1 for event in events if event["costStatus"] == "unknown")}],
         },
     }
+    if stats_limited:
+        result["statsLimited"] = True
+        result["statsLimit"] = 20000
+    return result
 
 
 def install_ai2_mock(context, state):
@@ -156,8 +160,21 @@ def install_ai2_mock(context, state):
             state["prices"].insert(0, item)
             route.fulfill(status=201, content_type="application/json", body=json.dumps({"price": item}))
             return
+        if path == "/api/ai/pricing" and method == "PATCH":
+            target = next((item for item in state["prices"] if item["id"] == body.get("id")), None)
+            if not target:
+                route.fulfill(status=404, content_type="application/json", body=json.dumps({"error": "价格记录不存在", "code": "ai_pricing_not_found"}))
+                return
+            if target["effectiveTo"] is not None:
+                route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "历史价格不可编辑", "code": "ai_pricing_history_readonly"}))
+                return
+            target["inputPricePerMillion"] = body.get("inputPricePerMillion")
+            target["cachedInputPricePerMillion"] = body.get("cachedInputPricePerMillion")
+            target["outputPricePerMillion"] = body.get("outputPricePerMillion")
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"price": target}))
+            return
         if path == "/api/ai/usage/overview":
-            route.fulfill(status=200, content_type="application/json", body=json.dumps(overview(state["events"])))
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(overview(state["events"], state.get("statsLimited", False))))
             return
         if path == "/api/ai/usage/events":
             query = parse_qs(urlsplit(request.url).query)
@@ -165,6 +182,18 @@ def install_ai2_mock(context, state):
             offset = int(query.get("offset", ["0"])[0])
             items = state["events"][offset:offset + limit]
             route.fulfill(status=200, content_type="application/json", body=json.dumps({"events": items, "hasMore": offset + limit < len(state["events"])}))
+            return
+        if path == "/api/ai/usage/manual" and method == "DELETE":
+            query = parse_qs(urlsplit(request.url).query)
+            target = next((event for event in state["events"] if event["id"] == query.get("id", [""])[0]), None)
+            if not target:
+                route.fulfill(status=404, content_type="application/json", body=json.dumps({"error": "用量记录不存在", "code": "ai_usage_not_found"}))
+                return
+            if target["usageSource"] != "manual":
+                route.fulfill(status=403, content_type="application/json", body=json.dumps({"error": "自动记录不可删除", "code": "ai_usage_immutable"}))
+                return
+            state["events"] = [event for event in state["events"] if event["id"] != target["id"]]
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"id": target["id"]}))
             return
         if path == "/api/ai/usage/void" and method == "POST":
             target = next((event for event in state["events"] if event["id"] == body.get("id")), None)
@@ -242,7 +271,21 @@ def test_ai_workspace_pricing_usage_and_drawer(browser, cloud_url):
         modal.locator("[data-ai-price-save]").click()
         modal.wait_for(state="detached", timeout=8000)
         page.locator(".ai-price-card").filter(has_text="deepseek-chat").wait_for(timeout=8000)
+        assert page.locator(".ai-price-card").count() == 1
         assert "¥0.5" in page.locator(".ai-price-card").first.inner_text()
+
+        page.locator("[data-ai-price-edit]").first.click()
+        edit_dialog = page.locator(".modal").filter(has_text="编辑当前价格")
+        edit_dialog.wait_for(timeout=5000)
+        edit_modal = edit_dialog.locator("[data-ai-price-form]")
+        assert edit_modal.locator("[data-ai-price-model]").count() == 0
+        assert "生效时间" in edit_modal.inner_text() and "只读" in edit_modal.inner_text()
+        edit_modal.locator("[data-ai-price-input]").fill("0.8")
+        edit_modal.locator("[data-ai-price-save]").click()
+        edit_modal.wait_for(state="detached", timeout=8000)
+        page.locator(".ai-price-card").filter(has_text="¥0.8").wait_for(timeout=8000)
+        assert page.locator(".ai-price-card").count() == 1
+        assert len(state["prices"]) == 1
 
         page.locator('[data-ai-tab="usage"]').click()
         page.locator("[data-ai-usage]").wait_for(timeout=8000)
@@ -252,6 +295,13 @@ def test_ai_workspace_pricing_usage_and_drawer(browser, cloud_url):
         backfill.locator("[data-ai-backfill-model]").fill("deepseek-chat")
         backfill.locator("[data-ai-backfill-input]").fill("1000")
         backfill.locator("[data-ai-backfill-output]").fill("100")
+        assert backfill.locator("[data-ai-backfill-cached]").input_value() == "0"
+        page.locator("[data-ai-backfill-preview]").wait_for(timeout=5000)
+        assert "¥0.001000" in page.locator("[data-ai-backfill-preview]").inner_text()
+        backfill.locator("[data-ai-backfill-input]").fill("")
+        assert "无法计算" in page.locator("[data-ai-backfill-preview]").inner_text()
+        backfill.locator("[data-ai-backfill-input]").fill("1000")
+        assert "¥0.001000" in page.locator("[data-ai-backfill-preview]").inner_text()
         backfill.locator("[data-ai-backfill-save]").click()
         backfill.wait_for(state="detached", timeout=8000)
         page.locator("[data-ai-usage-event]").wait_for(timeout=8000)
@@ -259,16 +309,19 @@ def test_ai_workspace_pricing_usage_and_drawer(browser, cloud_url):
         page.locator("[data-ai-usage-event]").first.click()
         page.locator("[data-ai-usage-drawer]").wait_for(timeout=5000)
         assert "deepseek-chat" in page.locator("[data-ai-usage-drawer]").inner_text()
-        page.locator("[data-ai-void]").click()
-        void_modal = page.locator(".modal").filter(has_text="作废补记")
-        void_modal.wait_for(timeout=5000)
-        void_modal.locator("textarea").fill("测试作废")
-        void_modal.get_by_role("button", name="确认作废").click()
-        void_modal.wait_for(state="detached", timeout=8000)
+        page.locator("[data-ai-delete]").click()
+        delete_modal = page.locator(".modal").filter(has_text="删除补记")
+        delete_modal.wait_for(timeout=5000)
+        delete_modal.locator("[data-ai-delete-confirm]").click()
+        delete_modal.wait_for(state="detached", timeout=8000)
         page.get_by_text("还没有用量记录").wait_for(timeout=8000)
+        assert state["events"] == []
+
+        page.locator('[data-ai-tab="overview"]').click()
+        page.get_by_text("还没有用量记录").first.wait_for(timeout=8000)
         assert not errors, errors
         assert not [item for item in console_errors if "/api/ai/" in item]
-        print("PASS AI workspace pricing, usage, backfill and detail drawer")
+        print("PASS AI workspace price edit, backfill preview, delete and stats refresh")
     finally:
         context.close()
 
@@ -290,6 +343,19 @@ def test_ai_workspace_mobile(browser, cloud_url):
         page.locator('[data-ai-tab="usage"]').click()
         page.locator("[data-ai-usage-card]").wait_for(timeout=8000)
         assert page.locator(".ai-usage-desktop").is_hidden()
+        page.get_by_role("button", name="补记用量").first.click()
+        backfill = page.locator("[data-ai-backfill]")
+        backfill.wait_for(timeout=5000)
+        backfill.locator("[data-ai-backfill-model]").fill("deepseek-chat")
+        backfill.locator("[data-ai-backfill-input]").fill("1000")
+        backfill.locator("[data-ai-backfill-output]").fill("100")
+        assert backfill.locator("[data-ai-backfill-cached]").input_value() == "0"
+        page.locator("[data-ai-backfill-preview]").wait_for(timeout=5000)
+        assert "¥0.000700" in page.locator("[data-ai-backfill-preview]").inner_text()
+        overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        assert overflow <= 1, overflow
+        backfill.get_by_role("button", name="取消").click()
+        backfill.wait_for(state="detached", timeout=5000)
         page.locator(".ai-mobile-filter-toggle").click()
         page.get_by_role("dialog").filter(has_text="筛选用量").wait_for(timeout=5000)
         page.get_by_role("button", name="完成").click()
@@ -327,6 +393,44 @@ def test_ai_workspace_320(browser, cloud_url):
         context.close()
 
 
+def test_automatic_usage_cannot_be_deleted(browser, cloud_url):
+    errors, console_errors = [], []
+    context, page = new_page(browser, errors, console_errors)
+    state = {"configs": [config("cfg-1", "测试服务")], "prices": [price()], "events": [usage_event(source="provider")], "calls": []}
+    install_ai2_mock(context, state)
+    try:
+        seed()
+        goto_ai(page, cloud_url)
+        login(page, f"{AI_USER}@test.com")
+        page.locator('[data-ai-tab="usage"]').click()
+        page.locator("[data-ai-usage-event]").first.wait_for(timeout=8000)
+        page.locator("[data-ai-usage-event]").first.click()
+        page.locator("[data-ai-usage-drawer]").wait_for(timeout=5000)
+        assert page.locator("[data-ai-delete]").count() == 0
+        assert not errors, errors
+        print("PASS automatic usage has no delete action")
+    finally:
+        context.close()
+
+
+def test_overview_stats_limit_notice(browser, cloud_url):
+    errors, console_errors = [], []
+    context, page = new_page(browser, errors, console_errors)
+    state = {"configs": [config("cfg-1", "测试服务")], "prices": [price()], "events": [usage_event()], "calls": [], "statsLimited": True}
+    install_ai2_mock(context, state)
+    try:
+        seed()
+        goto_ai(page, cloud_url)
+        login(page, f"{AI_USER}@test.com")
+        notice = page.get_by_text("当前统计最多覆盖 20,000 条记录")
+        notice.wait_for(timeout=8000)
+        assert "更早的记录未计入统计" in notice.inner_text()
+        assert not errors, errors
+        print("PASS overview reports the 20000-record stats limit")
+    finally:
+        context.close()
+
+
 def main():
     mock_port = free_port()
     server = QuietServer(("127.0.0.1", mock_port), MockHandler)
@@ -348,6 +452,8 @@ def main():
                 test_ai_workspace_pricing_usage_and_drawer(browser, cloud_url)
                 test_ai_workspace_mobile(browser, cloud_url)
                 test_ai_workspace_320(browser, cloud_url)
+                test_automatic_usage_cannot_be_deleted(browser, cloud_url)
+                test_overview_stats_limit_notice(browser, cloud_url)
             finally:
                 browser.close()
         print("ALL PHASE 32 AI USAGE UI TESTS PASSED")

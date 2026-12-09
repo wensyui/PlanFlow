@@ -16,6 +16,13 @@ export interface AiPriceView extends AiModelPrice {
   currency: AiCurrency
 }
 
+export interface AiPriceUpdateInput {
+  id: string
+  inputPricePerMillion: number
+  cachedInputPricePerMillion: number | null
+  outputPricePerMillion: number
+}
+
 export async function listAiPrices(
   providerConfigId: string,
   accessToken: string,
@@ -33,6 +40,18 @@ export async function createAiPrice(
 ): Promise<AiPriceView> {
   const data = await aiRequestJson<{ price: AiPriceView }>('/pricing', accessToken, options, {
     method: 'POST',
+    body: JSON.stringify(input),
+  })
+  return data.price
+}
+
+export async function updateAiPrice(
+  input: AiPriceUpdateInput,
+  accessToken: string,
+  options: AiApiOptions = {},
+): Promise<AiPriceView> {
+  const data = await aiRequestJson<{ price: AiPriceView }>('/pricing', accessToken, options, {
+    method: 'PATCH',
     body: JSON.stringify(input),
   })
   return data.price
