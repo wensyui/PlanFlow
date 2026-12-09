@@ -46,7 +46,7 @@ try {
   ], { cwd: root, stdio: 'inherit' })
 
   const require = createRequire(import.meta.url)
-  const { errorResponse } = require(path.join(outDir, 'functions', '_lib', 'http.js'))
+  const { HttpError, errorResponse } = require(path.join(outDir, 'functions', '_lib', 'http.js'))
   const { AI_CHAT_ENABLED, aiChatEnabled, aiWriteEnabled } = require(path.join(outDir, 'functions', '_lib', 'ai', 'runtime.js'))
   const { parseAiKeyring, encryptAiApiKey } = require(path.join(outDir, 'functions', '_lib', 'ai', 'crypto.js'))
   const { AIProviderError } = require(path.join(outDir, 'functions', '_lib', 'ai', 'providers', 'types.js'))
@@ -87,6 +87,10 @@ try {
   ]
   let fallbackCursor = 0
   const nextUserId = () => fallbackUserIds[fallbackCursor++ % fallbackUserIds.length]
+
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  const QUERY_REQUEST_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  const MUTATE_REQUEST_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 
   const authUsers = new Map()
   globalThis.fetch = async (url, init) => {
@@ -318,18 +322,20 @@ try {
     authUsers.set(owner, owner)
     const response = await callChat(
       makeRequest(owner, { feature: 'mutate', messages: [{ role: 'user', content: '帮我创建一个任务' }] }),
-      makeDeps(store, provider, { requestId: 'req-mutate-ok', writeEnabled: true }),
+      makeDeps(store, provider, { requestId: MUTATE_REQUEST_ID, writeEnabled: true }),
     )
     assert.equal(response.status, 200)
     const body = await response.json()
     assert.equal(body.mode, 'mutate')
     assert.deepEqual(body.operation, proposal)
     assert.equal(body.applied, false)
+    assert.equal(body.usageRecorded, true)
     assert.equal(body.readOnly, undefined)
     assert.equal(provider.calls.length, 1)
     assert.equal(provider.calls[0].request.responseFormat, 'json')
     assert.match(provider.calls[0].request.messages[0].content, /写操作候选/)
-    const event = store.events.find(item => item.request_id === 'req-mutate-ok')
+    const event = store.events.find(item => item.request_id === MUTATE_REQUEST_ID)
+    assert.match(event.request_id, UUID_RE)
     assert.equal(event.feature, 'mutate')
     assert.equal(event.status, 'success')
     assert.equal(event.error_code, null)
@@ -478,7 +484,7 @@ try {
 
     const response = await callChat(
       makeRequest(userId, messageBody()),
-      makeDeps(store, provider, { requestId: 'req-success' }),
+      makeDeps(store, provider, { requestId: QUERY_REQUEST_ID }),
     )
     assert.equal(response.status, 200)
     const body = await response.json()
@@ -486,7 +492,9 @@ try {
     assert.equal(body.model, 'mock-model')
     assert.equal(body.finishReason, 'stop')
     assert.equal(body.readOnly, true)
-    assert.equal(body.requestId, 'req-success')
+    assert.equal(body.requestId, QUERY_REQUEST_ID)
+    assert.match(body.requestId, UUID_RE)
+    assert.equal(body.usageRecorded, true)
     assert.deepEqual(body.usage, { inputTokens: 100, cachedInputTokens: 20, outputTokens: 50, totalTokens: 150 })
 
     assert.equal(provider.calls.length, 1)
@@ -503,7 +511,8 @@ try {
     assert.equal(store.events.length, 1)
     const event = store.events[0]
     assert.equal(event.user_id, userId)
-    assert.equal(event.request_id, 'req-success')
+    assert.equal(event.request_id, QUERY_REQUEST_ID)
+    assert.match(event.request_id, UUID_RE)
     assert.equal(event.provider_config_id, 'cfg-1')
     assert.equal(event.feature, 'query')
     assert.equal(event.status, 'success')
@@ -526,6 +535,73 @@ try {
     assert.doesNotMatch(serialized, /sk-chat-must-not-leak/)
     assert.doesNotMatch(serialized, /api\.example\.com/)
     assert.doesNotMatch(serialized, new RegExp(store.configs.get(`${userId}:cfg-1`).api_key_ciphertext))
+  })
+
+  test('usage write failure does not block query answers', async () => {
+    const store = new MockStore()
+    const owner = nextUserId()
+    store.addConfig(await makeConfig({ owner }))
+    store.insertUsageEvent = async () => {
+      throw new HttpError(400, 'ai_usage_write_failed', 'AI 用量写入失败')
+    }
+    const provider = new MockProvider()
+    authUsers.set(owner, owner)
+    const response = await callChat(
+      makeRequest(owner, messageBody()),
+      makeDeps(store, provider, { requestId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }),
+    )
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.reply, '这是只读回答。')
+    assert.equal(body.usageRecorded, false)
+    assert.equal(body.readOnly, true)
+    assert.equal(provider.calls.length, 1)
+  })
+
+  test('usage write failure does not block mutate candidates', async () => {
+    const store = new MockStore()
+    const owner = nextUserId()
+    store.addConfig(await makeConfig({ owner }))
+    store.insertUsageEvent = async () => {
+      throw new HttpError(400, 'ai_usage_write_failed', 'AI 用量写入失败')
+    }
+    const provider = new MockProvider()
+    const proposal = {
+      type: 'create_task', projectId: 'proj-a', stageId: 's1',
+      title: 'AI 任务', priority: 'high', status: 'todo',
+    }
+    provider.result = { ...provider.result, text: JSON.stringify({ operation: proposal }) }
+    authUsers.set(owner, owner)
+    const response = await callChat(
+      makeRequest(owner, { feature: 'mutate', messages: [{ role: 'user', content: '帮我创建一个任务' }] }),
+      makeDeps(store, provider, { requestId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', writeEnabled: true }),
+    )
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.mode, 'mutate')
+    assert.deepEqual(body.operation, proposal)
+    assert.equal(body.applied, false)
+    assert.equal(body.usageRecorded, false)
+    assert.equal(provider.calls.length, 1)
+  })
+
+  test('invalid mutate output is not masked by usage failure', async () => {
+    const store = new MockStore()
+    const owner = nextUserId()
+    store.addConfig(await makeConfig({ owner }))
+    store.insertUsageEvent = async () => {
+      throw new HttpError(400, 'ai_usage_write_failed', 'AI 用量写入失败')
+    }
+    const provider = new MockProvider()
+    provider.result = { ...provider.result, text: 'not json' }
+    authUsers.set(owner, owner)
+    const response = await callChat(
+      makeRequest(owner, { feature: 'mutate', messages: [{ role: 'user', content: '创建任务' }] }),
+      makeDeps(store, provider, { requestId: 'abababab-abab-4bab-8bab-abababababab', writeEnabled: true }),
+    )
+    assert.equal(response.status, 502)
+    assert.equal((await response.json()).code, 'invalid_ai_output')
+    assert.equal(provider.calls.length, 1)
   })
 
   test('duplicate request ids are not billed twice', async () => {

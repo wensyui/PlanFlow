@@ -42,6 +42,7 @@ interface LabMessage extends LabChatMessage {
     requestId: string
     usage: AiChatUsage
     context: LabContextSummary
+    usageRecorded: boolean
   }
 }
 
@@ -85,6 +86,7 @@ export function AiLabPage({
   const [writeCandidate, setWriteCandidate] = useState<AiWriteCandidate | null>(null)
   const [writeStatus, setWriteStatus] = useState<AiWriteCandidateStatus | null>(null)
   const [writeCloud, setWriteCloud] = useState<'local' | 'pending' | undefined>(undefined)
+  const [writeUsageRecorded, setWriteUsageRecorded] = useState<boolean | null>(null)
   const [writeQuestion, setWriteQuestion] = useState('')
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
 
@@ -199,10 +201,12 @@ export function AiLabPage({
         setWriteCandidate(null)
         setWriteStatus(null)
         setWriteCloud(undefined)
+        setWriteUsageRecorded(null)
         const proposal = await proposeAiOperation(token, [{ role: 'user', content: question }], built.context, {
           providerConfigId: configId,
           ...(model ? { model } : {}),
         })
+        setWriteUsageRecorded(proposal.usageRecorded)
         if (proposal.operation === null) {
           setSendError('AI 未生成可执行操作。请换一种说法，或先查看只读数据。')
           return
@@ -219,7 +223,7 @@ export function AiLabPage({
         }
         setWriteCandidate(candidate.value)
         setWriteStatus('preview')
-        onNotify('已生成候选操作，尚未应用')
+        onNotify(proposal.usageRecorded ? '已生成候选操作，尚未应用' : '已生成候选操作，但用量记录暂不可用')
         return
       }
       const userMessage: LabMessage = { id: nextMessageId(), role: 'user', content: question }
@@ -232,9 +236,15 @@ export function AiLabPage({
         id: nextMessageId(),
         role: 'assistant',
         content: response.reply,
-        meta: { model: response.model, requestId: response.requestId, usage: response.usage, context: summary },
+        meta: {
+          model: response.model,
+          requestId: response.requestId,
+          usage: response.usage,
+          context: summary,
+          usageRecorded: response.usageRecorded,
+        },
       }])
-      onNotify('AI 回复完成')
+      onNotify(response.usageRecorded ? 'AI 回复完成' : 'AI 回复完成，但用量记录暂不可用')
     } catch (error) {
       const message = labErrorMessage(error)
       setSendError(message)
@@ -264,6 +274,7 @@ export function AiLabPage({
     setWriteCandidate(null)
     setWriteStatus(null)
     setWriteCloud(undefined)
+    setWriteUsageRecorded(null)
     setWriteQuestion('')
   }
 
@@ -293,6 +304,7 @@ export function AiLabPage({
     setWriteCandidate(null)
     setWriteStatus(null)
     setWriteCloud(undefined)
+    setWriteUsageRecorded(null)
     setWriteQuestion('')
     setSendError('')
   }
@@ -364,6 +376,10 @@ export function AiLabPage({
                 </div>}
           </section>
 
+          {mode === 'write' && writeUsageRecorded === false && (
+            <p className="ai-lab-usage-warning" role="status">候选已生成，但用量记录暂不可用。</p>
+          )}
+
           {mode === 'write' && (writeCandidate
             ? <AiOperationPreview
                 candidate={writeCandidate}
@@ -394,6 +410,7 @@ export function AiLabPage({
                           <span>{message.meta.context.empty ? '未注入上下文' : message.meta.context.commands.join('、')}</span>
                           {message.meta.context.truncated && <span className="warning">上下文已裁剪</span>}
                           <span>{message.meta.usage.totalTokens === null ? 'Token 未知' : `${message.meta.usage.totalTokens} tokens`}</span>
+                          {message.meta.usageRecorded === false && <span className="warning">回答已生成，但用量记录暂不可用</span>}
                           <span title={message.meta.requestId}>request {message.meta.requestId.slice(0, 18)}</span>
                         </div>}
                       </div>)}

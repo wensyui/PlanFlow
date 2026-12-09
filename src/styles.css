@@ -2711,3 +2711,5 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
   .ai-op-grid-head, .ai-op-row { grid-template-columns: 70px minmax(0, 1fr) minmax(0, 1fr); gap: 6px; padding: 7px 8px; }
   .ai-op-actions .primary-btn, .ai-op-actions .secondary-btn, .ai-op-actions .danger-btn { flex: 1 1 auto; justify-content: center; }
 }
+
+.ai-lab-usage-warning { margin: 0; border: 1px solid #f1d9c7; background: #fff8f1; color: #a66b3d; border-radius: 9px; padding: 8px 10px; font-size: 9px; line-height: 1.55; }

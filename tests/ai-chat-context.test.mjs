@@ -574,14 +574,19 @@ try {
     assert.equal(textB.includes('proj-a'), false)
   })
 
-  test('usage ids are server-derived and client x-request-id cannot merge requests', () => {
+  test('usage ids are server-derived UUIDs and client headers cannot choose them', () => {
     const url = 'https://planflow.test/api/ai/chat'
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
     const first = serverChatRequestId(new Request(url, { headers: { 'x-request-id': 'same-id' } }))
     const second = serverChatRequestId(new Request(url, { headers: { 'x-request-id': 'same-id' } }))
+    assert.match(first, uuid)
+    assert.match(second, uuid)
     assert.notEqual(first, second)
-    assert.match(first, /^chat:/)
+    assert.doesNotMatch(first, /^chat:/)
     const edged = serverChatRequestId(new Request(url, { headers: { 'cf-ray': 'abc12345' } }))
-    assert.equal(edged, 'chat:abc12345')
+    assert.match(edged, uuid)
+    assert.doesNotMatch(edged, /^chat:/)
+    assert.notEqual(edged, 'chat:abc12345')
   })
 
   test('duplicate request ids are still deduplicated by the ledger', async () => {
@@ -619,11 +624,12 @@ try {
       return new Response(JSON.stringify({
         reply: 'ok', model: 'mock-model', finishReason: 'stop',
         usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, totalTokens: 2 },
-        requestId: 'server-id', readOnly: true,
+        requestId: 'server-id', readOnly: true, usageRecorded: true,
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
     const result = await sendAiChat('access-token', [{ role: 'user', content: '帮我看看今天的任务' }], built.context, { fetcher })
     assert.equal(result.reply, 'ok')
+    assert.equal(result.usageRecorded, true)
     assert.ok(captured.url.endsWith('/api/ai/chat'))
     assert.equal(captured.init.headers.get('Authorization'), 'Bearer access-token')
     const body = JSON.parse(captured.init.body)

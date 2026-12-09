@@ -21,14 +21,12 @@ export const AI_CHAT_BURST_WINDOW_MS = 10_000
 const AI_CHAT_MAX_BODY_BYTES = 192 * 1024
 
 /**
- * Usage ids are server-derived. `x-request-id` is client-controlled and is
- * deliberately ignored so a client cannot merge distinct requests into one
- * ledger row; `cf-ray` is set by the edge and is safe to trust when present.
+ * Usage ids are server-derived UUIDs. `ai_usage_events.request_id` is a uuid
+ * column, so client headers (`x-request-id`) and `cf-ray` must never be used
+ * as the database id. A fresh random UUID is generated for every chat request.
  */
-export function serverChatRequestId(request: Request): string {
-  const ray = (request.headers.get('cf-ray') || '').trim()
-  if (/^[0-9a-z-]{8,128}$/i.test(ray)) return `chat:${ray}`
-  return `chat:${crypto.randomUUID()}`
+export function serverChatRequestId(_request: Request): string {
+  return crypto.randomUUID()
 }
 
 async function readChatJson<T>(request: Request): Promise<T> {

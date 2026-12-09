@@ -96,6 +96,7 @@ def install_ai_routes(context, state):
                 },
                 "requestId": "req-e2e-chat-1",
                 "readOnly": True,
+                "usageRecorded": state.get("usage_recorded", True),
             })
             return
         json_route(route, {"error": "未知 AI 路由", "code": "not_found"}, 404)
@@ -153,6 +154,11 @@ def run_desktop(browser, url, state):
         assert page.locator(".ai-lab-meta").inner_text().find("150 tokens") >= 0
         assert page.locator(".ai-lab-message.user").count() == 1
         assert page.locator(".ai-lab-message.assistant").count() == 1
+
+        state["usage_recorded"] = False
+        send_question(page, "再说一次今天的任务")
+        page.wait_for_selector("text=回答已生成，但用量记录暂不可用", timeout=10000)
+        state["usage_recorded"] = True
 
         page.get_by_role("button", name="清空对话").click()
         page.wait_for_selector("text=开始一次只读测试", timeout=8000)
@@ -229,7 +235,7 @@ def main():
             "VITE_AI_LAB_ENABLED": "true",
         })
         url = f"http://localhost:{port}"
-        state = {"chat_requests": []}
+        state = {"chat_requests": [], "usage_recorded": True}
         with sync_playwright() as playwright:
             try:
                 browser = playwright.chromium.launch(channel="chrome", headless=True)

@@ -52,6 +52,37 @@ function safeErrorMessage(error: unknown): string {
   return '[redacted]'
 }
 
+/** Keep diagnostic logs free of keys, tokens and oversized payloads. */
+function sanitizeLogText(value: unknown): string {
+  if (typeof value !== 'string') return 'none'
+  let text = value.replace(/\s+/g, ' ').trim()
+  text = text
+    .replace(/(bearer\s+)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[redacted]')
+    .replace(/(apikey=)[^&\s]+/gi, '$1[redacted]')
+    .replace(/(token=)[^&\s]+/gi, '$1[redacted]')
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text
+}
+
+async function readHttpErrorDetail(response: Response): Promise<{ code: string | null; message: string }> {
+  try {
+    const text = await response.text()
+    if (!text) return { code: null, message: 'none' }
+    try {
+      const parsed = JSON.parse(text) as { code?: unknown; message?: unknown }
+      return {
+        code: typeof parsed.code === 'string' ? sanitizeLogText(parsed.code) : null,
+        message: sanitizeLogText(typeof parsed.message === 'string' ? parsed.message : text),
+      }
+    } catch {
+      return { code: null, message: sanitizeLogText(text) }
+    }
+  } catch {
+    return { code: null, message: 'unreadable' }
+  }
+}
+
 function tableOf(path: string): string {
   return (path.split('?', 1)[0] || '').split('/')[0] || 'unknown'
 }
@@ -350,7 +381,16 @@ export class AiAdminStore {
       body: JSON.stringify([input]),
     })
     if (response.status === 409) return null
-    if (!response.ok) throw new HttpError(response.status, 'ai_usage_write_failed', 'AI 用量写入失败')
+    if (!response.ok) {
+      const detail = await readHttpErrorDetail(response)
+      console.error('ai_usage_insert_failed', {
+        requestId: this.requestId,
+        status: response.status,
+        code: detail.code,
+        message: detail.message,
+      })
+      throw new HttpError(response.status, 'ai_usage_write_failed', 'AI 用量写入失败')
+    }
     const rows = await response.json() as AiUsageEventRow[]
     return rows[0] ?? null
   }

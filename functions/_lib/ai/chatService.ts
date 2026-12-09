@@ -157,6 +157,7 @@ export interface AiChatReply {
   usage: AiChatUsageView
   requestId: string
   readOnly: true
+  usageRecorded: boolean
 }
 
 export interface AiChatMutateReply {
@@ -167,6 +168,7 @@ export interface AiChatMutateReply {
   usage: AiChatUsageView
   requestId: string
   applied: false
+  usageRecorded: boolean
 }
 
 export type AiChatResult = AiChatReply | AiChatMutateReply
@@ -466,6 +468,8 @@ function logUsageWriteFailure(requestId: string, error: unknown): void {
   // Never log provider keys, prompts or request bodies.
   console.error('ai_chat_usage_write_failed', {
     requestId,
+    status: error instanceof HttpError ? error.status : null,
+    code: error instanceof HttpError ? error.code : null,
     errorName: error instanceof Error ? error.name : 'UnknownError',
   })
 }
@@ -655,12 +659,14 @@ export async function runAiChat(
     cost_status: cost.costStatus,
     error_code: invalidOutput ? 'invalid_ai_output' : null,
   }
+  let usageRecorded = true
   try {
     await deps.store.insertUsageEvent(event)
   } catch (error) {
+    // The provider already succeeded and may have incurred a charge. Usage
+    // accounting must not block the answer; record the failure and continue.
+    usageRecorded = false
     logUsageWriteFailure(requestId, error)
-    if (error instanceof HttpError) throw error
-    throw new HttpError(503, 'ai_usage_write_failed', 'AI 用量记录失败')
   }
   if (invalidOutput) {
     throw new HttpError(502, 'invalid_ai_output', 'AI 未返回有效的结构化操作')
@@ -680,6 +686,7 @@ export async function runAiChat(
       usage,
       requestId,
       applied: false,
+      usageRecorded,
     }
   }
   return {
@@ -689,5 +696,6 @@ export async function runAiChat(
     usage,
     requestId,
     readOnly: true,
+    usageRecorded,
   }
 }

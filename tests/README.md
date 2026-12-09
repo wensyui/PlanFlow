@@ -70,7 +70,7 @@ node tests/server/ai-chat.test.mjs
 
 覆盖 Web Push aes128gcm 加密/解密、VAPID ES256、Supabase Auth JWT 缺失/伪造、VITE Supabase 环境别名、VAPID 公私钥不匹配、订阅跨账号隔离、endpoint 转移拒绝、多设备、Cron 去重/并发、410 清理、时区边界、失败退避、Cron Secret、Cron Worker、诊断脱敏和 fetch 绑定。当前基线：**18/18 通过**（2026-12-08）；不连接真实 Supabase、不发送真实 Push。
 
-AI 服务端测试覆盖 AES-256-GCM keyring/AAD/密钥轮换、SSRF、安全 fetch、用量收据、服务角色表范围、Provider 注册与 OpenAI Compatible 适配、配置 CRUD/默认切换/Key 掩码、模型列表失败降级和前端 API 路径/错误映射。基线：AI security **13/13**、AI config **10/10**、AI client **6/6**（2026-12-09）。AI Chat Gateway（A3-1/A3-3）Mock 测试覆盖鉴权、`AI_CHAT_ENABLED` 开关、30 次/分钟与 10 次/10 秒限流、Mock 回复、成功/失败用量记账、非法请求不记账、Key/密文/Base URL 不泄露、`AI_WRITE_ENABLED` 与 Preview 分支 fail-closed、mutate JSON 校验、多操作/非法输出拒绝和 `invalid_output` 记账；基线 **15/15**（2026-12-09），不调用真实 Provider。
+AI 服务端测试覆盖 AES-256-GCM keyring/AAD/密钥轮换、SSRF、安全 fetch、用量收据、服务角色表范围、Provider 注册与 OpenAI Compatible 适配、配置 CRUD/默认切换/Key 掩码、模型列表失败降级和前端 API 路径/错误映射。基线：AI security **14/14**、AI config **10/10**、AI client **6/6**（2026-12-09）。AI Chat Gateway（A3-1/A3-3）Mock 测试覆盖鉴权、`AI_CHAT_ENABLED` 开关、30 次/分钟与 10 次/10 秒限流、Mock 回复、成功/失败用量记账、非法请求不记账、Key/密文/Base URL 不泄露、`AI_WRITE_ENABLED` 与 Preview 分支 fail-closed、mutate JSON 校验、多操作/非法输出拒绝、UUID requestId、usage 写入失败不阻断回答（`usageRecorded=false`）和 `invalid_output` 记账；基线 **18/18**（2026-12-09），不调用真实 Provider。
 
 ## 浏览器回归测试
 

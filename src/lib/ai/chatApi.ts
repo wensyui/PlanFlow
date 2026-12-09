@@ -22,6 +22,7 @@ export interface AiChatResponse {
   usage: AiChatUsage
   requestId: string
   readOnly: true
+  usageRecorded: boolean
 }
 
 export interface AiChatMutateResponse {
@@ -32,6 +33,7 @@ export interface AiChatMutateResponse {
   usage: AiChatUsage
   requestId: string
   applied: false
+  usageRecorded: boolean
 }
 
 export interface AiChatRequestOptions extends AiApiOptions {

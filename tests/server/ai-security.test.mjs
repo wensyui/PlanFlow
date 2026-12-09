@@ -333,6 +333,33 @@ try {
     }
   })
 
+  test('AI admin store logs sanitized usage insert HTTP errors', async () => {
+    const original = console.error
+    const logs = []
+    console.error = (...args) => logs.push(args)
+    try {
+      const store = new AiAdminStore({
+        SUPABASE_URL: 'https://supabase.test',
+        SUPABASE_ANON_KEY: 'anon',
+        SUPABASE_SERVICE_ROLE_KEY: 'service-must-not-log',
+      }, 'req-usage-log', async () => new Response(JSON.stringify({
+        code: '22P02',
+        message: 'invalid input syntax for type uuid: "sk-live-secret-1234567890"',
+        details: 'Authorization=Bearer service-must-not-log',
+      }), { status: 400, headers: { 'content-type': 'application/json' } }))
+      await assert.rejects(
+        () => store.insertUsageEvent({ request_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }),
+        error => error instanceof HttpError && error.status === 400 && error.code === 'ai_usage_write_failed',
+      )
+      const text = JSON.stringify(logs)
+      assert.match(text, /ai_usage_insert_failed/)
+      assert.match(text, /22P02/)
+      assert.doesNotMatch(text, /sk-live-secret|service-must-not-log|Bearer/i)
+    } finally {
+      console.error = original
+    }
+  })
+
   test('migration and rollback contain the five AI tables and required RLS boundaries', () => {
     const migration = readFileSync(path.join(root, 'supabase', 'migrations', '20261208_p1_ai_security.sql'), 'utf8')
     const rollback = readFileSync(path.join(root, 'supabase', 'migrations', '20261208_p1_ai_security_rollback.sql'), 'utf8')

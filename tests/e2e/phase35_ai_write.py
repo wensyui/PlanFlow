@@ -82,6 +82,7 @@ def install_ai_routes(context, state):
                 "usage": {"inputTokens": 100, "cachedInputTokens": 20, "outputTokens": 50, "totalTokens": 150},
                 "requestId": f"req-mutate-{len(state['chat_requests'])}",
                 "applied": False,
+                "usageRecorded": state.get("usage_recorded", True),
             })
             return
         json_route(route, {"error": "未知 AI 路由", "code": "not_found"}, 404)
@@ -142,11 +143,14 @@ def run_desktop(browser, url, state):
             "type": "create_task", "projectId": "lab-p1", "stageId": "lab-p1-s1",
             "title": NEW_TITLE, "priority": "high", "status": "todo",
         }
+        state["usage_recorded"] = False
         request_candidate(page, state, "帮我创建一个标题为 AI 新任务的高优先级任务", create_operation)
+        assert page.get_by_text("候选已生成，但用量记录暂不可用。").count() >= 1
         assert page.locator(".ai-op-preview").inner_text().find("创建任务") >= 0
         assert page.locator(".ai-op-preview").inner_text().find(NEW_TITLE) >= 0
         page.locator(".ai-op-preview").get_by_role("button", name="取消").click()
         page.wait_for_selector("text=已取消，不会写入任何数据。", timeout=8000)
+        state["usage_recorded"] = True
         page.goto(f"{url}/#projects")
         wait_app(page)
         open_project(page)
@@ -272,7 +276,7 @@ def main():
             "VITE_AI_WRITE_LAB_ENABLED": "true",
         })
         url = f"http://localhost:{port}"
-        state = {"chat_requests": [], "operation": None}
+        state = {"chat_requests": [], "operation": None, "usage_recorded": True}
         with sync_playwright() as playwright:
             try:
                 browser = playwright.chromium.launch(channel="chrome", headless=True)
