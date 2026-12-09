@@ -89,8 +89,9 @@ export function TodayPage({today,todayTasks,upcoming,onOpen,onDone}:{today:strin
   </>
 }
 
-export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout}:{userEmail:string|null;onNavigate:(page:'today'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'settings')=>void;onLogin:()=>void;onLogout:()=>void}) {
-  const links:[('today'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'settings'),ReactNode,string,string][] = [
+export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout,aiLabEnabled=false}:{userEmail:string|null;onNavigate:(page:'today'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'ai-lab'|'settings')=>void;onLogin:()=>void;onLogout:()=>void;aiLabEnabled?:boolean}) {
+  type MoreLink = ['today'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'ai-lab'|'settings',ReactNode,string,string]
+  const links: MoreLink[] = [
     ['today',<CalendarCheck size={18}/>,'今日任务','今天到期与逾期'],
     ['schedule',<Clock3 size={18}/>,'每日计划','按小时安排一天'],
     ['templates',<Layers size={18}/>,'项目模板','从模板快速创建'],
@@ -99,6 +100,7 @@ export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout}:{userEmai
     ['ai',<Sparkles size={18}/>,'AI 管理','服务、价格与用量'],
     ['settings',<Settings size={18}/>,'设置与数据','账号、同步与备份'],
   ]
+  if (aiLabEnabled) links.splice(6, 0, ['ai-lab',<FlaskConical size={18}/>,'AI 测试','只读上下文工作台'])
   return <>
     <div className="page-heading mobile-my-heading"><div><h1>我的</h1></div></div>
     <section className="panel mobile-account-panel"><div className="mobile-account-avatar">{(userEmail?.[0] || 'P').toUpperCase()}</div><div><b>{userEmail || '本地体验模式'}</b><small>{userEmail ? '云端同步已开启' : '数据保存在当前浏览器'}</small></div>{userEmail ? <button type="button" className="secondary-btn small" onClick={onLogout}><LogOut size={14}/> 退出登录</button> : <button type="button" className="primary-btn small" onClick={onLogin}><LogIn size={14}/> 登录</button>}</section>
