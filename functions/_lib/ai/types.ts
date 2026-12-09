@@ -131,6 +131,8 @@ export interface AiUsageEventRow {
   error_code: string | null
   occurred_at: string
   created_at: string
+  voided_at: string | null
+  voided_reason: string | null
 }
 
 export interface AiUsageEventInsert {
@@ -178,6 +180,7 @@ export interface AiUsageDailyRow {
   invalid_output_requests: number
   unknown_usage_requests: number
   estimated_usage_requests: number
+  manual_usage_requests: number
   unknown_cost_requests: number
   input_tokens: number
   cached_input_tokens: number

@@ -2473,3 +2473,157 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
   .stats-trend-bar-value { font-size: 10.5px; }
   .stats-trend-bar-label { font-size: 10px; }
 }
+/* P1-3A2 AI management workspace */
+.ai-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.ai-page-heading { margin-bottom: 0; }
+.ai-tabs { display: flex; gap: 4px; width: 100%; overflow-x: auto; scrollbar-width: none; }
+.ai-tabs::-webkit-scrollbar { display: none; }
+.ai-tabs > button { flex: 0 0 auto; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 13px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #73788d; font-size: 11px; white-space: nowrap; }
+.ai-tabs > button.active { border-color: #6d75df; background: #eef0ff; color: #5f67ca; font-weight: 700; }
+.ai-list-icon { font-size: 16px; line-height: 1; font-weight: 700; }
+.ai-usage-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ai-usage-card { display: grid; gap: 6px; min-width: 0; }
+.ai-usage-card > span { color: var(--muted); font-size: 10px; }
+.ai-usage-card > b { color: #34374c; font-size: clamp(18px, 2vw, 25px); line-height: 1.2; overflow-wrap: anywhere; }
+.ai-usage-card > small { color: var(--muted); font-size: 9px; line-height: 1.5; overflow-wrap: anywhere; }
+.ai-usage-card > em { color: #b25d56; font-size: 9px; font-style: normal; }
+.ai-trend-panel, .ai-overview { min-width: 0; }
+.ai-breakdown-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ai-breakdown { min-width: 0; }
+.ai-breakdown-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; align-items: center; padding: 8px 0; border-top: 1px solid #f2f3f6; }
+.ai-breakdown-row > span { display: grid; gap: 2px; min-width: 0; }
+.ai-breakdown-row b { font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-breakdown-row small { color: var(--muted); font-size: 8px; }
+.ai-breakdown-row strong { font-size: 10px; white-space: nowrap; }
+.ai-breakdown-row em { grid-column: 1 / -1; color: #b25d56; font-size: 8px; font-style: normal; }
+.ai-inline-select { display: grid; gap: 6px; max-width: 360px; margin-bottom: 12px; font-size: 10px; font-weight: 600; color: #656a7e; }
+.ai-price-list { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.ai-price-card { display: grid; gap: 8px; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: #fff; }
+.ai-price-card.current { border-color: #c9cdf2; background: #fbfbff; }
+.ai-price-card > div:first-child { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.ai-price-card > div:first-child b { font-size: 12px; overflow-wrap: anywhere; }
+.ai-price-card > div:first-child small { color: var(--muted); font-size: 8.5px; width: 100%; }
+.ai-price-card dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 0; }
+.ai-price-card dl > div { min-width: 0; border-top: 1px solid #f2f3f6; padding-top: 7px; }
+.ai-price-card dt { color: var(--muted); font-size: 8px; }
+.ai-price-card dd { margin: 3px 0 0; font-size: 10px; font-weight: 600; overflow-wrap: anywhere; }
+.ai-price-version { color: var(--muted); font-size: 8px; }
+.ai-form-context { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.ai-form-context b { color: var(--ink); }
+.ai-usage-filter-bar { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 10px; }
+.ai-usage-filters { display: flex; align-items: flex-end; gap: 8px; flex: 1; min-width: 0; flex-wrap: wrap; }
+.ai-usage-filters label { display: grid; gap: 4px; font-size: 9px; color: var(--muted); min-width: 130px; }
+.ai-usage-filters input, .ai-usage-filters .select-trigger { min-height: 34px; }
+.ai-mobile-filter-toggle { display: none; }
+.ai-usage-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.ai-usage-table th { color: var(--muted); font-size: 8.5px; font-weight: 600; text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ai-usage-table td { padding: 9px 6px; border-bottom: 1px solid #f4f5f8; vertical-align: top; }
+.ai-usage-table tr { cursor: pointer; }
+.ai-usage-table tr:hover { background: #fbfbff; }
+.ai-usage-table td b { display: block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-usage-table td small { display: block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 8.5px; }
+.ai-usage-status, .ai-source-badge { display: inline-flex; border-radius: 20px; padding: 3px 7px; background: #f1f2f6; color: #8e94a8; font-size: 8px; white-space: nowrap; }
+.ai-usage-status.success { background: #eaf7f0; color: #3e9b70; }
+.ai-usage-status.provider_error, .ai-usage-status.timeout { background: #fff1ef; color: #c3655e; }
+.ai-usage-status.invalid_output { background: #fff7e9; color: #b7843e; }
+.ai-usage-mobile { display: none; }
+.ai-usage-mobile-card { display: grid; gap: 7px; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 11px; color: var(--ink); }
+.ai-usage-mobile-top, .ai-usage-mobile-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
+.ai-usage-mobile-top b { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-usage-mobile-top small, .ai-usage-mobile-meta span { color: var(--muted); font-size: 9px; }
+.ai-usage-mobile-meta b { font-size: 11px; white-space: nowrap; }
+.ai-load-more { display: flex; justify-content: center; padding-top: 12px; }
+.ai-usage-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 16px 0; }
+.ai-usage-detail-grid > div { display: grid; gap: 3px; min-width: 0; border-top: 1px solid #f2f3f6; padding-top: 8px; }
+.ai-usage-detail-grid span { color: var(--muted); font-size: 9px; }
+.ai-usage-detail-grid b { font-size: 11px; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .ai-tabs { margin-inline: -2px; padding-bottom: 2px; }
+  .ai-usage-cards { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ai-usage-card { padding: 11px; gap: 4px; }
+  .ai-usage-card > b { font-size: clamp(17px, 5.2vw, 23px); }
+  .ai-breakdown-grid, .ai-price-list { grid-template-columns: 1fr; }
+  .ai-usage-filter-bar { align-items: center; }
+  .ai-mobile-filter-toggle { display: inline-flex; }
+  .ai-usage-filters { display: none; }
+  .ai-usage-desktop { display: none; }
+  .ai-usage-mobile { display: grid; gap: 8px; }
+  .ai-price-card dl { grid-template-columns: 1fr 1fr; }
+  .ai-usage-detail-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 359px) {
+  .ai-usage-cards { grid-template-columns: 1fr; }
+  .ai-usage-card > b { font-size: 21px; }
+}
+
+/* P1-3A2 UI fixes: demo state, segmented tabs and unified AI form controls */
+.ai-demo-notice { display: flex; align-items: flex-start; gap: 10px; border: 1px solid #eadfbf; background: #fffbf0; border-radius: 10px; padding: 11px 12px; color: #7d642f; }
+.ai-demo-notice > div { display: grid; gap: 3px; min-width: 0; }
+.ai-demo-notice b { font-size: 11px; }
+.ai-demo-notice small { color: #9a7d42; font-size: 9px; line-height: 1.5; overflow-wrap: anywhere; }
+.ai-demo-badge { flex: none; border-radius: 20px; padding: 3px 7px; background: #f1d99f; color: #735b22; font-size: 8px; font-weight: 700; }
+.ai-service-actions button:disabled { opacity: .48; cursor: not-allowed; }
+.ai-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.ai-tabs > button { min-width: 0; min-height: 42px; padding: 0 8px; border: 0; border-left: 1px solid var(--line); border-radius: 0; background: transparent; color: #7d8296; font-size: 11px; font-weight: 500; gap: 5px; }
+.ai-tabs > button:first-child { border-left: 0; }
+.ai-tabs > button:hover { background: #f8f8fc; }
+.ai-tabs > button.active { background: #eef0ff; color: #5f67ca; font-weight: 700; box-shadow: inset 0 -2px 0 #6d75df; }
+.ai-tabs > button svg, .ai-tabs > button .ai-list-icon { flex: none; }
+.ai-usage-filters input { width: 100%; height: 36px; box-sizing: border-box; border: 1px solid #e3e6ef; border-radius: 9px; background: #fff; color: #4d5268; font-size: 12px; font-weight: 400; padding: 0 11px; outline: none; }
+.ai-usage-filters input::placeholder { color: #a1a5b4; }
+.ai-usage-filters input:focus { border-color: #9ea5e8; box-shadow: 0 0 0 3px #6d75df16; }
+.ai-usage-filter-form input, .ai-usage-filter-form .select-trigger,
+.ai-backfill-form input, .ai-backfill-form .select-trigger,
+.ai-price-form input, .ai-price-form .select-trigger { box-sizing: border-box; height: 44px; border: 1px solid #e3e6ef; border-radius: 9px; background: #fff; color: #4d5268; font-size: 14px; font-weight: 400; padding: 0 11px; }
+.ai-usage-filter-form input::placeholder, .ai-backfill-form input::placeholder, .ai-price-form input::placeholder { color: #a1a5b4; }
+.ai-usage-filter-form input:focus, .ai-usage-filter-form .select-trigger:focus-visible,
+.ai-backfill-form input:focus, .ai-backfill-form .select-trigger:focus-visible,
+.ai-price-form input:focus, .ai-price-form .select-trigger:focus-visible { outline: none; border-color: #9ea5e8; box-shadow: 0 0 0 3px #6d75df16; }
+@media (max-width: 767px) {
+  .ai-tabs > button { min-height: 44px; padding: 0 4px; font-size: 10.5px; gap: 3px; }
+  .ai-tabs > button .ai-list-icon { font-size: 14px; }
+  .ai-usage-filters input { height: 44px; font-size: 14px; }
+}
+@media (max-width: 359px) {
+  .ai-tabs > button { font-size: 9.5px; gap: 2px; }
+  .ai-tabs > button svg { width: 12px; height: 12px; }
+}
+
+/* Final AI tab geometry: four equal segments, no content-sized buttons. */
+.ai-tabs { justify-self: stretch; align-self: stretch; width: 100%; max-width: 100%; margin-inline: 0; }
+.ai-tabs > button { width: 100%; min-width: 0; justify-self: stretch; }
+
+/* A2 final UI polish: card rhythm and SVG trend chart */
+.ai-overview { display: grid; gap: 16px; }
+.ai-usage-cards { gap: 16px; }
+.ai-usage-card { gap: 8px; }
+.ai-breakdown-grid { gap: 16px; }
+.ai-trend-panel { padding-bottom: 14px; }
+.ai-trend-chart { display: grid; gap: 10px; min-width: 0; }
+.ai-trend-chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ai-trend-chart-head span { font-size: 10px; font-weight: 700; color: var(--ink); }
+.ai-trend-chart-head small { font-size: 9px; color: var(--muted); }
+.ai-trend-chart-canvas { position: relative; width: 100%; min-width: 0; }
+.ai-trend-chart-canvas svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ai-trend-grid-line { stroke: #eef0f6; stroke-width: 1; }
+.ai-trend-axis-label { fill: #9da2b1; font-size: 10px; font-family: inherit; }
+.ai-trend-axis-label.x { fill: #8b90a4; font-size: 9.5px; }
+.ai-trend-area { fill: url(#aiTrendFill); }
+.ai-trend-line { fill: none; stroke: #6d75df; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.ai-trend-dot { fill: #fff; stroke: #6d75df; stroke-width: 1.8; }
+.ai-trend-dot.active { fill: #6d75df; stroke: #fff; stroke-width: 2; }
+.ai-trend-cursor { stroke: #b9bee9; stroke-width: 1; stroke-dasharray: 3 3; }
+.ai-trend-hit { fill: transparent; cursor: crosshair; touch-action: none; }
+.ai-trend-tooltip { position: absolute; top: 8px; z-index: 2; display: grid; gap: 2px; min-width: 126px; max-width: 190px; padding: 7px 9px; border: 1px solid #e3e6f2; border-radius: 8px; background: rgba(255,255,255,.97); box-shadow: 0 6px 20px #222a5018; transform: translateX(-50%); pointer-events: none; }
+.ai-trend-tooltip b { font-size: 10px; color: var(--ink); }
+.ai-trend-tooltip span { font-size: 9px; color: var(--muted); white-space: nowrap; }
+.ai-trend-tooltip strong { color: var(--ink); }
+.ai-trend-tooltip em { color: #b25d56; font-size: 8.5px; font-style: normal; }
+.ai-trend-chart-note { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.5; }
+@media (max-width: 767px) {
+  .ai-overview { gap: 12px; }
+  .ai-usage-cards { gap: 12px; }
+  .ai-breakdown-grid { gap: 12px; }
+  .ai-trend-tooltip { min-width: 112px; padding: 6px 8px; }
+  .ai-trend-chart-head { margin-bottom: 2px; }
+}

@@ -32,6 +32,7 @@ node tests/server/push.test.mjs
 node tests/server/ai-security.test.mjs
 node tests/server/ai-config.test.mjs
 node tests/server/ai-client.test.mjs
+node tests/server/ai-usage.test.mjs
 ```
 
 覆盖 Web Push aes128gcm 加密/解密、VAPID ES256、Supabase Auth JWT 缺失/伪造、VITE Supabase 环境别名、VAPID 公私钥不匹配、订阅跨账号隔离、endpoint 转移拒绝、多设备、Cron 去重/并发、410 清理、时区边界、失败退避、Cron Secret、Cron Worker、诊断脱敏和 fetch 绑定。当前基线：**18/18 通过**（2026-12-08）；不连接真实 Supabase、不发送真实 Push。
@@ -88,6 +89,8 @@ python tests/e2e/phase28_startup_gate.py
 python tests/e2e/phase29_sync_reliability.py
 python tests/e2e/phase30_web_push.py
 python tests/e2e/phase31_ai_config.py
+python tests/e2e/phase32_ai_usage.py
+python tests/e2e/phase33_ai_demo.py
 python tests/e2e/ui_smoke.py
 ```
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Activity, Archive, ArrowLeft, ArrowRight, BookOpen, CalendarCheck, CalendarDays, Check, CheckCircle2,
-  ChevronRight, Clock3, Cloud, Code2, Database, Download, Eye, FlaskConical, FolderKanban, GraduationCap, HardDrive, Layers, LogIn, LogOut, MoreHorizontal, Pencil, Plane, Plus, RefreshCw, Search, Settings, Trash2,
+  ChevronRight, Clock3, Cloud, Code2, Database, Download, Eye, FlaskConical, FolderKanban, GraduationCap, HardDrive, Layers, LogIn, LogOut, MoreHorizontal, Pencil, Plane, Plus, RefreshCw, Search, Settings, Sparkles, Trash2,
 } from 'lucide-react'
 import type { FocusSession, OverdueMark, Project, Review, Stage, Status, Task, TimeEntry } from '../types'
 import { localDateString } from '../date'
@@ -89,13 +89,14 @@ export function TodayPage({today,todayTasks,upcoming,onOpen,onDone}:{today:strin
   </>
 }
 
-export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout}:{userEmail:string|null;onNavigate:(page:'today'|'schedule'|'templates'|'stats'|'reviews'|'settings')=>void;onLogin:()=>void;onLogout:()=>void}) {
-  const links:[('today'|'schedule'|'templates'|'stats'|'reviews'|'settings'),ReactNode,string,string][] = [
+export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout}:{userEmail:string|null;onNavigate:(page:'today'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'settings')=>void;onLogin:()=>void;onLogout:()=>void}) {
+  const links:[('today'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'settings'),ReactNode,string,string][] = [
     ['today',<CalendarCheck size={18}/>,'今日任务','今天到期与逾期'],
     ['schedule',<Clock3 size={18}/>,'每日计划','按小时安排一天'],
     ['templates',<Layers size={18}/>,'项目模板','从模板快速创建'],
     ['stats',<Activity size={18}/>,'复盘统计','完成率与耗时'],
     ['reviews',<BookOpen size={18}/>,'复盘历史','查看历史复盘'],
+    ['ai',<Sparkles size={18}/>,'AI 管理','服务、价格与用量'],
     ['settings',<Settings size={18}/>,'设置与数据','账号、同步与备份'],
   ]
   return <>
@@ -389,7 +390,7 @@ function formatStorageTime(value: string | null): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
 }
 
-export function SettingsPage({userEmail,projects,cloudInfo,onOpenDataManagement,onLogin,onExport,onImport,onReset,webPush,ai}:{userEmail:string|null;projects:Project[];cloudInfo:CloudInfo;onOpenDataManagement:()=>void;onLogin:()=>void;onExport:()=>void;onImport:(e:React.ChangeEvent<HTMLInputElement>)=>void;onReset:()=>void;webPush?:ReactNode;ai?:ReactNode}) {
+export function SettingsPage({userEmail,projects,cloudInfo,onOpenDataManagement,onLogin,onExport,onImport,onReset,webPush}:{userEmail:string|null;projects:Project[];cloudInfo:CloudInfo;onOpenDataManagement:()=>void;onLogin:()=>void;onExport:()=>void;onImport:(e:React.ChangeEvent<HTMLInputElement>)=>void;onReset:()=>void;webPush?:ReactNode}) {
   const dataStats = useMemo(() => analyzeProjects(projects), [projects])
   const [localStats, setLocalStats] = useState<LocalStorageStats | null>(null)
   const [estimate, setEstimate] = useState<StorageEstimateResult>({ status: 'loading', usage: null, quota: null })
@@ -426,7 +427,6 @@ export function SettingsPage({userEmail,projects,cloudInfo,onOpenDataManagement,
   return <>
     <div className="page-heading settings-heading"><div><div className="eyebrow">SETTINGS</div><h1>设置与数据</h1><p>管理账号、云端同步和数据备份。</p></div></div>
     <section className="panel settings-panel"><div className="panel-heading"><div><h3>数据与账号</h3><p>管理数据备份和云端同步</p></div></div><div className="setting-row"><div className="setting-icon"><Cloud size={18}/></div><div><b>云端同步</b><small>{userEmail?`当前账号：${userEmail}`:'当前使用本地模式。配置 Supabase 并登录后可开启多端同步。'}</small></div>{userEmail?null:<button type="button" className="secondary-btn small" onClick={onLogin}>登录账号</button>}</div><div className="setting-row"><div className="setting-icon"><Download size={18}/></div><div><b>导出数据备份</b><small>将项目、阶段、任务和执行记录导出为 JSON 文件。</small></div><button type="button" className="secondary-btn small" onClick={onExport}>导出 JSON</button></div><div className="setting-row"><div className="setting-icon"><Archive size={18}/></div><div><b>导入数据备份</b><small>从之前导出的 PlanFlow JSON 文件恢复数据。</small></div><label className="secondary-btn small file-button">选择文件<input type="file" accept="application/json,.json" onChange={onImport}/></label></div><div className="setting-row"><div className="setting-icon"><RefreshCw size={18}/></div><div><b>恢复示例数据</b><small>重新载入内置毕业设计和学习计划示例。当前修改将被覆盖。</small></div><button type="button" className="secondary-btn small" onClick={onReset}>恢复示例</button></div></section>
-    {ai&&<section className="panel settings-panel" data-settings="ai"><div className="panel-heading"><div><h3>AI 服务</h3><p>配置 OpenAI Compatible 服务；API Key 只在服务端加密保存。</p></div></div>{ai}</section>}
     {webPush&&<section className="panel settings-panel" data-settings="web-push"><div className="panel-heading"><div><h3>系统通知</h3><p>离开页面后仍能收到任务提醒</p></div></div>{webPush}</section>}
     <section className="panel settings-panel storage-panel" data-storage="panel">
       <div className="panel-heading"><div><h3><Database size={17}/> 数据与存储</h3><p>只读统计，不会修改、清理或上传任何数据。</p></div><button type="button" className="secondary-btn small" onClick={refreshStorage}><RefreshCw size={14}/> 刷新统计</button></div>

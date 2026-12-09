@@ -11,6 +11,7 @@ import type {
   AiProviderConfigSummaryRow,
   AiUsageEventInsert,
   AiUsageEventRow,
+  AiUsageDailyRow,
   AiUsageRollupDayRow,
   AiUsageRollupDayUpsert,
 } from './types'
@@ -20,6 +21,26 @@ const SAFE_CONFIG_COLUMNS = [
   'is_default', 'enabled', 'last_test_status', 'last_test_at', 'last_test_error',
   'last_test_latency_ms', 'api_key_last4', 'key_updated_at', 'created_at', 'updated_at',
 ].join(',')
+
+const SAFE_USAGE_COLUMNS = [
+  'id', 'user_id', 'request_id', 'provider_config_id', 'provider_key', 'provider_name',
+  'protocol', 'model', 'feature', 'status', 'input_tokens', 'cached_input_tokens',
+  'output_tokens', 'total_tokens', 'usage_source', 'pricing_id', 'pricing_version',
+  'price_currency', 'input_price_per_million', 'cached_input_price_per_million',
+  'output_price_per_million', 'fx_rate_to_cny', 'input_cost_cny',
+  'cached_input_cost_cny', 'output_cost_cny', 'total_cost_cny', 'cost_status',
+  'latency_ms', 'error_code', 'occurred_at', 'created_at', 'voided_at', 'voided_reason',
+].join(',')
+
+export interface AiUsageQuery {
+  providerConfigId?: string
+  model?: string
+  feature?: string
+  from?: string
+  to?: string
+  limit?: number
+  offset?: number
+}
 
 function safeErrorMessage(error: unknown): string {
   const value = error instanceof Error ? error.message.toLowerCase() : ''
@@ -191,6 +212,113 @@ export class AiAdminStore {
     return rows[0]
   }
 
+  async closeActivePricing(userId: string, providerConfigId: string, model: string, effectiveTo: string): Promise<void> {
+    const params = new URLSearchParams({
+      user_id: `eq.${userId}`,
+      provider_config_id: `eq.${providerConfigId}`,
+      model: `eq.${model}`,
+      effective_to: 'is.null',
+    })
+    const response = await this.request(`ai_model_pricing?${params.toString()}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ effective_to: effectiveTo }),
+    })
+    if (!response.ok) throw new HttpError(response.status, 'ai_pricing_write_failed', 'AI 价格版本切换失败')
+  }
+
+  async reopenPricing(userId: string, pricingId: string): Promise<void> {
+    const params = new URLSearchParams({ user_id: `eq.${userId}`, id: `eq.${pricingId}` })
+    const response = await this.request(`ai_model_pricing?${params.toString()}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ effective_to: null }),
+    })
+    if (!response.ok) throw new HttpError(response.status, 'ai_pricing_write_failed', 'AI 价格版本恢复失败')
+  }
+
+  async listUsageEvents(userId: string, query: AiUsageQuery = {}): Promise<AiUsageEventRow[]> {
+    const limit = Math.max(1, Math.min(500, Math.trunc(query.limit ?? 100)))
+    const offset = Math.max(0, Math.trunc(query.offset ?? 0))
+    const params = new URLSearchParams({
+      user_id: `eq.${userId}`,
+      select: SAFE_USAGE_COLUMNS,
+      order: 'occurred_at.desc',
+      limit: String(limit),
+      offset: String(offset),
+      voided_at: 'is.null',
+    })
+    if (query.providerConfigId) params.set('provider_config_id', `eq.${query.providerConfigId}`)
+    if (query.model) params.set('model', `eq.${query.model}`)
+    if (query.feature) params.set('feature', `eq.${query.feature}`)
+    if (query.from) params.append('occurred_at', `gte.${query.from}`)
+    if (query.to) params.append('occurred_at', `lt.${query.to}`)
+    return await this.requestJson<AiUsageEventRow[]>(`ai_usage_events?${params.toString()}`)
+  }
+
+  /** Global day query is reserved for the protected rollup/cleanup job. */
+  async listUsageEventsForUtcDay(day: string, limit = 500, offset = 0): Promise<AiUsageEventRow[]> {
+    const start = `${day}T00:00:00.000Z`
+    const startMs = Date.parse(start)
+    if (!Number.isFinite(startMs)) throw new HttpError(400, 'invalid_day', '日期格式无效')
+    const end = new Date(startMs + 86_400_000).toISOString()
+    const params = new URLSearchParams({
+      occurred_at: `gte.${start}`,
+      select: SAFE_USAGE_COLUMNS,
+      order: 'occurred_at.asc',
+      limit: String(Math.max(1, Math.min(500, Math.trunc(limit)))),
+      offset: String(Math.max(0, Math.trunc(offset))),
+      voided_at: 'is.null',
+    })
+    params.append('occurred_at', `lt.${end}`)
+    return await this.requestJson<AiUsageEventRow[]>(`ai_usage_events?${params.toString()}`)
+  }
+
+  async listUsageDaily(userId: string, beforeDate?: string): Promise<AiUsageDailyRow[]> {
+    const params = new URLSearchParams({
+      user_id: `eq.${userId}`,
+      select: '*',
+      order: 'usage_date.asc',
+    })
+    if (beforeDate) params.set('usage_date', `lt.${beforeDate}`)
+    return await this.requestJson<AiUsageDailyRow[]>(`ai_usage_daily?${params.toString()}`)
+  }
+
+  async listAllUsageDaily(beforeDate?: string): Promise<AiUsageDailyRow[]> {
+    const params = new URLSearchParams({ select: '*', order: 'usage_date.asc' })
+    if (beforeDate) params.set('usage_date', `lt.${beforeDate}`)
+    return await this.requestJson<AiUsageDailyRow[]>(`ai_usage_daily?${params.toString()}`)
+  }
+
+  async replaceUsageDaily(day: string, rows: AiUsageDailyRow[]): Promise<void> {
+    const deleteResponse = await this.request(`ai_usage_daily?usage_date=eq.${encodeURIComponent(day)}`, { method: 'DELETE' })
+    if (!deleteResponse.ok) throw new HttpError(deleteResponse.status, 'ai_rollup_write_failed', 'AI 日聚合清理失败')
+    if (rows.length === 0) return
+    const response = await this.request('ai_usage_daily', {
+      method: 'POST',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify(rows),
+    })
+    if (!response.ok) throw new HttpError(response.status, 'ai_rollup_write_failed', 'AI 日聚合写入失败')
+  }
+
+  async deleteUsageEventsForUtcDay(day: string): Promise<void> {
+    const start = `${day}T00:00:00.000Z`
+    const startMs = Date.parse(start)
+    if (!Number.isFinite(startMs)) throw new HttpError(400, 'invalid_day', '日期格式无效')
+    const end = new Date(startMs + 86_400_000).toISOString()
+    const params = new URLSearchParams({ occurred_at: `gte.${start}` })
+    params.append('occurred_at', `lt.${end}`)
+    const response = await this.request(`ai_usage_events?${params.toString()}`, { method: 'DELETE' })
+    if (!response.ok) throw new HttpError(response.status, 'ai_rollup_cleanup_failed', 'AI 明细清理失败')
+  }
+
+  async listRollupDays(from?: string, to?: string): Promise<AiUsageRollupDayRow[]> {
+    const params = new URLSearchParams({ select: '*', order: 'usage_date.asc' })
+    if (from) params.set('usage_date', `gte.${from}`)
+    if (to) params.set('usage_date', `lt.${to}`)
+    return await this.requestJson<AiUsageRollupDayRow[]>(`ai_usage_rollup_days?${params.toString()}`)
+  }
+
+
   /** Returns null when request_id already exists, preserving ledger idempotency. */
   async insertUsageEvent(input: AiUsageEventInsert): Promise<AiUsageEventRow | null> {
     const response = await this.request('ai_usage_events', {
@@ -204,6 +332,42 @@ export class AiAdminStore {
     return rows[0] ?? null
   }
 
+  async getUsageEventById(userId: string, id: string): Promise<AiUsageEventRow | null> {
+    const params = new URLSearchParams({
+      user_id: `eq.${userId}`,
+      id: `eq.${id}`,
+      select: SAFE_USAGE_COLUMNS,
+      limit: '1',
+    })
+    const rows = await this.requestJson<AiUsageEventRow[]>(`ai_usage_events?${params.toString()}`)
+    return rows[0] ?? null
+  }
+
+  async voidUsageEvent(userId: string, id: string, reason: string | null): Promise<AiUsageEventRow> {
+    const params = new URLSearchParams({ user_id: `eq.${userId}`, id: `eq.${id}`, voided_at: 'is.null' })
+    const response = await this.request(`ai_usage_events?${params.toString()}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ voided_at: new Date().toISOString(), voided_reason: reason }),
+    })
+    if (!response.ok) throw new HttpError(response.status, 'ai_usage_void_failed', '补记作废失败')
+    const rows = await response.json() as AiUsageEventRow[]
+    if (!rows[0]) throw new HttpError(404, 'ai_usage_not_found', '用量记录不存在或已作废')
+    return rows[0]
+  }
+
+  async getUsageEventByRequestId(userId: string, requestId: string): Promise<AiUsageEventRow | null> {
+    const params = new URLSearchParams({
+      user_id: `eq.${userId}`,
+      request_id: `eq.${requestId}`,
+      select: SAFE_USAGE_COLUMNS,
+      limit: '1',
+    })
+    const rows = await this.requestJson<AiUsageEventRow[]>(`ai_usage_events?${params.toString()}`)
+    return rows[0] ?? null
+  }
+
+
   async countUsageEventsForUtcDay(day: string): Promise<number> {
     if (!isDateString(day)) throw new HttpError(400, 'invalid_day', '日期格式无效')
     const start = `${day}T00:00:00.000Z`
@@ -211,7 +375,7 @@ export class AiAdminStore {
     if (!Number.isFinite(startMs)) throw new HttpError(400, 'invalid_day', '日期格式无效')
     const end = new Date(startMs + 24 * 60 * 60 * 1000).toISOString()
     const response = await this.request(
-      `ai_usage_events?occurred_at=gte.${encodeURIComponent(start)}&occurred_at=lt.${encodeURIComponent(end)}&select=id&limit=1`,
+      `ai_usage_events?occurred_at=gte.${encodeURIComponent(start)}&occurred_at=lt.${encodeURIComponent(end)}&voided_at=is.null&select=id&limit=1`,
       { headers: { Prefer: 'count=exact' } },
     )
     if (!response.ok) throw new HttpError(response.status, 'ai_usage_count_failed', 'AI 用量统计失败')

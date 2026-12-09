@@ -73,6 +73,9 @@ class AiStoreHandler(MockHandler):
         if path == "/rest/v1/ai_provider_configs":
             self._send(200, [dict(row) for row in self.ai_rows if self._ai_matches(row)])
             return
+        if path in ("/rest/v1/ai_usage_events", "/rest/v1/ai_usage_daily", "/rest/v1/ai_usage_rollup_days"):
+            self._send(200, [])
+            return
         super().do_GET()
 
     def do_POST(self):
@@ -277,16 +280,17 @@ def seed_cloud(projects=None):
     STATE["data"][AI_USER] = projects or [valid_project("ai-project", "AI 配置测试项目")]
 
 
-def goto_settings(page, cloud_url):
-    page.goto(f"{cloud_url}/#settings", wait_until="domcontentloaded")
+def goto_ai(page, cloud_url):
+    page.goto(f"{cloud_url}/#ai", wait_until="domcontentloaded")
     wait_app(page)
 
 
 def login_and_settings(page, cloud_url):
     seed_cloud()
-    goto_settings(page, cloud_url)
+    goto_ai(page, cloud_url)
     login(page, f"{AI_USER}@test.com")
-    panel = page.locator('[data-settings="ai"]')
+    page.locator('[data-ai-tab="services"]').click()
+    panel = page.locator('[data-ai-page]')
     panel.wait_for(timeout=10000)
     return panel
 
@@ -343,20 +347,15 @@ def test_local_mode_requires_login(browser, url):
     calls = []
     context.route(AI_PATTERN, lambda route, request: (calls.append(request.url), route.fulfill(status=500, body="{}")))
     try:
-        page.goto(f"{url}/#settings", wait_until="domcontentloaded")
+        page.goto(f"{url}/#ai", wait_until="domcontentloaded")
         wait_app(page)
-        panel = page.locator('[data-settings="ai"]')
-        panel.wait_for(timeout=10000)
-        state = panel.locator('[data-ai-state="login"]')
-        state.wait_for(timeout=10000)
-        text = state.inner_text()
-        assert "登录后可配置 AI 服务" in text
-        assert "不会写入浏览器存储" in text
-        state.get_by_role("button", name="登录账号").click()
+        page.locator(".ai-demo-badge").first.wait_for(timeout=10000)
+        assert "演示数据" in page.locator(".ai-page").inner_text()
+        page.get_by_role("button", name="登录账号").first.click()
         page.wait_for_selector("text=登录 PlanFlow", timeout=5000)
         assert calls == [], calls
         assert not errors, errors
-        print("PASS AI settings requires cloud login and makes no AI calls in local mode")
+        print("PASS local AI demo is explicit, read-only and makes no AI calls")
     finally:
         context.close()
 
@@ -547,14 +546,16 @@ def test_api_error_states(browser, cloud_url):
     install_ai_mock(context, state)
     try:
         seed_cloud()
-        goto_settings(page, cloud_url)
+        goto_ai(page, cloud_url)
         login(page, f"{AI_USER}@test.com")
-        panel = page.locator('[data-settings="ai"]')
-        panel.locator("[data-ai-list-error]").wait_for(timeout=10000)
-        assert "配置列表加载失败" in panel.locator("[data-ai-list-error]").inner_text()
+        page.locator('[data-ai-tab="services"]').click()
+        panel = page.locator('[data-ai-page]')
+        panel.locator(".ai-demo-notice").wait_for(timeout=10000)
+        assert "配置列表加载失败" in panel.locator(".ai-demo-notice").inner_text()
         state["list_status"] = 200
-        panel.locator("[data-ai-list-error]").get_by_role("button", name="重试").click()
-        panel.locator('[data-ai-config-id="cfg-err"]').wait_for(timeout=8000)
+        page.locator(".page-actions .secondary-btn").first.click()
+        panel.locator('[data-ai-config-id="cfg-err"]').wait_for(timeout=10000)
+        assert panel.locator(".ai-demo-notice").count() == 0
 
         # Create failure keeps the form open and never echoes the key.
         state["create_status"] = 429
@@ -594,7 +595,7 @@ def test_expired_token_requires_relogin(browser, cloud_url):
         state["bad_token"] = False
         panel.get_by_role("button", name="重试").click()
         panel.locator('[data-ai-state="empty"]').wait_for(timeout=8000)
-        assert panel.get_by_role("button", name="登录账号").count() == 0
+        assert panel.locator(".ai-settings").get_by_role("button", name="登录账号").count() == 0
         assert not errors, errors
         print("PASS expired token shows relogin state and retry recovers")
     finally:
@@ -657,11 +658,12 @@ def responsive_check(browser, cloud_url, width, height):
             page.locator("input[type=password]").fill("password1")
             page.locator(".modal").get_by_role("button", name="登录", exact=True).click()
             page.wait_for_selector("text=登录 PlanFlow", state="detached", timeout=10000)
-            page.locator('.mobile-more-list [data-page="settings"]').click()
+            page.locator('.mobile-more-list [data-page="ai"]').click()
         else:
             login(page, f"{AI_USER}@test.com")
-            page.locator('.sidebar .nav-item[data-nav="设置与数据"]').click()
-        panel = page.locator('[data-settings="ai"]')
+            page.locator('.sidebar .nav-item[data-nav="AI 管理"]').click()
+        page.locator('[data-ai-tab="services"]').click()
+        panel = page.locator('[data-ai-page]')
         panel.wait_for(timeout=10000)
         card = panel.locator('[data-ai-config-id="cfg-mobile"]')
         card.wait_for(timeout=10000)
@@ -706,12 +708,13 @@ def test_missing_service_role_is_not_404(browser, cloud_url):
 
     page.on("response", capture)
     try:
-        page.goto(f"{cloud_url}/#settings", wait_until="domcontentloaded")
+        page.goto(f"{cloud_url}/#ai", wait_until="domcontentloaded")
         wait_app(page)
         login(page, f"{AI_BRIDGE_USER}@test.com")
-        panel = page.locator('[data-settings="ai"]')
-        panel.locator('[data-ai-state="error"]').wait_for(timeout=15000)
-        error = panel.locator("[data-ai-list-error]")
+        page.locator('[data-ai-tab="services"]').click()
+        panel = page.locator('[data-ai-page]')
+        panel.locator(".ai-demo-notice").wait_for(timeout=15000)
+        error = panel.locator(".ai-demo-notice")
         assert "AI 服务端配置不完整" in error.inner_text()
         assert "SUPABASE_SERVICE_ROLE_KEY" not in error.inner_text()
         assert panel.get_by_text("还没有 AI 服务").count() == 0
@@ -752,10 +755,11 @@ def test_real_functions_bridge(browser, bridge_url):
             source = page.request.get(f"{bridge_url}{asset}").text()
             assert "test-service-role" not in source
             assert "SUPABASE_SERVICE_ROLE_KEY" not in source
-        page.goto(f"{bridge_url}/#settings", wait_until="domcontentloaded")
+        page.goto(f"{bridge_url}/#ai", wait_until="domcontentloaded")
         wait_app(page)
         login(page, f"{AI_BRIDGE_USER}@test.com")
-        panel = page.locator('[data-settings="ai"]')
+        page.locator('[data-ai-tab="services"]').click()
+        panel = page.locator('[data-ai-page]')
         panel.locator('[data-ai-state="empty"]').wait_for(timeout=15000)
 
         modal = open_add(page, panel)

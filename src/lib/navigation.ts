@@ -10,12 +10,13 @@ export type AppPage =
   | 'reviews'
   | 'templates'
   | 'settings'
+  | 'ai'
   | 'data-management'
   | 'more'
 
 export const APP_PAGES: AppPage[] = [
   'home', 'project-list', 'projects', 'today', 'calendar', 'schedule',
-  'checkin', 'stats', 'reviews', 'templates', 'settings', 'data-management', 'more',
+  'checkin', 'stats', 'reviews', 'templates', 'settings', 'ai', 'data-management', 'more',
 ]
 
 export const PAGE_TITLES: Record<AppPage, string> = {
@@ -30,13 +31,14 @@ export const PAGE_TITLES: Record<AppPage, string> = {
   reviews: '复盘历史',
   templates: '项目模板',
   settings: '设置与数据',
+  ai: 'AI 管理',
   'data-management': '数据管理',
   more: '我的',
 }
 
 /** Pages reached from 「我的」 or a deeper entry. They hide the primary bottom nav on mobile. */
 export const SECONDARY_PAGES: AppPage[] = [
-  'today', 'schedule', 'templates', 'stats', 'reviews', 'settings', 'data-management',
+  'today', 'schedule', 'templates', 'stats', 'reviews', 'settings', 'ai', 'data-management',
 ]
 
 /** Fallback parent when a secondary page is opened directly (no in-app history entry). */
@@ -47,6 +49,7 @@ export const PAGE_PARENTS: Partial<Record<AppPage, AppPage>> = {
   stats: 'more',
   reviews: 'stats',
   settings: 'more',
+  ai: 'more',
   'data-management': 'settings',
 }
 

@@ -7,7 +7,7 @@ export type AiFeature = typeof AI_FEATURES[number]
 export const AI_USAGE_STATUSES = ['success', 'invalid_output', 'provider_error', 'timeout'] as const
 export type AiUsageStatus = typeof AI_USAGE_STATUSES[number]
 
-export const AI_USAGE_SOURCES = ['provider', 'estimated', 'unknown'] as const
+export const AI_USAGE_SOURCES = ['provider', 'estimated', 'unknown', 'manual'] as const
 export type AiUsageSource = typeof AI_USAGE_SOURCES[number]
 
 export const AI_COST_STATUSES = ['estimated', 'unknown'] as const
@@ -90,6 +90,8 @@ export interface AiUsageEvent {
   errorCode: string | null
   occurredAt: string
   createdAt: string
+  voidedAt?: string | null
+  voidedReason?: string | null
 }
 
 export interface AiUsageDaily {
@@ -111,6 +113,7 @@ export interface AiUsageDaily {
   outputTokens: number
   totalTokens: number
   knownCostCny: number
+  manualUsageRequests: number
   generatedAt: string
 }
 
@@ -172,4 +175,6 @@ export interface AiUsageOverview {
     model: AiUsageBreakdownRow[]
     feature: AiUsageBreakdownRow[]
   }
+  dataIncomplete?: boolean
+  missingRollupDays?: string[]
 }

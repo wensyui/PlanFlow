@@ -48,6 +48,22 @@ VITE_SUPABASE_PUBLISHABLE_KEY=你的publishable公钥
 
 第一版将一个用户的项目集合保存在 `user_projects.projects` JSONB 字段中，便于快速开发和备份。适合个人单用户 MVP；当前已暂停 P2 Sidecar 和 P3 项目树关系化，只有出现可测量瓶颈并按 [`docs/technical-roadmap.md`](docs/technical-roadmap.md) 的条件评审后才重新启动。
 
+### AI 管理与用量账本
+
+登录后从「我的 → AI 管理」或桌面侧边栏「AI 管理」进入：
+
+- 服务：管理 OpenAI Compatible 配置；
+- 价格：按 Provider 配置和模型维护 CNY 价格版本；
+- 用量：查看最近 6 个月明细、手工补记和费用概览；
+- 费用为价格快照估算，未知 Token/价格显示为未知，不按 0 计算；
+- 未登录、AI 服务不可用或配置读取失败时，页面显示带「演示数据」标识的固定示例；演示模式禁用所有写操作，不写入数据库。
+- API 成功但没有记录时显示真实空状态，不使用演示数据冒充真实记录；API 恢复后刷新会切回真实数据。
+- 补记记录和自动记录均按不可变账本处理，不提供直接编辑或删除；手工记录只能作废并保留审计行。
+- 手工补记使用服务端生成的 request UUID；`AI_USAGE_RECEIPT_SECRET` 的 HMAC 凭证导入仍留待有可信签发方时启用。
+- A2 的 rollup/cleanup 维护入口需要可选的 `AI_USAGE_MAINTENANCE_SECRET`；未配置时不影响普通配置、价格和用量查询。
+
+A2 的数据库迁移 `supabase/migrations/20261209_p1_ai_usage.sql` 只增加手工来源、作废字段和日聚合计数，不修改 `user_projects`、Push 表或 Realtime。该迁移尚未在真实数据库执行，执行前需要单独授权。
+
 ## 3. 免费部署到 Cloudflare Pages
 
 完整清单见 [`docs/cloudflare-deployment.md`](docs/cloudflare-deployment.md)，首次部署前检查见 [`docs/cloudflare-predeploy-report.md`](docs/cloudflare-predeploy-report.md)，Web Push 规划见 [`docs/pwa-web-push-plan.md`](docs/pwa-web-push-plan.md)。
