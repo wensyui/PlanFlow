@@ -145,6 +145,14 @@ export class AiAdminStore {
     if (!response.ok) throw new HttpError(response.status, 'ai_config_delete_failed', 'AI 配置删除失败')
   }
 
+  async clearDefaultProviderConfigs(userId: string): Promise<void> {
+    const response = await this.request(
+      this.userPath('ai_provider_configs', userId, 'is_default=eq.true'),
+      { method: 'PATCH', body: JSON.stringify({ is_default: false }) },
+    )
+    if (!response.ok) throw new HttpError(response.status, 'ai_config_write_failed', 'AI 默认服务切换失败')
+  }
+
   async listPricing(userId: string, providerConfigId: string): Promise<AiModelPricingRow[]> {
     return await this.requestJson<AiModelPricingRow[]>(
       this.userPath('ai_model_pricing', userId, `provider_config_id=eq.${encodeURIComponent(providerConfigId)}&select=*&order=effective_from.desc`),

@@ -35,6 +35,7 @@ export interface AiProviderConfigRow extends AiProviderConfigSummaryRow {
 }
 
 export interface AiProviderConfigInsert {
+  id: string
   user_id: string
   name: string
   protocol: AiProtocol
@@ -57,6 +58,7 @@ export interface AiProviderConfigPatch {
   api_key_iv?: string
   api_key_version?: string
   api_key_last4?: string
+  key_updated_at?: string
   is_default?: boolean
   enabled?: boolean
   last_test_status?: AiTestStatus

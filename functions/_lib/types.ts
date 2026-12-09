@@ -15,6 +15,7 @@ export interface Env {
   AI_CONFIG_ACTIVE_KEY_VERSION?: string
   AI_USAGE_RECEIPT_SECRET?: string
   AI_ALLOWED_PORTS?: string
+  AI_REQUEST_TIMEOUT_MS?: string
 }
 
 export interface PagesContext {
