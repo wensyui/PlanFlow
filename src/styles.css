@@ -2949,6 +2949,18 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
 .ai-page-heading h1 { display: flex; align-items: center; gap: 7px; }
 .ai-page-title-mark { display: inline-grid; color: #6d75df; flex: none; }
 
+/* P1-4.2 AI service form: the hidden checkbox must not inherit the full-width
+   .form-stack input box; an oversized invisible hit area could cover the
+   sticky cancel/save actions on small screens. */
+.ai-service-form .ai-check-row .check-row input {
+  width: 17px;
+  height: 17px;
+  min-height: 17px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
 /* P1-4 mobile calendar touch drag: mobile-only, desktop keeps HTML5 drag */
 @media (max-width: 767px) {
   .calendar-event[data-task-id] { touch-action: pan-y; -webkit-touch-callout: none; transition: transform .12s ease, opacity .12s ease; }

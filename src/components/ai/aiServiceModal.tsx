@@ -147,11 +147,11 @@ export function AiServiceModal({ config, onClose, onSave, onFetchModels }: AiSer
       </div>}
       <div className="ai-check-row" data-ai-checks>
         <label className="check-row"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)}/><span className="custom-check"/><span>启用此服务</span></label>
-        {!editing && <label className="check-row"><input type="checkbox" checked={isDefault} onChange={e => setIsDefault(e.target.checked)}/><span className="custom-check"/><span>设为默认服务</span></label>}
+        {!editing && <label className="check-row"><input type="checkbox" checked={isDefault} onChange={e => setIsDefault(e.target.checked)} data-ai-default-flag/><span className="custom-check"/><span>设为默认服务</span></label>}
       </div>
       {error && <div className="form-error" role="alert" data-ai-form-error>{error}</div>}
       <div className="modal-actions">
-        <button type="button" className="secondary-btn" onClick={onClose} disabled={saving}>取消</button>
+        <button type="button" className="secondary-btn" onClick={onClose} disabled={saving} data-ai-action="cancel">取消</button>
         <button type="submit" className="primary-btn" disabled={saving} data-ai-action="save">
           {saving ? <Loader2 size={14} className="ai-spinner"/> : <CheckCircle2 size={14}/>}
           {saving ? '保存中…' : '保存'}

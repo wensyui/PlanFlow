@@ -101,6 +101,10 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
   const previewRef = useRef<DragPreview|null>(null)
   const handlersRef = useRef<{ move:(event:PointerEvent)=>void; up:(event:PointerEvent)=>void; cancel:(event:PointerEvent)=>void; scroll:()=>void; key:(event:KeyboardEvent)=>void; touch:(event:TouchEvent)=>void }|null>(null)
   const lastDropAtRef = useRef(0)
+  const dragInfoRef = useRef<{ ref: TaskRef; mode: DragMode } | null>(null)
+  const dragDroppedRef = useRef(false)
+  const dragOutsideRef = useRef(false)
+  const dragCanceledRef = useRef(false)
 
   const all = projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({p,s,t}))))
   const active = all.filter(ref=>ref.t.status!=='done')
@@ -147,10 +151,53 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
     event.stopPropagation()
     showPreview(timeAt(event, hour))
   }
-  function dragEnd() { setDragMode(null); setDropPreview(null) }
+  function dragEnd() {
+    const info = dragInfoRef.current
+    const dropped = dragDroppedRef.current
+    const outside = dragOutsideRef.current
+    const canceled = dragCanceledRef.current
+    dragInfoRef.current = null
+    dragDroppedRef.current = false
+    dragOutsideRef.current = false
+    dragCanceledRef.current = false
+    setDragMode(null)
+    setDropPreview(null)
+    if (info && !dropped && !canceled && outside && info.mode === 'move'
+      && (info.ref.t.plannedStart || info.ref.t.plannedEnd)) {
+      const result = onSchedule(info.ref, '', '')
+      setWarning(result.ok ? '' : (result.error || '取消安排失败'))
+    }
+  }
+
+  function cancelScheduledTask(ref: TaskRef) {
+    const result = onSchedule(ref, '', '')
+    setWarning(result.ok ? '' : (result.error || '取消安排失败'))
+    return result.ok
+  }
+
+  useEffect(() => {
+    const onDragOver = (event: DragEvent) => {
+      if (!dragInfoRef.current) return
+      const grid = gridRef.current
+      if (!grid) { dragOutsideRef.current = false; return }
+      const rect = grid.getBoundingClientRect()
+      dragOutsideRef.current = !(event.clientX >= rect.left - 16 && event.clientX <= rect.right + 16
+        && event.clientY >= rect.top - 16 && event.clientY <= rect.bottom + 16)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && dragInfoRef.current) dragCanceledRef.current = true
+    }
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [])
   function handleDrop(event: React.DragEvent, target: string) {
     event.preventDefault()
     event.stopPropagation()
+    dragDroppedRef.current = true
     let data: DragPayload | null = null
     try { data = JSON.parse(event.dataTransfer.getData('text/plain')) } catch { return }
     if (!data) return
@@ -308,7 +355,15 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
           setWarning(result.ok ? '' : (result.error || '时间安排失败'))
         }
       }
-      if (wasActive && !preview?.inside) setWarning('已拖出时间轴，本次调整未保存')
+      if (wasActive && preview && !preview.inside) {
+        if (current.mode === 'move' && (current.ref.t.plannedStart || current.ref.t.plannedEnd)) {
+          cancelScheduledTask(current.ref)
+        } else {
+          setWarning('已拖出时间轴，本次调整未保存')
+        }
+      } else if (wasActive && !preview) {
+        setWarning('已拖出时间轴，本次调整未保存')
+      }
       if (wasActive) lastDropAtRef.current = Date.now()
       cleanupPointerDrag()
     }
@@ -401,12 +456,12 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
               const topHours=(start-bounds.start)/3600000
               const durationHours=(end-start)/3600000
               const payload = (mode: DragMode) => JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode,start:ref.t.plannedStart,end:ref.t.plannedEnd})
-              return <div className={`schedule-block ${ref.t.status} ${dragGhost?.taskId===ref.t.id?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={ref.t.id} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`max(30px, calc(var(--hour-height) * ${durationHours}))`,borderLeftColor:ref.p.color||'#6d75df'}} onClick={()=>openTask(ref)} onPointerDown={event=>startPointerDrag(event,ref,'move')} draggable onDragStart={e=>{setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}} onDragEnd={dragEnd} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)} data-schedule-task={ref.t.id}>
-                <span className="schedule-resize schedule-resize-start" draggable title="拖动调整开始时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-start':'move',true)}} onDragStart={e=>{e.stopPropagation();setDragMode('resize-start');e.dataTransfer.setData('text/plain',payload('resize-start'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
+              return <div className={`schedule-block ${ref.t.status} ${dragGhost?.taskId===ref.t.id?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={ref.t.id} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`max(30px, calc(var(--hour-height) * ${durationHours}))`,borderLeftColor:ref.p.color||'#6d75df'}} onClick={()=>openTask(ref)} onPointerDown={event=>startPointerDrag(event,ref,'move')} draggable onDragStart={e=>{dragInfoRef.current={ref,mode:'move'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}} onDragEnd={dragEnd} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)} data-schedule-task={ref.t.id}>
+                <span className="schedule-resize schedule-resize-start" draggable title="拖动调整开始时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-start':'move',true)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize-start'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize-start');e.dataTransfer.setData('text/plain',payload('resize-start'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
                 <div className="schedule-block-main"><b>{ref.t.title}</b><small className="schedule-block-time">{ref.t.plannedStart?.slice(11,16)} – {ref.t.plannedEnd?.slice(11,16)}{ref.t.plannedStart&&ref.t.plannedEnd&&ref.t.plannedStart.slice(0,10)!==ref.t.plannedEnd.slice(0,10)?' · 跨天':''}</small><small className="schedule-block-project">{ref.p.title}</small></div>
                 <span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span>
                 <button type="button" className="icon-btn tiny schedule-block-edit" onClick={e=>{e.stopPropagation();setEditRef(ref)}} aria-label={`调整 ${ref.t.title} 的时间`}><Pencil size={12}/></button>
-                <span className="schedule-resize" draggable title="拖动调整结束时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-end':'move',true)}} onDragStart={e=>{e.stopPropagation();setDragMode('resize');e.dataTransfer.setData('text/plain',payload('resize'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
+                <span className="schedule-resize" draggable title="拖动调整结束时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-end':'move',true)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize');e.dataTransfer.setData('text/plain',payload('resize'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
               </div>
             })}
             {pointerPreview&&pointerPreview.inside&&<div className="schedule-pointer-preview" style={{top:`calc(var(--hour-height) * ${pointerPreview.minutes/60})`}}><span>{pointerPreview.label}</span></div>}
@@ -414,9 +469,18 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
           </div>
         </div>
       </section>
-      <section className="panel unscheduled-panel" ref={boardRef}>
+      <section className="panel unscheduled-panel" ref={boardRef} onDragOver={e=>{if(dragInfoRef.current?.mode==='move')e.preventDefault()}} onDrop={e=>{
+        if(dragInfoRef.current?.mode!=='move'){dragEnd();return}
+        e.preventDefault();e.stopPropagation()
+        dragDroppedRef.current=true
+        let data:DragPayload|null=null
+        try{data=JSON.parse(e.dataTransfer.getData('text/plain')) as DragPayload}catch{data=null}
+        const ref=data?all.find(item=>item.p.id===data!.projectId&&item.s.id===data!.stageId&&item.t.id===data!.taskId):null
+        if(ref)cancelScheduledTask(ref)
+        dragEnd()
+      }}>
         <div className="panel-heading"><div><h3>待安排任务</h3><p>按项目分组，拖到左侧时间轴安排</p></div><span className="small-count">{unplanned.length} 项</span></div>
-        {unplanned.length===0?<div className="schedule-board-empty"><CalendarDays size={20}/><span>没有待安排任务</span></div>:groups.map(group=><div className="schedule-group" key={group.id}><button type="button" className="schedule-group-head" aria-expanded={!collapsedGroups.includes(group.id)} onClick={()=>setCollapsedGroups(current=>current.includes(group.id)?current.filter(id=>id!==group.id):[...current,group.id])}><span className="schedule-group-dot" style={{background:group.color}}/><b>{group.title}</b><small>{group.items.length} 项</small>{collapsedGroups.includes(group.id)?<ChevronDown size={14}/>:<ChevronUp size={14}/>}</button>{!collapsedGroups.includes(group.id)&&<div className="schedule-group-body">{group.items.map(ref=><div className={`schedule-task-card unscheduled-task ${dragGhost?.taskId===ref.t.id&&dragGhost?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={ref.t.id} data-schedule-task={ref.t.id} onPointerDown={event=>startPointerDrag(event,ref,'assign')} draggable onDragStart={e=>{setDragMode('assign');e.dataTransfer.setData('text/plain',JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode:'assign'}))}} onDragEnd={dragEnd} onClick={()=>openTask(ref)} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)}><span className="schedule-task-grip" aria-hidden="true"><GripVertical size={14}/></span><div className="schedule-task-main"><b>{ref.t.title}</b><small>{ref.s.title}</small></div><span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span><div className="menu-wrap"><button type="button" className="icon-btn tiny schedule-task-menu-btn" aria-label={`${ref.t.title} 的更多操作`} aria-expanded={menuTaskId===ref.t.id} onClick={e=>{e.stopPropagation();setMenuTaskId(menuTaskId===ref.t.id?null:ref.t.id)}} onPointerDown={e=>e.stopPropagation()}><MoreHorizontal size={15}/></button>{menuTaskId===ref.t.id&&<div className="mini-menu schedule-task-menu"><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);setEditRef(ref)}}><Clock size={13}/> 精确安排</button><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);onOpenTask(ref)}}><Pencil size={13}/> 打开任务</button></div>}</div></div>)}</div>}</div>)}
+        {unplanned.length===0?<div className="schedule-board-empty"><CalendarDays size={20}/><span>没有待安排任务</span></div>:groups.map(group=><div className="schedule-group" key={group.id}><button type="button" className="schedule-group-head" aria-expanded={!collapsedGroups.includes(group.id)} onClick={()=>setCollapsedGroups(current=>current.includes(group.id)?current.filter(id=>id!==group.id):[...current,group.id])}><span className="schedule-group-dot" style={{background:group.color}}/><b>{group.title}</b><small>{group.items.length} 项</small>{collapsedGroups.includes(group.id)?<ChevronDown size={14}/>:<ChevronUp size={14}/>}</button>{!collapsedGroups.includes(group.id)&&<div className="schedule-group-body">{group.items.map(ref=><div className={`schedule-task-card unscheduled-task ${dragGhost?.taskId===ref.t.id&&dragGhost?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={ref.t.id} data-schedule-task={ref.t.id} onPointerDown={event=>startPointerDrag(event,ref,'assign')} draggable onDragStart={e=>{dragInfoRef.current={ref,mode:'assign'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('assign');e.dataTransfer.setData('text/plain',JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode:'assign'}))}} onDragEnd={dragEnd} onClick={()=>openTask(ref)} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)}><span className="schedule-task-grip" aria-hidden="true"><GripVertical size={14}/></span><div className="schedule-task-main"><b>{ref.t.title}</b><small>{ref.s.title}</small></div><span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span><div className="menu-wrap"><button type="button" className="icon-btn tiny schedule-task-menu-btn" aria-label={`${ref.t.title} 的更多操作`} aria-expanded={menuTaskId===ref.t.id} onClick={e=>{e.stopPropagation();setMenuTaskId(menuTaskId===ref.t.id?null:ref.t.id)}} onPointerDown={e=>e.stopPropagation()}><MoreHorizontal size={15}/></button>{menuTaskId===ref.t.id&&<div className="mini-menu schedule-task-menu"><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);setEditRef(ref)}}><Clock size={13}/> 精确安排</button><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);onOpenTask(ref)}}><Pencil size={13}/> 打开任务</button></div>}</div></div>)}</div>}</div>)}
       </section>
     </div>
     {dragGhost&&<div className="schedule-drag-ghost" style={{left:`${dragGhost.x}px`,top:`${dragGhost.y}px`}}>{dragGhost.title}</div>}

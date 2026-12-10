@@ -12,7 +12,7 @@ import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSess
 import { PLAN_META_PROJECT_ID } from './types'
 import { cloneDemo } from './data'
 import { isDateString, isDateTimeLocal, localDateString } from './date'
-import { consumeMobileBackPop, prepareMobilePageNavigation, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
+import { armMobileExitGuard, configureMobileExitGuard, consumeMobileBackPop, consumeMobileExitGuard, prepareMobilePageNavigation, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
 import { isMobileUi } from './lib/mobileUi'
 import { normalizeProjects, type NormalizeReport } from './normalize'
 import { applyTaskStatus } from './taskStatus'
@@ -581,6 +581,8 @@ function App() {
   // mobile back gesture, internal back button and refresh all agree.
   useMobileInputBackGuard()
   useMobileBackLayer(notificationsOpen, () => setNotificationsOpen(false))
+  const notifyRef = useRef<(message: string) => void>(() => {})
+  notifyRef.current = notify
   const pageRef = useRef<AppPage>(page)
   pageRef.current = page
   const pageIndexRef = useRef(0)
@@ -607,6 +609,12 @@ function App() {
     navigate(PAGE_PARENTS[pageRef.current] ?? 'home', { replace: true })
   }
   const secondaryPage = isSecondaryPage(page)
+  useEffect(() => {
+    configureMobileExitGuard(
+      () => notifyRef.current('再按一次返回键退出'),
+      () => pageRef.current === 'home' && pageIndexRef.current === 0,
+    )
+  }, [])
 
   async function recoverPushSubscription() {
     const userId = userRef.current.id
@@ -715,6 +723,7 @@ function App() {
       window.history.replaceState({ ...existingState, planflowPage: initial, planflowIndex: index }, '', `#${initial}`)
     }
     const onPop = (event: PopStateEvent) => {
+      if (consumeMobileExitGuard(event)) return
       if (consumeMobileBackPop(event)) return
       const state = event.state as { planflowPage?: AppPage; planflowIndex?: number } | null
       const next = state?.planflowPage ?? pageFromHash(window.location.hash)
@@ -726,6 +735,10 @@ function App() {
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
+
+  useEffect(() => {
+    if (page === 'home') armMobileExitGuard()
+  }, [page])
 
   const planMeta = useMemo(() => getPlanMeta(projects), [projects])
   const reviews = planMeta.reviews

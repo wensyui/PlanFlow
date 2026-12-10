@@ -1,0 +1,447 @@
+"""P1-4.2 regression: AI cancel hit area, timeline drag-out cancel, Android PWA double back.
+
+Android PWA is simulated with an Android user agent and a display-mode
+standalone matchMedia shim. This does not prove real Android system-back
+behavior; that still requires a physical device.
+"""
+
+import copy
+import datetime
+import sys
+import threading
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from phase1_fixes import (  # noqa: E402
+    QuietServer, free_port, login, seed_local_projects, start_vite, stop_process, valid_project, wait_app,
+)
+from phase31_ai_config import (  # noqa: E402
+    AI_USER, AiStoreHandler, ai_state, config, install_ai_mock, open_add, seed_cloud,
+)
+
+ANDROID_UA = (
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+)
+STANDALONE_SHIM = """
+(() => {
+  const original = window.matchMedia.bind(window);
+  window.matchMedia = (query) => {
+    if (query === '(display-mode: standalone)') {
+      return {
+        matches: true, media: query, onchange: null,
+        addListener() {}, removeListener() {}, addEventListener() {},
+        removeEventListener() {}, dispatchEvent() { return false; },
+      };
+    }
+    return original(query);
+  };
+})();
+"""
+
+
+def mobile_context(browser, width=390, height=844, android=False, standalone=False):
+    context = browser.new_context(
+        viewport={"width": width, "height": height},
+        is_mobile=True,
+        has_touch=True,
+        user_agent=ANDROID_UA if android else None,
+    )
+    if standalone:
+        context.add_init_script(STANDALONE_SHIM)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    return context, page, errors
+
+
+def touch_tap(page, context, locator):
+    box = locator.bounding_box()
+    assert box
+    cdp = context.new_cdp_session(page)
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+    page.wait_for_timeout(50)
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    page.wait_for_timeout(450)
+
+
+def schedule_fixture():
+    today = datetime.date.today().isoformat()
+    project = valid_project("sched-1", "拖出取消测试", "已安排任务")
+    base = project["stages"][0]["tasks"][0]
+    base["id"] = "sched-1-t1"
+    base["title"] = "已安排任务"
+    base["plannedStart"] = f"{today}T09:00"
+    base["plannedEnd"] = f"{today}T10:00"
+    pending = copy.deepcopy(base)
+    pending["id"] = "sched-1-t2"
+    pending["title"] = "待安排任务"
+    pending["plannedStart"] = ""
+    pending["plannedEnd"] = ""
+    project["stages"][0]["tasks"] = [base, pending]
+    return [project]
+
+
+def task_plan(page, task_id):
+    return page.evaluate(
+        """(taskId) => {
+          const projects = JSON.parse(localStorage.getItem('planflow-v1-projects'));
+          for (const project of projects) for (const stage of project.stages) {
+            const task = stage.tasks.find(item => item.id === taskId);
+            if (task) return {
+              plannedStart: task.plannedStart || '',
+              plannedEnd: task.plannedEnd || '',
+              title: task.title,
+              status: task.status,
+            };
+          }
+          return null;
+        }""",
+        task_id,
+    )
+
+
+def test_ai_cancel_mobile(browser, cloud_url):
+    context, page, errors = mobile_context(browser)
+    state = ai_state([config("cfg-mobile", "移动服务", is_default=False, last_test_status="ok")])
+    install_ai_mock(context, state)
+    seed_cloud()
+    try:
+        page.goto(cloud_url, wait_until="domcontentloaded")
+        wait_app(page)
+        page.locator('.mobile-bottom-nav [data-page="more"]').click()
+        page.locator('.mobile-account-panel').get_by_role("button", name="登录", exact=True).click()
+        page.wait_for_selector("text=登录 PlanFlow", timeout=8000)
+        page.locator("input[type=email]").fill(f"{AI_USER}@test.com")
+        page.locator("input[type=password]").fill("password1")
+        page.locator(".modal").get_by_role("button", name="登录", exact=True).click()
+        page.wait_for_selector("text=登录 PlanFlow", state="detached", timeout=10000)
+        page.locator('.mobile-more-list [data-page="ai"]').click()
+        page.locator('[data-ai-tab="services"]').click()
+        panel = page.locator('[data-ai-page]')
+        panel.wait_for(timeout=10000)
+        card = panel.locator('[data-ai-config-id="cfg-mobile"]')
+        card.wait_for(timeout=10000)
+        assert card.get_attribute("data-ai-default") == "false"
+
+        modal = open_add(page, panel)
+        hidden = modal.locator('[data-ai-default-flag]')
+        box = hidden.bounding_box()
+        assert box and box["width"] <= 18 and box["height"] <= 18, box
+        hidden.check()
+        touch_tap(page, context, modal.locator('[data-ai-action="cancel"]'))
+        page.wait_for_selector("[data-ai-service-modal]", state="detached", timeout=5000)
+        assert page.locator('[data-ai-config-id="cfg-mobile"]').get_attribute("data-ai-default") == "false"
+        writes = [
+            call for call in state["calls"]
+            if call["method"] == "POST" and (call["path"] == "/api/ai/configs" or call["path"].endswith("/default"))
+        ]
+        assert writes == [], writes
+        modal = open_add(page, panel)
+        assert modal.locator('[data-ai-default-flag]').is_checked() is False
+        assert not errors
+        print("PASS mobile AI cancel does not set default; hidden checkbox hit area is bounded")
+    finally:
+        context.close()
+
+
+def test_ai_cancel_desktop(browser, cloud_url):
+    errors = []
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    state = ai_state([config("cfg-mobile", "移动服务", is_default=False, last_test_status="ok")])
+    install_ai_mock(context, state)
+    seed_cloud()
+    try:
+        page.goto(cloud_url, wait_until="domcontentloaded")
+        wait_app(page)
+        login(page, f"{AI_USER}@test.com")
+        page.locator('.sidebar .nav-item[data-nav="AI 管理"]').click()
+        page.locator('[data-ai-tab="services"]').click()
+        panel = page.locator('[data-ai-page]')
+        panel.wait_for(timeout=10000)
+        modal = open_add(page, panel)
+        modal.locator('[data-ai-action="cancel"]').click()
+        page.wait_for_selector("[data-ai-service-modal]", state="detached", timeout=5000)
+        writes = [call for call in state["calls"] if call["method"] == "POST"]
+        assert writes == [], writes
+        assert not errors
+        print("PASS desktop AI cancel unchanged")
+    finally:
+        context.close()
+
+
+def test_schedule_desktop_drag_out(browser, url):
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        seed_local_projects(page, url, schedule_fixture())
+        page.goto(f"{url}/#schedule", wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector(".schedule-block", timeout=8000)
+        block = page.locator(".schedule-block", has_text="已安排任务").first
+        block.drag_to(page.locator(".unscheduled-panel"))
+        page.wait_for_timeout(500)
+        plan = task_plan(page, "sched-1-t1")
+        assert plan["plannedStart"] == "" and plan["plannedEnd"] == "", plan
+        assert plan["status"] == "todo" and plan["title"] == "已安排任务"
+        assert page.locator(".unscheduled-task", has_text="已安排任务").count() == 1
+        assert not errors
+        print("PASS desktop drag to unscheduled board clears plan only")
+    finally:
+        context.close()
+
+
+def test_schedule_desktop_drag_out_anywhere(browser, url):
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        seed_local_projects(page, url, schedule_fixture())
+        page.goto(f"{url}/#schedule", wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector(".schedule-block", timeout=8000)
+        page.locator(".schedule-block", has_text="已安排任务").first.drag_to(page.locator(".schedule-heading"))
+        page.wait_for_timeout(500)
+        plan = task_plan(page, "sched-1-t1")
+        assert plan["plannedStart"] == "" and plan["plannedEnd"] == "", plan
+        assert not errors
+        print("PASS desktop drag outside the timeline clears plan")
+    finally:
+        context.close()
+
+
+def drag_block_outside(page, context, mode="end"):
+    block = page.locator(".schedule-block", has_text="已安排任务").first
+    block.scroll_into_view_if_needed()
+    box = block.bounding_box()
+    assert box
+    panel = page.locator(".unscheduled-panel").bounding_box()
+    assert panel
+    cdp = context.new_cdp_session(page)
+    sx, sy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    tx, ty = panel["x"] + panel["width"] / 2, panel["y"] + 80
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": sx, "y": sy, "radiusX": 2, "radiusY": 2, "force": 1}]})
+    page.wait_for_timeout(340)
+    for step in range(1, 9):
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": sx + (tx - sx) * step / 8, "y": sy + (ty - sy) * step / 8, "radiusX": 2, "radiusY": 2, "force": 1}]})
+        page.wait_for_timeout(24)
+    if mode == "end":
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    elif mode == "cancel":
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
+    else:
+        page.keyboard.press("Escape")
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    page.wait_for_timeout(600)
+
+
+def synthetic_drag(page, source, outside=True, escape=False):
+    data_transfer = page.evaluate_handle("() => new DataTransfer()")
+    source.dispatch_event("dragstart", {"dataTransfer": data_transfer})
+    page.wait_for_timeout(60)
+    if outside:
+        page.evaluate("""() => {
+          const event = new DragEvent('dragover', {bubbles: true, cancelable: true, clientX: 4, clientY: 4});
+          window.dispatchEvent(event);
+        }""")
+    if escape:
+        page.keyboard.press("Escape")
+    source.dispatch_event("dragend", {"dataTransfer": data_transfer})
+    page.wait_for_timeout(400)
+
+
+def test_schedule_desktop_resize_and_escape_do_not_cancel(browser, url):
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        seed_local_projects(page, url, schedule_fixture())
+        page.goto(f"{url}/#schedule", wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector(".schedule-block", timeout=8000)
+        block = page.locator(".schedule-block", has_text="已安排任务").first
+        synthetic_drag(page, block.locator(".schedule-resize-start"), outside=True, escape=False)
+        plan = task_plan(page, "sched-1-t1")
+        assert plan["plannedStart"] != "" and plan["plannedEnd"] != "", plan
+        synthetic_drag(page, block, outside=True, escape=True)
+        plan = task_plan(page, "sched-1-t1")
+        assert plan["plannedStart"] != "" and plan["plannedEnd"] != "", plan
+        assert not errors
+        print("PASS desktop resize-out and Escape do not clear the plan")
+    finally:
+        context.close()
+
+
+def test_schedule_mobile_drag_out(browser, url):
+    context, page, errors = mobile_context(browser)
+    try:
+        seed_local_projects(page, url, schedule_fixture())
+        page.goto(f"{url}/#schedule", wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector(".schedule-block", timeout=8000)
+        drag_block_outside(page, context, "end")
+        plan = task_plan(page, "sched-1-t1")
+        assert plan["plannedStart"] == "" and plan["plannedEnd"] == "", plan
+        assert plan["status"] == "todo"
+        assert not errors
+        print("PASS mobile drag out of timeline clears plan")
+    finally:
+        context.close()
+
+
+def test_schedule_mobile_cancel_does_not_clear(browser, url):
+    for mode in ("cancel", "escape"):
+        context, page, errors = mobile_context(browser)
+        try:
+            seed_local_projects(page, url, schedule_fixture())
+            page.goto(f"{url}/#schedule", wait_until="domcontentloaded")
+            wait_app(page)
+            page.wait_for_selector(".schedule-block", timeout=8000)
+            drag_block_outside(page, context, mode)
+            plan = task_plan(page, "sched-1-t1")
+            assert plan["plannedStart"] != "" and plan["plannedEnd"] != "", (mode, plan)
+            assert not errors
+        finally:
+            context.close()
+    print("PASS mobile pointercancel and Escape do not clear the plan")
+
+
+def test_android_pwa_double_back(browser, url):
+    context, page, errors = mobile_context(browser, android=True, standalone=True)
+    try:
+        page.goto(url, wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_timeout(400)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(350)
+        assert "再按一次返回键退出" in page.locator(".toast").inner_text()
+        assert page.url.endswith("#home")
+        page.evaluate("history.back()")
+        page.wait_for_timeout(700)
+        assert not page.url.startswith(url), page.url
+        assert not errors
+        print("PASS Android PWA first back prompts; second back is released")
+    finally:
+        context.close()
+
+
+def test_android_pwa_rearm_after_timeout(browser, url):
+    context, page, errors = mobile_context(browser, android=True, standalone=True)
+    try:
+        page.goto(url, wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_timeout(400)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(2300)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(350)
+        assert "再按一次返回键退出" in page.locator(".toast").inner_text()
+        assert page.url.endswith("#home")
+        assert not errors
+        print("PASS Android PWA exit prompt re-arms after two seconds")
+    finally:
+        context.close()
+
+
+def test_android_pwa_overlay_and_secondary(browser, url):
+    context, page, errors = mobile_context(browser, android=True, standalone=True)
+    try:
+        page.goto(url, wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_timeout(400)
+        page.locator(".bell-btn").click()
+        page.wait_for_selector(".notification-panel", timeout=5000)
+        page.wait_for_timeout(500)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(500)
+        assert page.locator(".notification-panel").count() == 0
+        assert page.locator(".toast").count() == 0 or "再按一次返回键退出" not in page.locator(".toast").inner_text()
+        page.wait_for_timeout(400)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(350)
+        assert "再按一次返回键退出" in page.locator(".toast").inner_text()
+        page.wait_for_selector(".toast", state="detached", timeout=5000)
+
+        page.locator('.mobile-bottom-nav [data-page="more"]').click()
+        page.wait_for_selector(".mobile-more-grid", timeout=5000)
+        page.locator('.mobile-more-list [data-page="settings"]').click()
+        page.wait_for_selector('[data-storage="panel"]', timeout=8000)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(500)
+        assert page.url.endswith("#more")
+        assert page.locator(".toast").count() == 0 or "再按一次返回键退出" not in page.locator(".toast").inner_text()
+        assert not errors
+        print("PASS Android PWA layers keep priority; secondary pages use normal history")
+    finally:
+        context.close()
+
+
+def test_android_chrome_has_no_double_back(browser, url):
+    context, page, errors = mobile_context(browser, android=True, standalone=False)
+    try:
+        page.goto(url, wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_timeout(400)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(700)
+        assert not page.url.startswith(url), page.url
+        assert not errors
+        print("PASS Android Chrome tab keeps the existing back behavior")
+    finally:
+        context.close()
+
+
+def main():
+    mock_port = free_port()
+    server = QuietServer(("127.0.0.1", mock_port), AiStoreHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    local_proc = None
+    cloud_proc = None
+    try:
+        local_port = free_port()
+        local_proc = start_vite(local_port)
+        local_url = f"http://localhost:{local_port}"
+        cloud_port = free_port()
+        cloud_proc = start_vite(cloud_port, {
+            "VITE_SUPABASE_URL": f"http://127.0.0.1:{mock_port}",
+            "VITE_SUPABASE_ANON_KEY": "test-anon-key",
+        })
+        cloud_url = f"http://localhost:{cloud_port}"
+        with sync_playwright() as playwright:
+            try:
+                browser = playwright.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = playwright.chromium.launch(headless=True)
+            test_ai_cancel_mobile(browser, cloud_url)
+            test_ai_cancel_desktop(browser, cloud_url)
+            test_schedule_desktop_drag_out(browser, local_url)
+            test_schedule_desktop_drag_out_anywhere(browser, local_url)
+            test_schedule_desktop_resize_and_escape_do_not_cancel(browser, local_url)
+            test_schedule_mobile_drag_out(browser, local_url)
+            test_schedule_mobile_cancel_does_not_clear(browser, local_url)
+            test_android_pwa_double_back(browser, local_url)
+            test_android_pwa_rearm_after_timeout(browser, local_url)
+            test_android_pwa_overlay_and_secondary(browser, local_url)
+            test_android_chrome_has_no_double_back(browser, local_url)
+            browser.close()
+        print("ALL P1-4.2 TESTS PASSED")
+    finally:
+        if local_proc:
+            stop_process(local_proc)
+        if cloud_proc:
+            stop_process(cloud_proc)
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    main()
