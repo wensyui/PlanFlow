@@ -1,0 +1,179 @@
+import { useEffect, useRef } from 'react'
+import { isMobileUi } from './mobileUi'
+
+/**
+ * P1-4 mobile back guard.
+ *
+ * One sentinel history entry backs the whole overlay stack, so opening a modal
+ * with a select inside it does not stack multiple history entries. Browser back
+ * pops exactly one layer (topmost) and keeps the sentinel while layers remain.
+ * Desktop never pushes a sentinel and never consumes popstate events.
+ */
+
+type BackLayer = { close: () => void; priority: number }
+
+const layers: BackLayer[] = []
+let sentinelPushed = false
+let skipNextPop = false
+let removalTimer = 0
+
+function ensureSentinel() {
+  if (removalTimer) { window.clearTimeout(removalTimer); removalTimer = 0 }
+  if (sentinelPushed) return
+  sentinelPushed = true
+  const state = { ...(window.history.state || {}), planflowGuard: true }
+  window.history.pushState(state, '', window.location.href)
+}
+
+function scheduleSentinelRemoval() {
+  if (layers.length > 0) return
+  if (removalTimer) window.clearTimeout(removalTimer)
+  removalTimer = window.setTimeout(() => {
+    removalTimer = 0
+    if (layers.length > 0) return
+    if (!sentinelPushed) return
+    sentinelPushed = false
+    if (window.history.state?.planflowGuard) {
+      skipNextPop = true
+      window.history.back()
+    }
+  }, 120)
+}
+
+function removeLayer(layer: BackLayer) {
+  const index = layers.indexOf(layer)
+  if (index === -1) return
+  layers.splice(index, 1)
+  scheduleSentinelRemoval()
+}
+
+/** Registers one closeable layer; returns an unregister function. */
+export function registerMobileBackLayer(close: () => void, priority = 20): () => void {
+  if (!isMobileUi()) return () => {}
+  const layer: BackLayer = { close, priority }
+  layers.push(layer)
+  ensureSentinel()
+  return () => removeLayer(layer)
+}
+
+/**
+ * Called by App's popstate handler before page state updates. Returns true when
+ * the event belonged to the mobile overlay stack (or to sentinel cleanup) and
+ * the page must not navigate.
+ */
+export function consumeMobileBackPop(event: PopStateEvent): boolean {
+  if (!isMobileUi()) return false
+  if (skipNextPop) {
+    skipNextPop = false
+    return true
+  }
+  if (!sentinelPushed) return false
+  sentinelPushed = false
+  // Fragment navigation (typing/linking #page) creates a state-less entry and
+  // must be followed by App. Guarded back always lands on an app page entry.
+  const state = event.state as { planflowPage?: string } | null
+  if (!state?.planflowPage) return false
+  // A sentinel can briefly outlive its last layer while removal is scheduled.
+  // In that window let App follow the hash (a normal hash navigation is not a
+  // guarded back); a real back press lands on the same page entry.
+  if (layers.length === 0) return false
+  // popstate reports the state of the destination entry, so the sentinel flag
+  // (not event.state) is what identifies a guarded back. Close the top layer
+  // but keep it registered: a dirty-form confirmation can open on top of the
+  // same modal, and its own unmount unregisters the layer.
+  let topIndex = -1
+  let topPriority = -Infinity
+  for (let index = 0; index < layers.length; index += 1) {
+    if (layers[index].priority >= topPriority) { topPriority = layers[index].priority; topIndex = index }
+  }
+  const layer = topIndex >= 0 ? layers[topIndex] : null
+  layer?.close()
+  if (layers.length > 0) ensureSentinel()
+  return true
+}
+
+/**
+ * Explicit in-app Back bypasses a pending sentinel (for example a focused
+ * input). The caller then navigates the page directly. Browser back is not
+ * affected: it still goes through consumeMobileBackPop.
+ */
+export function releaseMobileBackGuardForNavigation(): boolean {
+  if (!isMobileUi()) return false
+  if (removalTimer) { window.clearTimeout(removalTimer); removalTimer = 0 }
+  if (!sentinelPushed) return false
+  sentinelPushed = false
+  // Dismiss transient menus; dialogs cover the in-app back button and keep
+  // their own guards. Closing here is silent, so no dirty-form prompt opens
+  // during a deliberate page navigation.
+  for (const layer of [...layers]) {
+    if (layer.priority === 20) layer.close()
+  }
+  return true
+}
+
+function isEditable(element: Element | null): boolean {
+  if (!(element instanceof HTMLElement)) return false
+  return element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.isContentEditable
+}
+
+/**
+ * When an input is focused on mobile, the first system back only leaves the
+ * input (blur, content preserved). Page-level fields use priority 10 (below
+ * menus); fields inside a dialog use 35 (above the dialog, below its Select or
+ * confirmation). The layer is released shortly after focus leaves, so
+ * navigation is never blocked by a stale activeElement.
+ */
+export function useMobileInputBackGuard() {
+  useEffect(() => {
+    if (!isMobileUi()) return
+    let unregister: (() => void) | null = null
+    let layerInDialog = false
+    let pendingTimer = 0
+    const sync = () => {
+      const active = document.activeElement
+      if (isEditable(active)) {
+        if (pendingTimer) { window.clearTimeout(pendingTimer); pendingTimer = 0 }
+        const inDialog = Boolean(active?.closest('[role="dialog"]'))
+        if (unregister && inDialog !== layerInDialog) {
+          unregister()
+          unregister = null
+        }
+        if (!unregister) {
+          layerInDialog = inDialog
+          unregister = registerMobileBackLayer(() => {
+            const focused = document.activeElement
+            if (focused instanceof HTMLElement) focused.blur()
+          }, inDialog ? 35 : 10)
+        }
+        return
+      }
+      if (!unregister || pendingTimer) return
+      pendingTimer = window.setTimeout(() => {
+        pendingTimer = 0
+        if (isEditable(document.activeElement)) return
+        unregister?.()
+        unregister = null
+      }, 120)
+    }
+    document.addEventListener('focusin', sync)
+    document.addEventListener('focusout', sync)
+    sync()
+    return () => {
+      document.removeEventListener('focusin', sync)
+      document.removeEventListener('focusout', sync)
+      if (pendingTimer) window.clearTimeout(pendingTimer)
+      unregister?.()
+      unregister = null
+    }
+  }, [])
+}
+
+/** Registers a layer while `open` is true. The latest onClose is always used. */
+export function useMobileBackLayer(open: boolean, onClose: () => void, priority = 20) {
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => {
+    if (!open || !isMobileUi()) return
+    return registerMobileBackLayer(() => closeRef.current(), priority)
+  }, [open, priority])
+}

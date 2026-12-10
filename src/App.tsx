@@ -12,6 +12,7 @@ import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSess
 import { PLAN_META_PROJECT_ID } from './types'
 import { cloneDemo } from './data'
 import { isDateString, isDateTimeLocal, localDateString } from './date'
+import { consumeMobileBackPop, releaseMobileBackGuardForNavigation, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
 import { normalizeProjects, type NormalizeReport } from './normalize'
 import { applyTaskStatus } from './taskStatus'
 import {
@@ -577,6 +578,8 @@ function App() {
 
   // Page navigation is mirrored into the URL hash and browser history so the
   // mobile back gesture, internal back button and refresh all agree.
+  useMobileInputBackGuard()
+  useMobileBackLayer(notificationsOpen, () => setNotificationsOpen(false))
   const pageRef = useRef<AppPage>(page)
   pageRef.current = page
   const pageIndexRef = useRef(0)
@@ -592,6 +595,10 @@ function App() {
   }
   const setPage = navigate
   function goBack() {
+    if (releaseMobileBackGuardForNavigation()) {
+      navigate(PAGE_PARENTS[pageRef.current] ?? 'home', { replace: true })
+      return
+    }
     if (pageIndexRef.current > 0) { window.history.back(); return }
     navigate(PAGE_PARENTS[pageRef.current] ?? 'home', { replace: true })
   }
@@ -681,6 +688,7 @@ function App() {
     const initial = pageRef.current
     window.history.replaceState({ planflowPage: initial, planflowIndex: pageIndexRef.current }, '', `#${initial}`)
     const onPop = (event: PopStateEvent) => {
+      if (consumeMobileBackPop(event)) return
       const state = event.state as { planflowPage?: AppPage; planflowIndex?: number } | null
       const next = state?.planflowPage ?? pageFromHash(window.location.hash)
       pageIndexRef.current = typeof state?.planflowIndex === 'number' ? state.planflowIndex : 0

@@ -8,7 +8,10 @@ import { fmt, priorityLabel, safeResourceHref, statusLabel, taskTimeError, uid }
 import { countSubtasks, subtaskBoxState, taskBoxState } from '../lib/checklist'
 import { formatHours, manualActualHours, timedHours } from '../lib/actualHours'
 import { formatDuration } from '../lib/meta'
-import { Modal, PriorityDot, Progress, Select } from './common'
+import { useMobileFormGuard } from '../lib/mobileDirtyForm'
+import { useMobileBackLayer } from '../lib/mobileBackGuard'
+import { isMobileUi } from '../lib/mobileUi'
+import { ConfirmDialog, Modal, PriorityDot, Progress, Select } from './common'
 
 export function TaskLine({p,s,t,today,onOpen,onDone,accentColor}:{p:Project;s:Stage;t:Task;today:string;onOpen:()=>void;onDone?:()=>void;accentColor?:string}) {
   const box=taskBoxState(t)
@@ -21,6 +24,7 @@ export function TaskLine({p,s,t,today,onOpen,onDone,accentColor}:{p:Project;s:St
 
 export function TaskModal({task,tagOptions,dateBounds,manualActualHours: manualHours=0,onClose,onSubmit}:{task?:Task;tagOptions:string[];dateBounds?:{projectStart:string;projectEnd:string;stageStart:string;stageEnd:string};manualActualHours?:number;onClose:()=>void;onSubmit:(form:HTMLFormElement)=>void}) {
   const [error,setError]=useState('')
+  const {formRef,confirmOpen,requestClose,discardAndClose,cancelDiscard}=useMobileFormGuard(onClose)
   const submit=(form:HTMLFormElement)=>{
     const fd=new FormData(form)
     if(!String(fd.get('title')||'').trim()){setError('请填写任务名称');return}
@@ -34,7 +38,7 @@ export function TaskModal({task,tagOptions,dateBounds,manualActualHours: manualH
     setError('')
     onSubmit(form)
   }
-  return <Modal title={task?'编辑任务':'添加任务'} onClose={onClose}><form className="form-stack task-form" noValidate onSubmit={e=>{e.preventDefault();submit(e.currentTarget)}}>
+  return <Modal title={task?'编辑任务':'添加任务'} onClose={requestClose}><form ref={formRef} className="form-stack task-form" noValidate onSubmit={e=>{e.preventDefault();submit(e.currentTarget)}}>
     {error&&<div className="form-error" role="alert">{error}</div>}
     <label>任务名称<input name="title" required defaultValue={task?.title} placeholder="例如：整理实验数据"/></label>
     <label>任务描述<textarea name="description" rows={2} defaultValue={task?.description} placeholder="这项任务需要完成什么？"/></label>
@@ -50,8 +54,8 @@ export function TaskModal({task,tagOptions,dateBounds,manualActualHours: manualH
     <label>注意事项 <small>每行一项</small><textarea name="cautions" rows={3} defaultValue={task?.cautions.join('\n')} placeholder={'保留原始文件\n记录使用的参数'}/></label>
     <div className="form-field"><span className="form-field-label">参考资料 <small>仅支持 http / https / mailto 链接</small></span><ResourceEditor initial={task?.resources??[]}/></div>
     <label>完成标准<textarea name="criteria" rows={2} defaultValue={task?.completionCriteria} placeholder="怎样才算真正完成？"/></label>
-    <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>取消</button><button className="primary-btn" type="submit"><Check size={15}/> 保存任务</button></div>
-  </form></Modal>
+    <div className="modal-actions"><button type="button" className="secondary-btn" onClick={requestClose}>取消</button><button className="primary-btn" type="submit"><Check size={15}/> 保存任务</button></div>
+  </form>{confirmOpen&&<ConfirmDialog title="放弃未保存的修改？" message="任务表单还有未保存的内容，关闭后会丢失。" confirmLabel="放弃修改" danger onClose={cancelDiscard} onConfirm={discardAndClose}/>}</Modal>
 }
 
 function TagEditor({initial,options}:{initial:string[];options:string[]}) {
@@ -97,7 +101,17 @@ export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,
   const completed=counts.done
   const subtaskPercent=counts.total?Math.round(completed/counts.total*100):task.status==='done'?100:0
   const [noteText,setNoteText]=useState('')
+  const [confirmClose,setConfirmClose]=useState(false)
   const [editingNote,setEditingNote]=useState<{id:string;date:string;content:string}|null>(null)
+  const closeAfterDiscard=()=>{setConfirmClose(false);onClose()}
+  const requestClose=()=>{
+    if(!isMobileUi()){onClose();return}
+    const subtaskInput=document.querySelector<HTMLInputElement>('.task-drawer .add-subtask-form input[name="subtask"]')
+    const editingDirty=editingNote?(()=>{const note=task.notes.find(item=>item.id===editingNote.id);return !note||note.date!==editingNote.date||note.content!==editingNote.content})():false
+    if(noteText.trim()||editingDirty||(subtaskInput&&subtaskInput.value.trim())){setConfirmClose(true);return}
+    onClose()
+  }
+  useMobileBackLayer(true, requestClose, 30)
   const titleRef=useRef<HTMLHeadingElement>(null)
   useEffect(()=>{
     const previous=document.activeElement instanceof HTMLElement?document.activeElement:null
@@ -110,14 +124,14 @@ export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,
   const taskManual=manualActualHours(task,timeEntries)
   const taskFocusSessions=focusSessions.filter(session=>session.mode==='focus'&&session.taskId===task.id).sort((a,b)=>b.endedAt.localeCompare(a.endedAt))
   const taskFocusSeconds=taskFocusSessions.reduce((sum,session)=>sum+(session.seconds??session.minutes*60),0)
-  return <div className="drawer-backdrop" onMouseDown={e=>e.target===e.currentTarget&&onClose()}>
+  return <div className="drawer-backdrop" onMouseDown={e=>e.target===e.currentTarget&&requestClose()}>
     <aside className="task-drawer" role="dialog" aria-modal="true" aria-label={`任务详情：${task.title}`}>
       <div className="drawer-top">
         <div className="drawer-breadcrumb">{project.title} <ChevronRight size={13}/> {stage.title}</div>
         <div className="drawer-tools">
           <button type="button" className="icon-btn" onClick={onEdit} aria-label="编辑任务"><Pencil size={16}/></button>
           <button type="button" className="icon-btn" onClick={onDelete} aria-label="删除任务"><Trash2 size={16}/></button>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭任务详情"><X size={19}/></button>
+          <button type="button" className="icon-btn" onClick={requestClose} aria-label="关闭任务详情"><X size={19}/></button>
         </div>
       </div>
       <div className="drawer-content">
@@ -159,5 +173,6 @@ export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,
         <button className="primary-btn" onClick={()=>onStatus(task.status==='done'?'doing':'done')}>{task.status==='done'?<RefreshCw size={15}/>:<Check size={15}/>} {task.status==='done'?'重新打开':'标记完成'}</button>
       </div>
     </aside>
+    {confirmClose&&<ConfirmDialog title="放弃未保存的内容？" message="任务记录或子任务输入还没有保存，关闭后会丢失。" confirmLabel="放弃内容" danger onClose={()=>setConfirmClose(false)} onConfirm={closeAfterDiscard}/>}
   </div>
 }

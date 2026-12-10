@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Search, X } from 'lucide-react'
 import type { Priority } from '../types'
 import { priorityLabel } from '../lib/plan'
+import { useMobileBackLayer } from '../lib/mobileBackGuard'
 
 export function NavButton({icon,label,active,collapsed,onClick,count}:{icon:ReactNode;label:string;active?:boolean;collapsed?:boolean;onClick:()=>void;count?:number}) {
   return <button className={`nav-item ${active?'active':''}`} data-nav={label} onClick={onClick} title={collapsed?label:undefined} aria-current={active?'page':undefined}>{icon}{!collapsed&&<><span>{label}</span>{count!==undefined&&<small>{count}</small>}</>}</button>
@@ -29,11 +30,12 @@ export function EmptyState({icon,title,desc,action}:{icon:ReactNode;title:string
  * Accessible modal: dialog semantics, Esc close, initial focus, focus trap and
  * focus restoration. Visual structure and class names stay unchanged.
  */
-export function Modal({title,onClose,children}:{title:string;onClose:()=>void;children:ReactNode}) {
+export function Modal({title,onClose,children,layerPriority=30}:{title:string;onClose:()=>void;children:ReactNode;layerPriority?:number}) {
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
+  useMobileBackLayer(true, () => closeRef.current(), layerPriority)
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -75,7 +77,7 @@ export function Modal({title,onClose,children}:{title:string;onClose:()=>void;ch
 }
 
 export function ConfirmDialog({title,message,confirmLabel,danger,onClose,onConfirm}:{title:string;message:string;confirmLabel:string;danger?:boolean;onClose:()=>void;onConfirm:()=>void}) {
-  return <Modal title={title} onClose={onClose}><div className="form-stack"><p className="form-hint confirm-message">{message}</p><div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>取消</button><button type="button" className={danger?'danger-btn':'primary-btn'} onClick={onConfirm}>{confirmLabel}</button></div></div></Modal>
+  return <Modal title={title} onClose={onClose} layerPriority={50}><div className="form-stack"><p className="form-hint confirm-message">{message}</p><div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>取消</button><button type="button" className={danger?'danger-btn':'primary-btn'} onClick={onConfirm}>{confirmLabel}</button></div></div></Modal>
 }
 
 /* --------------------------------------------------------------------------
@@ -179,6 +181,8 @@ export function Select({ children, className, value, defaultValue, onChange, nam
     setQuery('')
     window.setTimeout(() => { if (triggerRef.current?.isConnected) triggerRef.current.focus() }, 0)
   }
+
+  useMobileBackLayer(open, closePicker, 40)
 
   function commit(value: string) {
     setCurrent(value)

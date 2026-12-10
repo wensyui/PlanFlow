@@ -2931,3 +2931,95 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
 
 .ai-page-heading h1 { display: flex; align-items: center; gap: 7px; }
 .ai-page-title-mark { display: inline-grid; color: #6d75df; flex: none; }
+
+/* P1-4 mobile calendar touch drag: mobile-only, desktop keeps HTML5 drag */
+@media (max-width: 767px) {
+  .calendar-event[data-task-id] { touch-action: none; -webkit-touch-callout: none; }
+  .calendar-drag-ghost {
+    position: fixed;
+    z-index: 95;
+    max-width: 68vw;
+    padding: 6px 9px;
+    border-radius: 8px;
+    background: #30344c;
+    color: #fff;
+    font-size: 10px;
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    transform: translate(-50%, -140%);
+    box-shadow: 0 10px 24px rgba(24, 28, 52, .28);
+    opacity: .96;
+  }
+  .calendar-drag-notice {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: calc(76px + env(safe-area-inset-bottom));
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background: #fff;
+    border: 1px solid #e7e9f2;
+    color: #5a5f73;
+    font-size: 10px;
+    box-shadow: 0 10px 28px rgba(32, 38, 74, .14);
+  }
+  .calendar-drag-notice span { min-width: 0; }
+  .calendar-drag-notice .text-btn { flex: none; }
+  body.calendar-pointer-dragging { overscroll-behavior: contain; }
+}
+
+/* P1-4 mobile kanban touch drag: long-press to pick up; desktop HTML5 DnD untouched */
+@media (max-width: 767px) {
+  .kanban-card { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  .kanban-card.dragging { opacity: .45; outline: 2px dashed #6d75df; outline-offset: -2px; }
+  .kanban-column.drag-over { background: #f0f1ff; border-color: #cfd1f6; }
+  .kanban-card.drop-before { box-shadow: 0 -3px 0 #6d75df, 0 3px 10px rgba(32, 38, 74, .04); }
+  .kanban-card.drop-after { box-shadow: 0 3px 0 #6d75df, 0 3px 10px rgba(32, 38, 74, .04); }
+  .kanban-drag-ghost {
+    position: fixed;
+    z-index: 95;
+    max-width: 70vw;
+    padding: 7px 10px;
+    border-radius: 9px;
+    background: #30344c;
+    color: #fff;
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    transform: translate(-50%, -130%);
+    box-shadow: 0 12px 28px rgba(24, 28, 52, .3);
+    opacity: .96;
+  }
+  .kanban-drag-notice {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: calc(76px + env(safe-area-inset-bottom));
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background: #fff;
+    border: 1px solid #e7e9f2;
+    color: #5a5f73;
+    font-size: 10px;
+    box-shadow: 0 10px 28px rgba(32, 38, 74, .14);
+  }
+  .kanban-drag-notice .text-btn { flex: none; }
+  body.kanban-pointer-dragging { overscroll-behavior: contain; }
+  .kanban-board { overflow-anchor: none; }
+}

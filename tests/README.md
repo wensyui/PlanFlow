@@ -151,10 +151,13 @@ python tests/e2e/phase31_ai_config.py
 python tests/e2e/phase32_ai_usage.py
 python tests/e2e/phase33_ai_demo.py
 python tests/e2e/phase36_ai_assistant.py
+python tests/e2e/phase37_p1_4_mobile.py
 python tests/e2e/ui_smoke.py
 ```
 
 > AI 测试工作台已移除；`phase34_ai_lab.py` / `phase35_ai_write.py` 文件保留作历史参考，不再纳入当前验收。
+
+> `phase37_p1_4_mobile.py` 覆盖 P1-4 移动端交互：日历触摸拖拽改期、看板长按跨列改状态与同阶段排序、单 sentinel 返回层级（弹窗/嵌套 Select/抽屉）、未保存表单确认、输入框优先失焦、AI 输入页返回，以及桌面 HTML5 拖拽和 Esc 不变。桌面端功能路径不应因该套件产生改动；Android/iOS 真机仍需单独验收。
 
 > `phase36_ai_assistant.py` 使用 Mock Supabase、Mock `/api/ai/conversation` 和 Mock SSE `/api/ai/chat/stream`，验证正式 AI 助手桌面/手机布局、无手动模式、页面不整体滚动、单行输入、发送按钮在输入框右侧、手机返回/居中标题/图标设置、紧凑输入栏、未登录卡片留白、流式回答、Markdown 表格/代码/引用、raw HTML 过滤、折行、刷新后恢复会话、清除确认、usage 失败提示、Provider 错误、任务截止日期/创建任务/常驻打卡候选、删除打卡预览、候选字段手动编辑、取消/确认、operation state 持久化、刷新后 applied 恢复、非法操作不显示候选及真实 `updateProjects` 写入。实际 Cloudflare SSE、真实 Supabase 会话表和真实 DeepSeek 仍未验收。
 

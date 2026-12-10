@@ -7,6 +7,8 @@ import type { FocusSession, OverdueMark, Project, Review, Stage, Status, Task, T
 import { AiAssistantMark } from './ai/aiAssistantMark'
 import { AiManagementMark } from './ai/aiManagementMark'
 import { localDateString } from '../date'
+import { isMobileUi } from '../lib/mobileUi'
+import { useMobileBackLayer } from '../lib/mobileBackGuard'
 import { demoProjects } from '../data'
 import {
   allTasks, doneCount, effectiveQuadrant, emptyTask, progress, projectStatusLabel, quadrantLabels,
@@ -117,6 +119,9 @@ export function CalendarPage({projects,today,view,cursor,selected,onViewChange,o
   const [rescheduleError,setRescheduleError]=useState('')
   const [dragOverDate,setDragOverDate]=useState<string|null>(null)
   const draggingRef=useRef(false)
+  const [touchDrag,setTouchDrag]=useState<{x:number;y:number;active:boolean;title:string}|null>(null)
+  const touchCleanupRef=useRef<(()=>void)|null>(null)
+  const suppressClickRef=useRef(false)
   const allItems=projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({p,s,t}))))
   const applyReschedule=(date:string)=>{
     if(!reschedule)return
@@ -151,6 +156,86 @@ export function CalendarPage({projects,today,view,cursor,selected,onViewChange,o
       if(!result.ok)setRescheduleError(result.error||'改期失败')
     }catch{/* ignore foreign drag data */}
   }
+  const startTouchDrag=(event:React.PointerEvent,item:{p:Project;s:Stage;t:Task})=>{
+    if(event.pointerType==='mouse'||!isMobileUi())return
+    touchCleanupRef.current?.()
+    const startX=event.clientX,startY=event.clientY
+    let active=false
+    let targetDate=''
+    let pointerId=event.pointerId
+    let cancelled=false
+    const cleanup=()=>{
+      window.removeEventListener('pointermove',move)
+      window.removeEventListener('pointerup',up)
+      window.removeEventListener('pointercancel',cancel)
+      window.removeEventListener('scroll',onScroll,true)
+      window.removeEventListener('keydown',onKey)
+      document.body.classList.remove('calendar-pointer-dragging')
+      setTouchDrag(null);setDragOverDate(null)
+      if(touchCleanupRef.current===cleanup)touchCleanupRef.current=null
+    }
+    const move=(moveEvent:PointerEvent)=>{
+      if(cancelled||moveEvent.pointerId!==pointerId)return
+      const dx=moveEvent.clientX-startX,dy=moveEvent.clientY-startY
+      if(!active){
+        if(Math.abs(dx)<7&&Math.abs(dy)<7)return
+        active=true
+        document.body.classList.add('calendar-pointer-dragging')
+      }
+      moveEvent.preventDefault()
+      const cell=document.elementFromPoint(moveEvent.clientX,moveEvent.clientY)?.closest<HTMLElement>('[data-calendar-date]')
+      targetDate=cell?.dataset.calendarDate||''
+      setDragOverDate(targetDate||null)
+      setTouchDrag({x:moveEvent.clientX,y:moveEvent.clientY,active:true,title:item.t.title})
+    }
+    const finish=(upEvent:PointerEvent,target:string)=>{
+      if(!active)return
+      suppressClickRef.current=true
+      window.setTimeout(()=>{suppressClickRef.current=false},350)
+      if(target&&target!==item.t.dueDate){
+        const result=onReschedule(item.p,item.s,item.t,target)
+        if(!result.ok)setRescheduleError(result.error||'改期失败')
+        else setRescheduleError('')
+      }else if(target===item.t.dueDate){
+        setRescheduleError('')
+      }else{
+        setRescheduleError('已拖出日期格，本次改期未保存')
+      }
+    }
+    const up=(upEvent:PointerEvent)=>{
+      if(upEvent.pointerId!==pointerId)return
+      const cell=document.elementFromPoint(upEvent.clientX,upEvent.clientY)?.closest<HTMLElement>('[data-calendar-date]')
+      finish(upEvent,cell?.dataset.calendarDate||targetDate)
+      cancelled=true
+      cleanup()
+    }
+    const cancel=(cancelEvent:PointerEvent)=>{
+      if(cancelEvent.pointerId!==pointerId)return
+      if(active)setRescheduleError('已取消本次改期')
+      cancelled=true
+      cleanup()
+    }
+    const onScroll=()=>{
+      if(!active)return
+      setRescheduleError('页面滚动已取消本次改期')
+      cancelled=true
+      cleanup()
+    }
+    const onKey=(keyEvent:KeyboardEvent)=>{
+      if(keyEvent.key!=='Escape')return
+      if(active)setRescheduleError('已取消本次改期')
+      cancelled=true
+      cleanup()
+    }
+    touchCleanupRef.current=cleanup
+    setTouchDrag({x:startX,y:startY,active:false,title:item.t.title})
+    window.addEventListener('pointermove',move,{passive:false})
+    window.addEventListener('pointerup',up)
+    window.addEventListener('pointercancel',cancel)
+    window.addEventListener('scroll',onScroll,true)
+    window.addEventListener('keydown',onKey)
+  }
+  useEffect(()=>()=>{touchCleanupRef.current?.()},[])
   const quadrantItems=allItems.filter(item=>item.t.status!=='done')
   const quadrantGroups=quadrantItems.reduce<Record<QuadrantKey,{p:Project;s:Stage;t:Task}[]>>((result,item)=>{result[effectiveQuadrant(item.t,today)].push(item);return result},{q1:[],q2:[],q3:[],q4:[]})
   const items=allItems.filter(item=>item.t.dueDate).sort((a,b)=>a.t.dueDate.localeCompare(b.t.dueDate))
@@ -173,11 +258,13 @@ export function CalendarPage({projects,today,view,cursor,selected,onViewChange,o
     <div className="page-heading"><div><div className="eyebrow">PLAN YOUR TIME</div><h1>{mode==='calendar'?'日历':'四象限'}</h1><p>{mode==='calendar'?'按月、周、日查看任务截止安排，点击日期查看当天任务。':'按重要程度和紧急程度查看任务；点击任务可查看详情并编辑。'}</p></div><div className="calendar-heading-actions"><div className="segmented calendar-tabs"><button type="button" className={mode==='calendar'?'active':''} onClick={()=>setMode('calendar')}>日历</button><button type="button" className={mode==='quadrant'?'active':''} onClick={()=>setMode('quadrant')}>四象限</button></div>{mode==='calendar'&&<div className="segmented">{(['month','week','day'] as const).map(value=><button key={value} type="button" className={view===value?'active':''} onClick={()=>onViewChange(value)}>{value==='month'?'月':value==='week'?'周':'日'}</button>)}</div>}</div></div>
     {mode==='quadrant'?<section className="panel quadrant-panel"><div className="panel-heading"><div><h3>任务四象限</h3><p>未显式设置时：中/高优先级视为重要；高优先级或 3 天内到期视为紧急。</p></div><span className="small-count">{quadrantItems.length} 个任务</span></div><div className="quadrant-grid">{([['q1','q2'],['q3','q4']] as QuadrantKey[][]).flat().map(key=>{const tasks=quadrantGroups[key];return <section className={`quadrant-card ${key}`} key={key}><div className="quadrant-head"><b>{quadrantLabels[key].title}</b><span>{tasks.length}</span><small>{quadrantLabels[key].hint}</small></div>{tasks.length===0?<p className="muted-paragraph">这个象限暂时没有任务。</p>:<div className="quadrant-tasks">{tasks.map(({p,s,t})=>{const explicit=Boolean(t.importance||t.urgency);return <button type="button" className={`quadrant-task ${t.status}`} key={t.id} onClick={()=>onOpen(p,s,t)}><span className="quadrant-task-title"><i style={{background:p.color||'#6d75df'}}/>{t.title}</span><small>{p.title} · {s.title}{t.dueDate?` · ${t.dueDate} 截止`:''}</small><span className="quadrant-task-meta"><em>{t.priority==='high'?'高优先级':t.priority==='medium'?'中优先级':'低优先级'}</em><em className={explicit?'explicit':''}>{explicit?'手动设置':'默认归类'}</em></span></button>})}</div>}</section>})}</div></section>:<section className="panel calendar-panel">
       <div className="calendar-head"><button type="button" className="icon-btn" onClick={()=>shift(-1)} aria-label="上一时间段"><ArrowLeft size={17}/></button><h2>{view==='month'?`${month.getFullYear()}年${month.getMonth()+1}月`:view==='week'?`${localDateString(weekDays[0])} – ${localDateString(weekDays[6])}`:selected}</h2><button type="button" className="icon-btn" onClick={()=>shift(1)} aria-label="下一时间段"><ArrowRight size={17}/></button><button type="button" className="text-btn" onClick={()=>{onCursorChange(today);onSelectedChange(today)}}>今天</button></div>
-      {view==='month'&&<div className="calendar-grid">{['一','二','三','四','五','六','日'].map(day=><div className="calendar-weekday" key={day}>周{day}</div>)}{Array.from({length:monthOffset},(_,index)=><div className="calendar-cell blank" key={`blank-${index}`}/>)}{monthDays.map(day=>{const date=localDateString(day);const dayItems=items.filter(item=>item.t.dueDate===date);return <div className={`calendar-cell ${date===today?'today':''} ${date===selected?'selected':''} ${dragOverDate===date?'drag-over':''}`} role="button" tabIndex={0} key={date} data-date={date} onClick={()=>{if(draggingRef.current)return;onSelectedChange(date);onViewChange('day')}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelectedChange(date);onViewChange('day')}}} onDragOver={e=>allowDrop(e,date)} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragOverDate(null)}} onDrop={e=>dropOnDate(e,date)}><span className="calendar-day">{day.getDate()}</span>{dayItems.slice(0,2).map(item=><div key={item.t.id} className={`calendar-event ${item.t.status}`} draggable data-task-id={item.t.id} data-project-id={item.p.id} onDragStart={e=>onTaskDragStart(e,item)} onDragEnd={onTaskDragEnd} style={{background:`${item.p.color||'#6d75df'}18`,borderLeft:`3px solid ${item.p.color||'#6d75df'}`,color:'#4b5065'}} title={`${item.t.title}（拖动改期）`}>{item.t.title}</div>)}{dayItems.length>2&&<button type="button" className="calendar-more" onClick={e=>{e.stopPropagation();onSelectedChange(date);onViewChange('day')}}>+{dayItems.length-2} 项</button>}</div>})}</div>}
-      {view==='week'&&<div className="calendar-grid week-grid">{weekDays.map(day=>{const date=localDateString(day);const dayItems=items.filter(item=>item.t.dueDate===date);return <div className={`calendar-cell ${date===today?'today':''} ${dragOverDate===date?'drag-over':''}`} key={date} data-date={date} onDragOver={e=>allowDrop(e,date)} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragOverDate(null)}} onDrop={e=>dropOnDate(e,date)}><span className="calendar-day">{day.getMonth()+1}/{day.getDate()}</span>{dayItems.map(item=><button key={item.t.id} className={`calendar-event ${item.t.status}`} draggable data-task-id={item.t.id} data-project-id={item.p.id} onDragStart={e=>onTaskDragStart(e,item)} onDragEnd={onTaskDragEnd} style={{background:`${item.p.color||'#6d75df'}18`,borderLeft:`3px solid ${item.p.color||'#6d75df'}`,color:'#4b5065'}} onClick={()=>onOpen(item.p,item.s,item.t)} title={`${item.t.title}（拖动改期）`}>{item.t.title}</button>)}</div>})}</div>}
+      {view==='month'&&<div className="calendar-grid">{['一','二','三','四','五','六','日'].map(day=><div className="calendar-weekday" key={day}>周{day}</div>)}{Array.from({length:monthOffset},(_,index)=><div className="calendar-cell blank" key={`blank-${index}`}/>)}{monthDays.map(day=>{const date=localDateString(day);const dayItems=items.filter(item=>item.t.dueDate===date);return <div className={`calendar-cell ${date===today?'today':''} ${date===selected?'selected':''} ${dragOverDate===date?'drag-over':''}`} role="button" tabIndex={0} key={date} data-date={date} data-calendar-date={date} onClick={()=>{if(draggingRef.current||suppressClickRef.current)return;onSelectedChange(date);onViewChange('day')}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelectedChange(date);onViewChange('day')}}} onDragOver={e=>allowDrop(e,date)} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragOverDate(null)}} onDrop={e=>dropOnDate(e,date)}><span className="calendar-day">{day.getDate()}</span>{dayItems.slice(0,2).map(item=><div key={item.t.id} className={`calendar-event ${item.t.status}`} draggable data-task-id={item.t.id} data-project-id={item.p.id} onDragStart={e=>onTaskDragStart(e,item)} onDragEnd={onTaskDragEnd} onPointerDown={e=>startTouchDrag(e,item)} onClick={e=>{if(suppressClickRef.current){e.preventDefault();e.stopPropagation()}}} style={{background:`${item.p.color||'#6d75df'}18`,borderLeft:`3px solid ${item.p.color||'#6d75df'}`,color:'#4b5065'}} title={`${item.t.title}（拖动改期）`}>{item.t.title}</div>)}{dayItems.length>2&&<button type="button" className="calendar-more" onClick={e=>{e.stopPropagation();onSelectedChange(date);onViewChange('day')}}>+{dayItems.length-2} 项</button>}</div>})}</div>}
+      {view==='week'&&<div className="calendar-grid week-grid">{weekDays.map(day=>{const date=localDateString(day);const dayItems=items.filter(item=>item.t.dueDate===date);return <div className={`calendar-cell ${date===today?'today':''} ${dragOverDate===date?'drag-over':''}`} key={date} data-date={date} data-calendar-date={date} onDragOver={e=>allowDrop(e,date)} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragOverDate(null)}} onDrop={e=>dropOnDate(e,date)}><span className="calendar-day">{day.getMonth()+1}/{day.getDate()}</span>{dayItems.map(item=><button key={item.t.id} className={`calendar-event ${item.t.status}`} draggable data-task-id={item.t.id} data-project-id={item.p.id} onDragStart={e=>onTaskDragStart(e,item)} onDragEnd={onTaskDragEnd} onPointerDown={e=>startTouchDrag(e,item)} style={{background:`${item.p.color||'#6d75df'}18`,borderLeft:`3px solid ${item.p.color||'#6d75df'}`,color:'#4b5065'}} onClick={()=>{if(suppressClickRef.current)return;onOpen(item.p,item.s,item.t)}} title={`${item.t.title}（拖动改期）`}>{item.t.title}</button>)}</div>})}</div>}
       {view==='day'&&<div className="day-agenda"><h3>{selected} 的任务</h3>{selectedItems.length===0?<p className="muted-paragraph">当天没有截止任务。</p>:selectedItems.map(item=><div className="calendar-day-task" key={item.t.id}><TaskLine {...item} today={today} onOpen={()=>onOpen(item.p,item.s,item.t)}/><button type="button" className="text-btn calendar-reschedule-btn" onClick={()=>openReschedule(item)}>改期</button></div>)}</div>}
     </section>}
     {mode==='calendar'&&<section className="panel agenda-panel"><div className="panel-heading"><div><h3>有截止日期的任务</h3><p>按时间顺序排列</p></div></div>{items.slice(0,12).map(item=><TaskLine key={item.t.id} {...item} today={today} onOpen={()=>onOpen(item.p,item.s,item.t)}/>)}</section>}
+    {touchDrag?.active&&<div className="calendar-drag-ghost" style={{left:touchDrag.x,top:touchDrag.y}} aria-hidden="true">{touchDrag.title}</div>}
+    {rescheduleError&&!reschedule&&<div className="calendar-drag-notice" role="status"><span>{rescheduleError}</span><button type="button" className="text-btn" onClick={()=>setRescheduleError('')}>知道了</button></div>}
     {reschedule&&<Modal title="调整任务截止日期" onClose={()=>{setReschedule(null);setRescheduleError('')}}><div className="form-stack"><p className="form-hint">{reschedule.p.title} · {reschedule.s.title} · {reschedule.t.title}</p><label>新的截止日期<input type="date" value={rescheduleDate} onChange={e=>setRescheduleDate(e.target.value)}/></label>{rescheduleError&&<div className="form-error" role="alert">{rescheduleError}</div>}<div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>{setReschedule(null);setRescheduleError('')}}>取消</button><button type="button" className="primary-btn" onClick={()=>applyReschedule(rescheduleDate)}>保存改期</button></div></div></Modal>}
   </>
 }
@@ -481,6 +568,7 @@ export function SettingsPage({userEmail,projects,cloudInfo,onOpenDataManagement,
 
 function TemplateMenu({builtIn,onPreview,onEdit,onDelete}:{builtIn:boolean;onPreview:()=>void;onEdit:()=>void;onDelete?:()=>void}) {
   const [open,setOpen] = useState(false)
+  useMobileBackLayer(open, () => setOpen(false))
   const choose = (action:()=>void) => { setOpen(false); action() }
   return <div className="menu-wrap template-menu-wrap"><button type="button" className="icon-btn tiny template-menu-btn" aria-label="模板操作" aria-expanded={open} onClick={e=>{e.stopPropagation();setOpen(value=>!value)}}><MoreHorizontal size={16}/></button>{open&&<div className="mini-menu template-menu"><button type="button" onClick={()=>choose(onPreview)}><Eye size={14}/> 预览</button><button type="button" onClick={()=>choose(onEdit)}><Pencil size={14}/> {builtIn?'编辑副本':'编辑'}</button>{onDelete&&<button type="button" className="danger-option" onClick={()=>choose(onDelete)}><Trash2 size={14}/> 删除</button>}</div>}</div>
 }

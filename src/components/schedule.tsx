@@ -4,7 +4,9 @@ import type { Project, Stage, Task } from '../types'
 import { localDateTimeString } from '../date'
 import { fmt, statusLabel } from '../lib/plan'
 import { formatHours } from '../lib/actualHours'
-import { Modal } from './common'
+import { ConfirmDialog, Modal } from './common'
+import { isMobileUi } from '../lib/mobileUi'
+import { useMobileBackLayer } from '../lib/mobileBackGuard'
 
 type TaskRef = { p: Project; s: Stage; t: Task }
 type DragMode = 'move' | 'resize' | 'resize-start' | 'assign'
@@ -87,6 +89,7 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
   const [dragMode,setDragMode] = useState<DragMode|null>(null)
   const [dropPreview,setDropPreview] = useState<{ label: string; top: number } | null>(null)
   const [menuTaskId,setMenuTaskId] = useState<string|null>(null)
+  useMobileBackLayer(menuTaskId !== null, () => setMenuTaskId(null))
   const [dragGhost,setDragGhost] = useState<DragGhost|null>(null)
   const [pointerPreview,setPointerPreview] = useState<DragPreview|null>(null)
   const [panelHeight,setPanelHeight] = useState<number|null>(null)
@@ -407,16 +410,23 @@ function ScheduleTaskModal({refItem,all,onClose,onSave,onClear}:{refItem:TaskRef
   const [duration,setDuration] = useState(Math.max(15,Math.round((new Date(initialEnd).getTime()-new Date(initialStart).getTime())/60000)))
   const [error,setError] = useState('')
   const [confirmClear,setConfirmClear] = useState(false)
+  const [confirmClose,setConfirmClose] = useState(false)
+  const initialDraft = useRef({ date: initialStart.slice(0,10), time: initialStart.slice(11,16), duration: Math.max(15,Math.round((new Date(initialEnd).getTime()-new Date(initialStart).getTime())/60000)) })
+  const requestClose=()=>{
+    const base=initialDraft.current
+    if(isMobileUi()&&(date!==base.date||time!==base.time||duration!==base.duration)){setConfirmClose(true);return}
+    onClose()
+  }
   const start = `${date}T${time}`
   const end = localDateTimeString(new Date(new Date(start).getTime()+duration*60000))
   const conflict = findOverlap(all,refItem.t,start,end)
-  return <Modal title={`安排任务：${refItem.t.title}`} onClose={onClose}><div className="form-stack">
+  return <Modal title={`安排任务：${refItem.t.title}`} onClose={requestClose}><div className="form-stack">
     <p className="form-hint">{refItem.p.title} · {refItem.s.title} · 预计 {formatHours(refItem.t.estimatedHours)}h</p>
     {conflict&&<div className="conflict-warning">与「{conflict.title}」时间冲突；保存将被拒绝，请调整时间。</div>}
     {error&&<div className="conflict-warning">{error}</div>}
     <div className="form-two"><label>日期<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><label>开始时间<input type="time" value={time} step="900" onChange={e=>setTime(e.target.value)}/></label></div>
     <label>持续时长（分钟）<input type="number" min="15" step="15" value={duration} onChange={e=>setDuration(Math.max(15,Number(e.target.value)||15))}/></label>
     <div className="schedule-preview"><Clock size={15}/> {start.replace('T',' ')} → {end.replace('T',' ')}</div>
-    <div className="modal-actions">{refItem.t.plannedStart&&<button type="button" className={confirmClear?'danger-btn':'danger-text'} onClick={()=>{if(confirmClear)onClear();else setConfirmClear(true)}}><Trash2 size={14}/> {confirmClear?'确认清除计划':'清除计划'}</button>}<button type="button" className="secondary-btn" onClick={onClose}>取消</button><button type="button" className="primary-btn" onClick={()=>{if(conflict){setError('该时间与已有任务冲突');return}if(end<=start){setError('结束时间必须晚于开始时间');return}if(!onSave(start,end))setError('保存失败')}}>保存安排</button></div>
-  </div></Modal>
+    <div className="modal-actions">{refItem.t.plannedStart&&<button type="button" className={confirmClear?'danger-btn':'danger-text'} onClick={()=>{if(confirmClear)onClear();else setConfirmClear(true)}}><Trash2 size={14}/> {confirmClear?'确认清除计划':'清除计划'}</button>}<button type="button" className="secondary-btn" onClick={requestClose}>取消</button><button type="button" className="primary-btn" onClick={()=>{if(conflict){setError('该时间与已有任务冲突');return}if(end<=start){setError('结束时间必须晚于开始时间');return}if(!onSave(start,end))setError('保存失败')}}>保存安排</button></div>
+  </div>{confirmClose&&<ConfirmDialog title="放弃时间安排？" message="日期、时间或时长已经改动，关闭后不会保存。" confirmLabel="放弃修改" danger onClose={()=>setConfirmClose(false)} onConfirm={()=>{setConfirmClose(false);onClose()}}/>}</Modal>
 }

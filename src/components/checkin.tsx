@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useMobileBackLayer } from '../lib/mobileBackGuard'
 import { CalendarCheck, CalendarDays, Check, Clock3, History, MoreHorizontal, Pencil, Plus, Repeat, Trash2 } from 'lucide-react'
 import type { CheckinRecord, CheckinTask } from '../types'
 import { dateRangeError, fmt } from '../lib/plan'
@@ -13,6 +14,7 @@ export function CheckinPage({tasks,records,today,onSave,onDeleteTask,onCheckIn,o
   const [detailId,setDetailId] = useState<string|null>(null)
   const [historyOpen,setHistoryOpen] = useState(false)
   const [menuTaskId,setMenuTaskId] = useState<string|null>(null)
+  useMobileBackLayer(menuTaskId !== null, () => setMenuTaskId(null))
   useEffect(()=>{window.scrollTo({top:0,behavior:'auto'})},[])
   useEffect(()=>{
     if(!menuTaskId)return

@@ -8,13 +8,16 @@ import { localDateString } from '../date'
 import {
   allTasks, doneCount, fmt, projectStatusLabel, progress, stageProgress, statusLabel, taskTimeError,
 } from '../lib/plan'
-import { Modal, Progress, Select } from './common'
+import { ConfirmDialog, Modal, Progress, Select } from './common'
 import { countSubtasks, taskBoxState } from '../lib/checklist'
 import { formatHours } from '../lib/actualHours'
 import { projectDateError, stageDateError } from '../lib/validation'
+import { useMobileFormGuard } from '../lib/mobileDirtyForm'
+import { useMobileBackLayer } from '../lib/mobileBackGuard'
 
 export function ProjectCard({project,onClick,onDuplicate,onPin,onEdit,onDelete,onArchive}:{project:Project;onClick:()=>void;onDuplicate:()=>void;onPin?:()=>void;onEdit?:()=>void;onDelete?:()=>void;onArchive?:()=>void}) {
   const [menu,setMenu]=useState(false)
+  useMobileBackLayer(menu, () => setMenu(false))
   return <div className="project-card" style={{borderTopColor:project.color,background:`linear-gradient(135deg, ${project.color}0d, #fff 62%)`}} onClick={onClick} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&onClick()}>
     <div className="project-card-top"><div className="project-symbol" style={{background:`${project.color}18`,color:project.color}}><FolderKanban size={19}/></div><div className="project-card-actions">{onPin&&<button type="button" className={`icon-btn tiny ${project.pinned?'pinned':''}`} onClick={e=>{e.stopPropagation();onPin()}} title={project.pinned?'取消置顶':'置顶项目'} aria-label={project.pinned?'取消置顶':'置顶项目'}>{project.pinned?<PinOff size={15}/>:<Pin size={15}/>}</button>}<div className="menu-wrap" onClick={e=>e.stopPropagation()}><button type="button" className="icon-btn tiny" onClick={()=>setMenu(value=>!value)} title="项目操作" aria-label="项目操作" aria-expanded={menu}><MoreHorizontal size={18}/></button>{menu&&<div className="mini-menu project-menu"><button onClick={()=>{onClick();setMenu(false)}}><FolderKanban size={14}/> 打开项目</button>{onEdit&&<button onClick={()=>{onEdit();setMenu(false)}}><Pencil size={14}/> 编辑项目</button>}<button onClick={()=>{onDuplicate();setMenu(false)}}><Copy size={14}/> 复制项目</button>{onPin&&<button onClick={()=>{onPin();setMenu(false)}}>{project.pinned?<PinOff size={14}/>:<Pin size={14}/>} {project.pinned?'取消置顶':'置顶项目'}</button>}{onArchive&&<button onClick={()=>{onArchive();setMenu(false)}}>{project.status==='archived'?<ArchiveRestore size={14}/>:<Archive size={14}/>} {project.status==='archived'?'恢复归档':'归档项目'}</button>}{onDelete&&<button className="danger-option" onClick={()=>{onDelete();setMenu(false)}}><Trash2 size={14}/> 删除项目</button>}</div>}</div></div></div>
     <div className="project-card-title">{project.title}{project.isDemo&&<span className="demo-badge">示例</span>}{project.pinned&&<Pin size={12} className="card-pin"/>}</div>
@@ -65,6 +68,7 @@ export function StageBlock({stage,index,project,expanded,onToggle,onAddTask,onEd
 
 function StageMenu({stageDone,onEdit,onToggleDone,onMove,onDelete}:{stageDone:boolean;onEdit:()=>void;onToggleDone:()=>void;onMove:(direction:-1|1)=>void;onDelete:()=>void}) {
   const [open,setOpen] = useState(false)
+  useMobileBackLayer(open, () => setOpen(false))
   return <>
     <button type="button" className="icon-btn tiny" onClick={()=>setOpen(value=>!value)} aria-label="阶段操作" aria-expanded={open}><MoreHorizontal size={18}/></button>
     {open&&<div className="mini-menu">
@@ -84,10 +88,11 @@ export function ProjectModal({project,templateOptions,categories,onClose,onSubmi
   const defaultTitle=selectedTemplate?selectedTemplate.title.replace(/模板$/,''):project?.title
   const [color,setColor]=useState(defaultProject?.color||'#6d75df')
   const [error,setError]=useState('')
+  const {formRef,confirmOpen,requestClose,discardAndClose,cancelDiscard}=useMobileFormGuard(onClose)
   const swatches=['#6d75df','#d39b55','#4eaa74','#d46d68','#4f86a6','#8b6fd1','#c26b9b','#3f8f8f']
   const fieldKey=templateId||'blank'
   const submit=(form:HTMLFormElement)=>{const fd=new FormData(form);const startDate=String(fd.get('startDate')||'');const endDate=String(fd.get('endDate')||'');const message=projectDateError(startDate,endDate);if(message){setError(message);return}if(defaultProject&&(startDate!==defaultProject.startDate||endDate!==defaultProject.endDate)){const conflict=defaultProject.stages.find(stage=>stageDateError(stage.startDate,stage.endDate,startDate,endDate));if(conflict){setError(`新的项目日期范围与阶段「${conflict.title}」冲突，请先调整阶段日期`);return}}setError('');onSubmit(form)}
-  return <Modal title={project?'编辑项目':'创建新项目'} onClose={onClose}><form className="form-stack" onSubmit={e=>{e.preventDefault();submit(e.currentTarget)}}>
+  return <Modal title={project?'编辑项目':'创建新项目'} onClose={requestClose}><form ref={formRef} className="form-stack" onSubmit={e=>{e.preventDefault();submit(e.currentTarget)}}>
     {error&&<div className="form-error" role="alert">{error}</div>}
     {!project&&templateOptions&&templateOptions.length>0&&<label>从模板创建<Select name="templateId" value={templateId} onChange={e=>{setTemplateId(e.target.value);const next=templateOptions.find(option=>option.id===e.target.value)?.project;setColor(next?.color||'#6d75df')}}><option value="">空白项目</option>{templateOptions.map(option=><option key={option.id} value={option.id}>{option.title}</option>)}</Select></label>}
     <label>项目名称<input key={fieldKey} name="title" required defaultValue={defaultTitle} placeholder="例如：本科毕业设计"/></label>
@@ -97,18 +102,19 @@ export function ProjectModal({project,templateOptions,categories,onClose,onSubmi
     <div className="form-two"><label>开始日期<input key={fieldKey} name="startDate" type="date" defaultValue={defaultProject?.startDate||localDateString()}/></label><label>预计结束<input key={fieldKey} name="endDate" type="date" defaultValue={defaultProject?.endDate}/></label></div>
     <label>主题颜色<input name="color" type="color" value={color} onChange={e=>setColor(e.target.value)}/><span className="color-swatches">{[...new Set([...swatches,color])].map(item=><button type="button" key={item} className={item===color?'active':''} style={{background:item}} onClick={()=>setColor(item)} aria-label={`选择颜色 ${item}`}/>)}</span></label>
     <label>项目备注<textarea key={fieldKey} name="notes" rows={3} defaultValue={defaultProject?.notes} placeholder="记录背景、约束或重要说明"/></label>
-    <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>取消</button><button className="primary-btn" type="submit"><Check size={15}/> {project?'保存修改':'创建项目'}</button></div>
-  </form></Modal>
+    <div className="modal-actions"><button type="button" className="secondary-btn" onClick={requestClose}>取消</button><button className="primary-btn" type="submit"><Check size={15}/> {project?'保存修改':'创建项目'}</button></div>
+  </form>{confirmOpen&&<ConfirmDialog title="放弃未保存的修改？" message="项目表单还有未保存的内容，关闭后会丢失。" confirmLabel="放弃修改" danger onClose={cancelDiscard} onConfirm={discardAndClose}/>}</Modal>
 }
 
 export function StageModal({stage,bounds,onClose,onSubmit}:{stage?:Stage;bounds?:{projectStart:string;projectEnd:string};onClose:()=>void;onSubmit:(form:HTMLFormElement)=>void}) {
   const [error,setError]=useState('')
+  const {formRef,confirmOpen,requestClose,discardAndClose,cancelDiscard}=useMobileFormGuard(onClose)
   const submit=(form:HTMLFormElement)=>{const fd=new FormData(form);const startDate=String(fd.get('startDate')||'');const endDate=String(fd.get('endDate')||'');const message=stageDateError(startDate,endDate,bounds?.projectStart,bounds?.projectEnd);if(message){setError(message);return}if(stage&&(startDate!==stage.startDate||endDate!==stage.endDate)){const conflict=stage.tasks.find(task=>taskTimeError(task,{projectStart:bounds?.projectStart,projectEnd:bounds?.projectEnd,stageStart:startDate,stageEnd:endDate}));if(conflict){setError(`新的阶段日期与任务「${conflict.title}」的计划日期冲突`);return}}setError('');onSubmit(form)}
-  return <Modal title={stage?'编辑阶段':'添加阶段'} onClose={onClose}><form className="form-stack" onSubmit={e=>{e.preventDefault();submit(e.currentTarget)}}>
+  return <Modal title={stage?'编辑阶段':'添加阶段'} onClose={requestClose}><form ref={formRef} className="form-stack" onSubmit={e=>{e.preventDefault();submit(e.currentTarget)}}>
     {error&&<div className="form-error" role="alert">{error}</div>}
     <label>阶段名称<input name="title" required defaultValue={stage?.title} placeholder="例如：基础实验"/></label>
     <label>阶段说明<textarea name="description" rows={3} defaultValue={stage?.description} placeholder="说明这个阶段要完成什么"/></label>
     <div className="form-two"><label>开始日期<input name="startDate" type="date" defaultValue={stage?.startDate||localDateString()}/></label><label>结束日期<input name="endDate" type="date" defaultValue={stage?.endDate}/></label></div>
-    <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>取消</button><button className="primary-btn" type="submit"><Check size={15}/> {stage?'保存阶段':'添加阶段'}</button></div>
-  </form></Modal>
+    <div className="modal-actions"><button type="button" className="secondary-btn" onClick={requestClose}>取消</button><button className="primary-btn" type="submit"><Check size={15}/> {stage?'保存阶段':'添加阶段'}</button></div>
+  </form>{confirmOpen&&<ConfirmDialog title="放弃未保存的修改？" message="阶段表单还有未保存的内容，关闭后会丢失。" confirmLabel="放弃修改" danger onClose={cancelDiscard} onConfirm={discardAndClose}/>}</Modal>
 }

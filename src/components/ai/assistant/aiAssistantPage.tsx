@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import type { Project } from '../../../types'
 import { EmptyState, Modal, Select } from '../../common'
+import { useMobileBackLayer } from '../../../lib/mobileBackGuard'
 import { AiAssistantMark } from '../aiAssistantMark'
 import { AiManagementMark } from '../aiManagementMark'
 import {
@@ -334,6 +335,7 @@ export function AiAssistantPage({
   const [modelsLoading, setModelsLoading] = useState(false)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [toolsOpen, setToolsOpen] = useState(false)
+  useMobileBackLayer(toolsOpen, () => setToolsOpen(false))
   const [conversationLoading, setConversationLoading] = useState(false)
   const [conversationError, setConversationError] = useState('')
   const [input, setInput] = useState('')
