@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { isAndroidStandalonePwa, isMobileUi } from './mobileUi'
+import { isMobileUi } from './mobileUi'
 import { historyLog } from './historyDebug'
 
 /**
@@ -17,12 +17,6 @@ const layers: BackLayer[] = []
 let sentinelPushed = false
 let skipNextPop = false
 let removalTimer = 0
-let exitGuardArmed = false
-let exitPromptHandler: (() => void) | null = null
-let exitEligible: (() => boolean) | null = null
-let exitRearmTimer = 0
-let exitAllowedAt = 0
-let exitSuppressUntil = 0
 
 function ensureSentinel() {
   if (removalTimer) { window.clearTimeout(removalTimer); removalTimer = 0 }
@@ -30,7 +24,7 @@ function ensureSentinel() {
   sentinelPushed = true
   const state = { ...(window.history.state || {}), planflowGuard: true }
   window.history.pushState(state, '', window.location.href)
-  historyLog('sentinel push', { layers: layers.length, exitGuardArmed })
+  historyLog('sentinel push', { layers: layers.length })
 }
 
 function scheduleSentinelRemoval() {
@@ -44,7 +38,6 @@ function scheduleSentinelRemoval() {
     if (window.history.state?.planflowGuard) {
       skipNextPop = true
       window.history.back()
-      scheduleExitRearm(200)
     }
   }, 120)
 }
@@ -55,14 +48,12 @@ function removeLayer(layer: BackLayer) {
   layers.splice(index, 1)
   historyLog('layer remove', { priority: layer.priority, layers: layers.length })
   scheduleSentinelRemoval()
-  if (layers.length === 0) scheduleExitRearm(200)
 }
 
 /** Registers one closeable layer; returns an unregister function. */
 export function registerMobileBackLayer(close: () => void, priority = 20): () => void {
   if (!isMobileUi()) return () => {}
   const layer: BackLayer = { close, priority }
-  exitGuardArmed = false
   layers.push(layer)
   historyLog('layer register', { priority, layers: layers.length })
   ensureSentinel()
@@ -83,8 +74,7 @@ export function consumeMobileBackPop(event: PopStateEvent): boolean {
   }
   if (!sentinelPushed) return false
   sentinelPushed = false
-  historyLog('back guard consume', { layers: layers.length, exitGuardArmed, statePage: (event.state as { planflowPage?: string } | null)?.planflowPage ?? null })
-  exitGuardArmed = false
+  historyLog('back guard consume', { layers: layers.length, statePage: (event.state as { planflowPage?: string } | null)?.planflowPage ?? null })
   // Fragment navigation (typing/linking #page) creates a state-less entry and
   // must be followed by App. Guarded back always lands on an app page entry.
   const state = event.state as { planflowPage?: string } | null
@@ -124,95 +114,14 @@ export function prepareMobilePageNavigation(): boolean {
   if (removalTimer) { window.clearTimeout(removalTimer); removalTimer = 0 }
   if (!isMobileBackSentinelCurrent()) {
     if (sentinelPushed && !layers.length) sentinelPushed = false
-    disarmMobileExitGuard()
     historyLog('navigation fold', { folded: false, layers: layers.length, sentinelPushed })
     return false
   }
   sentinelPushed = false
-  disarmMobileExitGuard()
   for (const layer of [...layers]) {
     if (layer.priority === 20) layer.close()
   }
   historyLog('navigation fold', { folded: true, layers: layers.length })
-  return true
-}
-
-/** Configures the Android PWA double-back exit guard (called once by App). */
-export function configureMobileExitGuard(onPrompt: () => void, eligible: () => boolean) {
-  exitPromptHandler = onPrompt
-  exitEligible = eligible
-}
-
-function isFocusEditable(): boolean {
-  return isEditable(typeof document === 'undefined' ? null : document.activeElement)
-}
-
-function exitEligibleNow(): boolean {
-  return isAndroidStandalonePwa() && Boolean(exitEligible?.()) && layers.length === 0 && !isFocusEditable()
-}
-
-function scheduleExitRearm(delay: number) {
-  if (exitRearmTimer) window.clearTimeout(exitRearmTimer)
-  exitRearmTimer = window.setTimeout(() => {
-    exitRearmTimer = 0
-    if (Date.now() < exitSuppressUntil) return
-    armMobileExitGuard()
-  }, delay)
-}
-
-/** Arms one exit sentinel for the Android PWA home page. At most one exists. */
-export function armMobileExitGuard() {
-  if (exitGuardArmed || sentinelPushed) return
-  if (!exitEligibleNow()) return
-  if (skipNextPop || removalTimer) {
-    scheduleExitRearm(200)
-    return
-  }
-  if (Date.now() < exitSuppressUntil) {
-    scheduleExitRearm(exitSuppressUntil - Date.now())
-    return
-  }
-  sentinelPushed = true
-  exitGuardArmed = true
-  window.history.pushState({ ...(window.history.state || {}), planflowGuard: true, planflowExit: true }, '', window.location.href)
-  historyLog('exit guard arm', { layers: layers.length })
-}
-
-function disarmMobileExitGuard() {
-  if (exitGuardArmed) historyLog('exit guard disarm')
-  exitGuardArmed = false
-  if (exitRearmTimer) { window.clearTimeout(exitRearmTimer); exitRearmTimer = 0 }
-}
-
-/**
- * Android PWA home double-back. The first back consumes the exit sentinel and
- * prompts; the second back within 2s is passed through to the platform. After
- * the pass-through, re-arming is suppressed for 2s so the next system back is
- * not swallowed by a fresh sentinel.
- */
-export function consumeMobileExitGuard(event: PopStateEvent): boolean {
-  if (!isAndroidStandalonePwa()) return false
-  if (skipNextPop) return false
-  if (layers.length > 0) return false
-  if (!exitGuardArmed) {
-    if (exitAllowedAt && Date.now() - exitAllowedAt <= 2000) {
-      exitAllowedAt = 0
-      exitSuppressUntil = Date.now() + 2000
-      scheduleExitRearm(2000)
-      historyLog('exit guard allow second back', { layers: layers.length })
-    }
-    return false
-  }
-  if (!sentinelPushed) return false
-  const state = event.state as { planflowPage?: string } | null
-  if (state?.planflowPage !== 'home') return false
-  sentinelPushed = false
-  exitGuardArmed = false
-  exitAllowedAt = Date.now()
-  exitSuppressUntil = 0
-  historyLog('exit guard prompt', { layers: layers.length })
-  exitPromptHandler?.()
-  scheduleExitRearm(2000)
   return true
 }
 

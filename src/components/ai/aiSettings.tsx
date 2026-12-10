@@ -18,6 +18,7 @@ import {
 } from '../../lib/ai/configApi'
 import { EmptyState, Modal } from '../common'
 import { AiServiceModal } from './aiServiceModal'
+import { beginAiConfigsLoad, clearAiPageCache, getAiCacheEpoch, getCachedAiConfigs, isAiCacheEpochCurrent, setCachedAiConfigsIfCurrent } from '../../lib/ai/aiPageCache'
 
 interface AiSettingsProps {
   userId: string | null
@@ -58,8 +59,9 @@ function testLabel(config: AiConfigView): string {
 }
 
 export function AiSettings({ userId, userEmail, cloudSession, onLogin, onNotify, getAccessToken }: AiSettingsProps) {
-  const [configs, setConfigs] = useState<AiConfigView[]>([])
-  const [loading, setLoading] = useState(false)
+  const cachedConfigs = userId ? getCachedAiConfigs(userId) : null
+  const [configs, setConfigs] = useState<AiConfigView[]>(cachedConfigs ?? [])
+  const [loading, setLoading] = useState(cachedConfigs === null)
   const [listError, setListError] = useState('')
   const [actionError, setActionError] = useState('')
   const [needLogin, setNeedLogin] = useState(false)
@@ -70,6 +72,7 @@ export function AiSettings({ userId, userEmail, cloudSession, onLogin, onNotify,
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const mountedRef = useRef(true)
+  const loadSeqRef = useRef(0)
 
   useEffect(() => {
     mountedRef.current = true
@@ -84,34 +87,44 @@ export function AiSettings({ userId, userEmail, cloudSession, onLogin, onNotify,
 
   const loadConfigs = async () => {
     if (!cloudSession || !userId) {
+      loadSeqRef.current += 1
       if (mountedRef.current) {
         setConfigs([])
         setLoading(false)
         setNeedLogin(false)
         setListError('')
       }
+      clearAiPageCache()
       return
     }
+    const hadCache = getCachedAiConfigs(userId) !== null
+    const seq = ++loadSeqRef.current
+    const epoch = beginAiConfigsLoad(userId)
+    const accountEpoch = getAiCacheEpoch(userId)
     if (mountedRef.current) {
-      setLoading(true)
+      setLoading(!hadCache)
       setListError('')
       setActionError('')
     }
     try {
       const token = await requireToken()
+      if (seq !== loadSeqRef.current || !mountedRef.current || !isAiCacheEpochCurrent(accountEpoch)) return
       const list = await listAiConfigs(token)
-      if (!mountedRef.current) return
+      if (seq !== loadSeqRef.current || !mountedRef.current || !isAiCacheEpochCurrent(accountEpoch)) return
+      setCachedAiConfigsIfCurrent(userId, list, epoch)
       setConfigs(list)
       setNeedLogin(false)
     } catch (error) {
-      if (!mountedRef.current) return
+      if (seq !== loadSeqRef.current || !mountedRef.current || !isAiCacheEpochCurrent(accountEpoch)) return
       if (error instanceof AiConfigApiError && (error.status === 401 || error.status === 403)) {
+        clearAiPageCache(userId)
+        setConfigs([])
         setNeedLogin(true)
       } else {
         setListError(errorMessage(error))
       }
     } finally {
-      if (mountedRef.current) setLoading(false)
+      if (mountedRef.current && seq === loadSeqRef.current) setLoading(false)
     }
   }
 

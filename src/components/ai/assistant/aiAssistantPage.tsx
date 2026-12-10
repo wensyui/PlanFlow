@@ -9,9 +9,15 @@ import { useMobileBackLayer } from '../../../lib/mobileBackGuard'
 import { AiAssistantMark } from '../aiAssistantMark'
 import { AiManagementMark } from '../aiManagementMark'
 import {
-  getAiConfigStatus, listAiConfigs, listAiModels,
+  AiConfigApiError, getAiConfigStatus, listAiConfigs, listAiModels,
   type AiConfigView, type AiModelOption,
 } from '../../../lib/ai/configApi'
+import { AiApiError } from '../../../lib/ai/apiClient'
+import {
+  clearAiPageCache, getAiCacheEpoch, getCachedAiConfigs, getCachedAiModels, getCachedChatStatus,
+  getCachedConversation, isAiCacheEpochCurrent, setCachedAiConfigs, setCachedAiModels,
+  setCachedChatStatus, setCachedConversation,
+} from '../../../lib/ai/aiPageCache'
 import { buildChatContext } from '../../../lib/ai/chatContext'
 import { streamAiChat } from '../../../lib/ai/chat/streamClient'
 import {
@@ -325,18 +331,23 @@ export function AiAssistantPage({
   onApplyAction,
   activeProjectId,
 }: AiAssistantPageProps) {
-  const [configs, setConfigs] = useState<AiConfigView[]>([])
-  const [configsLoading, setConfigsLoading] = useState(false)
+  const cachedConfigs = userId ? getCachedAiConfigs(userId) : null
+  const cachedEnabledConfigs = cachedConfigs ? cachedConfigs.filter(config => config.enabled) : null
+  const cachedPreferredConfig = cachedEnabledConfigs?.find(config => config.isDefault) ?? cachedEnabledConfigs?.[0] ?? null
+  const cachedConversation = userId ? getCachedConversation<ChatMessage>(userId) : null
+  const cachedModels = userId && cachedPreferredConfig ? getCachedAiModels(userId, cachedPreferredConfig.id) : null
+  const [configs, setConfigs] = useState<AiConfigView[]>(cachedEnabledConfigs ?? [])
+  const [configsLoading, setConfigsLoading] = useState(cachedEnabledConfigs === null)
   const [configsError, setConfigsError] = useState('')
-  const [serverChatEnabled, setServerChatEnabled] = useState<boolean | null>(null)
-  const [configId, setConfigId] = useState('')
-  const [model, setModel] = useState('')
-  const [models, setModels] = useState<AiModelOption[]>([])
-  const [modelsLoading, setModelsLoading] = useState(false)
-  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [serverChatEnabled, setServerChatEnabled] = useState<boolean | null>(() => getCachedChatStatus(userId))
+  const [configId, setConfigId] = useState(cachedPreferredConfig?.id ?? '')
+  const [model, setModel] = useState(cachedPreferredConfig?.defaultModelId ?? '')
+  const [models, setModels] = useState<AiModelOption[]>(cachedModels ?? [])
+  const [modelsLoading, setModelsLoading] = useState(cachedModels === null && Boolean(cachedPreferredConfig))
+  const [messages, setMessages] = useState<ChatMessage[]>(cachedConversation ?? [])
   const [toolsOpen, setToolsOpen] = useState(false)
   useMobileBackLayer(toolsOpen, () => setToolsOpen(false))
-  const [conversationLoading, setConversationLoading] = useState(false)
+  const [conversationLoading, setConversationLoading] = useState(cachedConversation === null)
   const [conversationError, setConversationError] = useState('')
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -350,6 +361,7 @@ export function AiAssistantPage({
   const endRef = useRef<HTMLDivElement | null>(null)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const activeRequestRef = useRef<AbortController | null>(null)
+  const localConversationChangedRef = useRef(false)
   const nearBottomRef = useRef(true)
   const composingRef = useRef(false)
 
@@ -372,34 +384,62 @@ export function AiAssistantPage({
       setServerChatEnabled(null)
       setMessages([])
       setConversationError('')
+      clearAiPageCache()
       return
     }
     let cancelled = false
+    const hadCache = getCachedAiConfigs(userId) !== null
+    const accountEpoch = getAiCacheEpoch(userId)
     ;(async () => {
-      setConfigsLoading(true)
+      setConfigsLoading(!hadCache)
       setConfigsError('')
       try {
         const token = await getAccessToken()
-        if (!token) throw new Error('请先登录云端账号')
+        if (cancelled || !isAiCacheEpochCurrent(accountEpoch)) return
+        if (!token) {
+          clearAiPageCache(userId)
+          setConfigs([])
+          setConfigId('')
+          setModel('')
+          setServerChatEnabled(null)
+          setConfigsError('请先登录云端账号')
+          return
+        }
         const list = await listAiConfigs(token)
-        if (cancelled) return
+        if (cancelled || !isAiCacheEpochCurrent(accountEpoch)) return
+        setCachedAiConfigs(userId, list)
         const enabled = list.filter(config => config.enabled)
-        setConfigs(enabled)
-        const preferred = enabled.find(config => config.isDefault) ?? enabled[0]
-        setConfigId(preferred?.id ?? '')
-        setModel(preferred?.defaultModelId ?? '')
-        if (enabled.length === 0) setConfigsError('没有已启用的 AI 服务，请先到「AI 管理」完成配置。')
+        if (!cancelled) {
+          setConfigs(enabled)
+          const preferred = enabled.find(config => config.isDefault) ?? enabled[0]
+          setConfigId(preferred?.id ?? '')
+          setModel(preferred?.defaultModelId ?? '')
+          if (enabled.length === 0) setConfigsError('没有已启用的 AI 服务，请先到「AI 管理」完成配置。')
+        }
         try {
           const status = await getAiConfigStatus(token)
-          if (!cancelled) setServerChatEnabled(status.chatEnabled)
+          if (!cancelled && isAiCacheEpochCurrent(accountEpoch)) {
+            setCachedChatStatus(userId, status.chatEnabled)
+            setServerChatEnabled(status.chatEnabled)
+          }
         } catch {
-          if (!cancelled) setServerChatEnabled(null)
+          if (!cancelled && isAiCacheEpochCurrent(accountEpoch)) setServerChatEnabled(null)
         }
       } catch (error) {
-        if (!cancelled) {
+        if (cancelled || !isAiCacheEpochCurrent(accountEpoch)) return
+        const authFailed = error instanceof AiConfigApiError && (error.status === 401 || error.status === 403)
+        if (authFailed) {
+          clearAiPageCache(userId)
+          if (!cancelled) {
+            setConfigs([])
+            setConfigId('')
+            setModel('')
+            setServerChatEnabled(null)
+          }
+        } else if (!hadCache && !cancelled) {
           setConfigs([])
-          setConfigsError(labErrorMessage(error))
         }
+        if (!cancelled) setConfigsError(labErrorMessage(error))
       } finally {
         if (!cancelled) setConfigsLoading(false)
       }
@@ -411,21 +451,27 @@ export function AiAssistantPage({
     const config = configs.find(item => item.id === configId)
     if (!config) {
       setModels([])
+      setModelsLoading(false)
       return
     }
     setModel(config.defaultModelId)
-    setModels([])
+    const cached = userId ? getCachedAiModels(userId, configId) : null
+    setModels(cached ?? [])
     if (!cloudSession || !configId) return
     let cancelled = false
+    const accountEpoch = getAiCacheEpoch(userId)
     ;(async () => {
-      setModelsLoading(true)
+      setModelsLoading(cached === null)
       try {
         const token = await getAccessToken()
+        if (cancelled || !isAiCacheEpochCurrent(accountEpoch)) return
         if (!token) return
         const list = await listAiModels(configId, token)
-        if (!cancelled) setModels(list)
+        if (cancelled || !isAiCacheEpochCurrent(accountEpoch)) return
+        setCachedAiModels(userId, configId, list)
+        setModels(list)
       } catch {
-        // Model listing is optional; the configured default stays available.
+        // Model listing is optional; cached or configured default stays available.
       } finally {
         if (!cancelled) setModelsLoading(false)
       }
@@ -436,25 +482,51 @@ export function AiAssistantPage({
   useEffect(() => {
     if (!cloudSession || !userId) return
     let cancelled = false
+    const cached = getCachedConversation<ChatMessage>(userId)
+    const hadCache = cached !== null
+    localConversationChangedRef.current = false
+    const accountEpoch = getAiCacheEpoch(userId)
+    if (cached) setMessages(cached)
+    setConversationLoading(!hadCache)
+    setConversationError('')
     ;(async () => {
-      setConversationLoading(true)
-      setConversationError('')
       try {
         const token = await getAccessToken()
-        if (!token) throw new Error('登录状态已失效，请重新登录后再试。')
-        const view = await getAiConversation(token)
-        if (!cancelled) setMessages(view.messages.map(fromView))
-      } catch (error) {
-        if (!cancelled) {
+        if (cancelled || !isAiCacheEpochCurrent(accountEpoch)) return
+        if (!token) {
+          clearAiPageCache(userId)
           setMessages([])
-          setConversationError(labErrorMessage(error))
+          setConversationError('登录状态已失效，请重新登录后再试。')
+          return
         }
+        const view = await getAiConversation(token)
+        if (cancelled || !isAiCacheEpochCurrent(accountEpoch)) return
+        const next = view.messages.map(fromView)
+        if (!localConversationChangedRef.current) {
+          setCachedConversation(userId, next)
+          setMessages(next)
+        }
+      } catch (error) {
+        if (cancelled || !isAiCacheEpochCurrent(accountEpoch)) return
+        const authFailed = error instanceof AiApiError && (error.status === 401 || error.status === 403)
+        if (authFailed) {
+          clearAiPageCache(userId)
+          if (!cancelled) setMessages([])
+        } else if (!hadCache && !cancelled) {
+          setMessages([])
+        }
+        if (!cancelled) setConversationError(labErrorMessage(error))
       } finally {
         if (!cancelled) setConversationLoading(false)
       }
     })()
     return () => { cancelled = true }
   }, [cloudSession, userId])
+
+  useEffect(() => {
+    if (!userId || !cloudSession) return
+    setCachedConversation(userId, messages)
+  }, [messages, userId, cloudSession])
 
   useEffect(() => {
     const viewport = typeof window !== 'undefined' ? window.visualViewport : null
@@ -514,6 +586,7 @@ export function AiAssistantPage({
     state: AiChatOperationState,
     resultId?: string,
   ) {
+    localConversationChangedRef.current = true
     const proposalId = message.operation?.proposalId
     const appliedAt = state === 'applied' ? new Date().toISOString() : message.operation?.appliedAt ?? null
     if (!proposalId || !message.serverId) return
@@ -628,6 +701,7 @@ export function AiAssistantPage({
     setSending(true)
     nearBottomRef.current = true
     setNearBottom(true)
+    localConversationChangedRef.current = true
     setMessages(prev => [...prev, userMessage, assistantMessage])
     const controller = new AbortController()
     activeRequestRef.current = controller
@@ -660,6 +734,7 @@ export function AiAssistantPage({
   }
 
   function stopGeneration() {
+    localConversationChangedRef.current = true
     activeRequestRef.current?.abort()
     activeRequestRef.current = null
     setSending(false)
@@ -675,6 +750,7 @@ export function AiAssistantPage({
 
   async function clearConversation() {
     if (clearLoading) return
+    localConversationChangedRef.current = true
     setClearLoading(true)
     try {
       if (sending) stopGeneration()
@@ -682,6 +758,7 @@ export function AiAssistantPage({
       if (!token) throw new Error('登录状态已失效，请重新登录后再试。')
       await clearAiConversation(token)
       setMessages([])
+      setCachedConversation(userId, [])
       setSendError('')
       setConversationError('')
       setConfirmClearOpen(false)

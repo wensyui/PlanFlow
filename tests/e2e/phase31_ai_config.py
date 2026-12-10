@@ -684,6 +684,43 @@ def responsive_check(browser, cloud_url, width, height):
         context.close()
 
 
+def test_configs_cache_reentry_and_auth_clear(browser, cloud_url):
+    errors, console_errors = [], []
+    context, page = new_page(browser, errors, console_errors)
+    state = ai_state([config("cfg-cache", "缓存服务", is_default=True, last_test_status="ok")])
+    install_ai_mock(context, state)
+    try:
+        panel = login_and_settings(page, cloud_url)
+        panel.locator('[data-ai-config-id="cfg-cache"]').wait_for(timeout=10000)
+        gets_before = len([call for call in state["calls"] if call["method"] == "GET" and call["path"] == "/api/ai/configs"])
+
+        page.locator('.sidebar .nav-item[data-nav="总览"]').click()
+        page.wait_for_selector(".welcome-row", timeout=8000)
+        page.locator('.sidebar .nav-item[data-nav="AI 管理"]').click()
+        page.wait_for_selector("[data-ai-page]", timeout=8000)
+        page.locator('[data-ai-tab="services"]').click()
+        cached_card = page.locator('[data-ai-config-id="cfg-cache"]')
+        cached_card.wait_for(timeout=2500)
+        page.wait_for_timeout(700)
+        gets_after = len([call for call in state["calls"] if call["method"] == "GET" and call["path"] == "/api/ai/configs"])
+        assert gets_after > gets_before, (gets_before, gets_after)
+
+        state["bad_token"] = True
+        page.locator('.sidebar .nav-item[data-nav="总览"]').click()
+        page.wait_for_selector(".welcome-row", timeout=8000)
+        page.locator('.sidebar .nav-item[data-nav="AI 管理"]').click()
+        page.wait_for_selector("[data-ai-page]", timeout=8000)
+        page.locator('[data-ai-tab="services"]').click()
+        page.wait_for_selector('[data-ai-state="login"]', timeout=8000)
+        assert "登录状态已失效" in page.locator('[data-ai-state="login"]').inner_text()
+        assert page.locator('[data-ai-config-id="cfg-cache"]').count() == 0
+        state["bad_token"] = False
+        assert not errors, errors
+        print("PASS AI management configs are cached on re-entry, refreshed, and cleared on auth failure")
+    finally:
+        context.close()
+
+
 def test_missing_service_role_is_not_404(browser, cloud_url):
     """The real Functions bridge must report missing server config as 503."""
     errors, console_errors = [], []
@@ -880,6 +917,7 @@ def main():
                 responsive_check(browser, cloud_url, 1440, 900)
                 responsive_check(browser, cloud_url, 390, 844)
                 responsive_check(browser, cloud_url, 320, 700)
+                test_configs_cache_reentry_and_auth_clear(browser, cloud_url)
                 test_missing_service_role_is_not_404(browser, cloud_url)
                 test_real_functions_bridge(browser, bridge_url)
             finally:

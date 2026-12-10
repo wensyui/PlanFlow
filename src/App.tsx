@@ -12,9 +12,10 @@ import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSess
 import { PLAN_META_PROJECT_ID } from './types'
 import { cloneDemo } from './data'
 import { isDateString, isDateTimeLocal, localDateString } from './date'
-import { armMobileExitGuard, configureMobileExitGuard, consumeMobileBackPop, consumeMobileExitGuard, prepareMobilePageNavigation, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
+import { consumeMobileBackPop, prepareMobilePageNavigation, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
 import { androidStandaloneInfo, isAndroidStandalonePwa, isMobileUi } from './lib/mobileUi'
 import { historyBoot, historyLog } from './lib/historyDebug'
+import { clearAiPageCache } from './lib/ai/aiPageCache'
 import { normalizeProjects, type NormalizeReport } from './normalize'
 import { applyTaskStatus } from './taskStatus'
 import {
@@ -582,8 +583,6 @@ function App() {
   // mobile back gesture, internal back button and refresh all agree.
   useMobileInputBackGuard()
   useMobileBackLayer(notificationsOpen, () => setNotificationsOpen(false))
-  const notifyRef = useRef<(message: string) => void>(() => {})
-  notifyRef.current = notify
   const pageRef = useRef<AppPage>(page)
   pageRef.current = page
   const pageIndexRef = useRef(0)
@@ -631,12 +630,6 @@ function App() {
     })
   }, [])
 
-  useEffect(() => {
-    configureMobileExitGuard(
-      () => notifyRef.current('再按一次返回键退出'),
-      () => pageRef.current === 'home' && pageIndexRef.current === 0,
-    )
-  }, [])
 
   async function recoverPushSubscription() {
     const userId = userRef.current.id
@@ -705,6 +698,15 @@ function App() {
     void recoverPushSubscription()
   }, [startupReady, cloudUserId])
 
+  const previousAiUserRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (previousAiUserRef.current && previousAiUserRef.current !== cloudUserId) {
+      clearAiPageCache(previousAiUserRef.current)
+    }
+    if (!cloudUserId) clearAiPageCache()
+    previousAiUserRef.current = cloudUserId
+  }, [cloudUserId])
+
   useEffect(() => {
     aiWriteSessionRef.current?.reset()
   }, [cloudUserId])
@@ -768,7 +770,6 @@ function App() {
     historyLog('mount result', { index, chain: parentChain.join('>'), needsParent, staleStandaloneIndex })
     const onPop = (event: PopStateEvent) => {
       historyLog('popstate', { page: pageRef.current, index: pageIndexRef.current })
-      if (consumeMobileExitGuard(event)) { historyLog('popstate result', { result: 'exitGuard' }); return }
       if (consumeMobileBackPop(event)) { historyLog('popstate result', { result: 'backGuard' }); return }
       const state = event.state as { planflowPage?: AppPage; planflowIndex?: number } | null
       const next = state?.planflowPage ?? pageFromHash(window.location.hash)
@@ -781,10 +782,6 @@ function App() {
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
-
-  useEffect(() => {
-    if (page === 'home') armMobileExitGuard()
-  }, [page])
 
   const planMeta = useMemo(() => getPlanMeta(projects), [projects])
   const reviews = planMeta.reviews
@@ -4132,9 +4129,9 @@ function App() {
         {page === 'templates' && (templateEditorProject ? <TemplateEditorPage template={templateEditorProject} draftMode={Boolean(templateDraft)} expandedStages={expandedStages} onBack={discardTemplateDraft} onSaveDraft={saveTemplateDraft} onEditInfo={()=>setEditingProject(templateEditorProject)} onApply={()=>instantiateTemplate(templateEditorProject)} onAddStage={()=>setShowStageModal({projectId:templateEditorProject.id})} onToggleStage={toggleStage} onEditStage={stage=>setShowStageModal({projectId:templateEditorProject.id,stage})} onDeleteStage={stageId=>removeStage(templateEditorProject.id,stageId)} onMoveStage={(stageId,direction)=>reorderStage(templateEditorProject.id,stageId,direction)} onReorderStage={(draggedId,targetId,after)=>reorderStageTo(templateEditorProject.id,draggedId,targetId,after)} onReorderTask={(stageId,draggedId,targetId,after)=>reorderTaskTo(templateEditorProject.id,stageId,draggedId,targetId,after)} onMoveTask={(stageId,taskId,direction)=>moveTask(templateEditorProject.id,stageId,taskId,direction)} onToggleStageDone={stage=>toggleStageDone(templateEditorProject.id,stage)} onAddTask={stageId=>setShowTaskModal({projectId:templateEditorProject.id,stageId})} onOpenTask={(stageId,taskId)=>{const stage=templateEditorProject.stages.find(item=>item.id===stageId);const task=stage?.tasks.find(item=>item.id===taskId);if(stage&&task)setShowTaskModal({projectId:templateEditorProject.id,stageId,task})}} onEditTask={(stage,task)=>setShowTaskModal({projectId:templateEditorProject.id,stageId:stage.id,task})} onDeleteTask={(stage,task)=>deleteTask(templateEditorProject.id,stage.id,task.id)} onTaskStatus={(stage,task,status)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))} onToggleTaskStatus={(stage,task)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,x.status==='done'?'doing':'done'))}/> : <TemplatesPage templates={templates} builtIns={builtInTemplates} onNewTemplate={createBlankTemplate} onApply={instantiateTemplate} onEditTemplate={template=>setEditingTemplateId(template.id)} onEditCopy={startTemplateDraft} onDelete={removeTemplate} onBack={()=>setPage('projects')}/>)}
         {page === 'stats' && <StatsPage projects={liveProjects} trendProjects={workProjects} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} overdueMarks={planMeta.overdueMarks ?? []} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
-        {page === 'ai' && <AiManagementPage userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>}
+        {page === 'ai' && <AiManagementPage key={`ai-management-${cloudUserId || 'guest'}`} userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>}
         {page === 'assistant' && (AI_ASSISTANT_UI_ENABLED
-          ? <AiAssistantPage projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_UI_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onBack={goBack} onApplyWrite={applyAiOperation} onApplyAction={applyAiAction} activeProjectId={activeProjectId}/>
+          ? <AiAssistantPage key={`ai-assistant-${cloudUserId || 'guest'}`} projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_UI_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onBack={goBack} onApplyWrite={applyAiOperation} onApplyAction={applyAiAction} activeProjectId={activeProjectId}/>
           : <section className="panel"><h3>AI 助手未启用</h3><p className="muted-paragraph">当前构建未开启 AI 助手入口。</p></section>)}
         {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} webPush={<WebPushSettings userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
         {page === 'data-management' && <DataManagementPage projects={projects} planMeta={planMeta} protectedKeys={protectedStorageKeys} userEmail={userEmail} cloudSession={cloudSession} offline={offline} syncLabel={syncLabelText} pending={cloudSession ? draftUnsynced : false} onBack={()=>setPage('settings')} onRestoreProject={project=>archiveProject(project,false)} onPermanentDeleteProject={permanentlyDeleteArchivedProject} onCleanup={cleanupHistory} onExportJson={(value,filename)=>downloadJson(value,filename)} onExportStorageKey={exportStorageKey} onDeleteStorageKey={deleteStorageKey} onRestoreStorageKey={restoreStorageKey}/>}

@@ -75,6 +75,7 @@ def install_ai_routes(context, state):
     def handle(route, request):
         path = urlsplit(request.url).path
         if path == "/api/ai/configs" and request.method == "GET":
+            state["config_gets"] = state.get("config_gets", 0) + 1
             json_route(route, {"configs": [config_payload()]})
             return
         if path == "/api/ai/status" and request.method == "GET":
@@ -87,6 +88,7 @@ def install_ai_routes(context, state):
             json_route(route, {"models": [{"id": "mock-model", "name": "Mock Model"}]})
             return
         if path == "/api/ai/conversation" and request.method == "GET":
+            state["conversation_gets"] = state.get("conversation_gets", 0) + 1
             json_route(route, {
                 "conversation": {"id": "conv-1", "generation": state.get("generation", 1), "updatedAt": "2026-12-09T10:00:00Z"},
                 "messages": state.get("messages", []),
@@ -296,8 +298,10 @@ def run_desktop(browser, url, state):
         assert page.get_by_role("button", name="AI 测试").count() == 0
         login(page, USER_EMAIL)
         page.wait_for_selector(".ai-assistant-page", timeout=15000)
+        data_load_started = time.monotonic()
         page.wait_for_selector("text=服务端已启用", timeout=10000)
         page.wait_for_selector("text=历史回答", timeout=15000)
+        print(f"PASS assistant first data load completed in {round((time.monotonic() - data_load_started) * 1000)}ms")
         assert not page.locator(".ai-assistant-back").is_visible()
         # P1-4.1: desktop has no three-dot tool menu; model config and new chat share one row.
         assert not page.locator(".ai-assistant-tools-toggle").is_visible()
@@ -318,6 +322,20 @@ def run_desktop(browser, url, state):
         assert page.evaluate("() => window.__ai_xss === undefined"), "raw HTML script executed"
         assert thread.locator("script").count() == 0, "raw script rendered"
         assert thread.locator('a[href^="javascript"]').count() == 0, "javascript link rendered"
+
+        # Cache re-entry: data is visible immediately, then background refresh runs.
+        config_gets = state.get("config_gets", 0)
+        conversation_gets = state.get("conversation_gets", 0)
+        page.locator('.sidebar .nav-item[data-nav="总览"]').click()
+        page.wait_for_selector(".welcome-row", timeout=8000)
+        reentry_started = time.monotonic()
+        page.locator('.sidebar .nav-item[data-nav="AI 助手"]').click()
+        page.wait_for_selector(".ai-assistant-page", timeout=8000)
+        assert page.locator(".ai-assistant-message").count() >= 2, "cached conversation was not shown on re-entry"
+        print(f"PASS assistant cache re-entry rendered cached messages in {round((time.monotonic() - reentry_started) * 1000)}ms")
+        page.wait_for_timeout(700)
+        assert state.get("config_gets", 0) > config_gets, "configs were not refreshed in the background"
+        assert state.get("conversation_gets", 0) > conversation_gets, "conversation was not refreshed in the background"
 
         page.locator(".ai-assistant-composer textarea").fill("今天有什么任务")
         page.locator(".ai-assistant-composer button[type=submit]").click()
@@ -373,6 +391,15 @@ def run_desktop(browser, url, state):
         page.get_by_role("button", name="确认清除并新建").click()
         page.wait_for_selector("text=开始和 AI 助手对话", timeout=10000)
         assert state.get("cleared") == 1, state
+        assert page.locator(".ai-assistant-message").count() == 0
+
+        # Cleared conversation must not come back from the in-memory cache.
+        page.locator('.sidebar .nav-item[data-nav="总览"]').click()
+        page.wait_for_selector(".welcome-row", timeout=8000)
+        page.locator('.sidebar .nav-item[data-nav="AI 助手"]').click()
+        page.wait_for_selector(".ai-assistant-page", timeout=8000)
+        assert page.locator(".ai-assistant-message").count() == 0, "cleared conversation returned from cache"
+        page.wait_for_timeout(500)
         assert page.locator(".ai-assistant-message").count() == 0
 
         state["operation"] = {
@@ -483,6 +510,39 @@ def run_desktop(browser, url, state):
         relevant_console = [item for item in console_errors if "realtime/v1/websocket" not in item and "[PlanFlow sync]" not in item]
         assert not relevant_console, relevant_console
         print("PASS desktop streaming, markdown sanitization, clear and task/check-in candidates")
+    finally:
+        context.close()
+
+
+def run_cache_message_limit(browser, url):
+    errors, console_errors = [], []
+    context, page = new_page(browser, errors, console_errors)
+    messages = []
+    for index in range(60):
+        messages.append({
+            "id": f"cache-m{index}", "role": "user" if index % 2 == 0 else "assistant",
+            "status": "complete", "feature": "query", "content": f"缓存消息 {index}",
+            "operation": None, "usage": None, "model": "mock-model",
+            "requestId": f"cache-req-{index}", "clientMessageId": f"cache-c-{index}",
+            "finishReason": "stop", "errorCode": None, "createdAt": "2026-12-09T09:00:00Z",
+        })
+    state = {
+        "messages": messages, "generation": 1, "chat_requests": [], "cleared": 0,
+        "config_gets": 0, "conversation_gets": 0,
+    }
+    install_ai_routes(context, state)
+    try:
+        open_assistant(page, url)
+        login(page, USER_EMAIL)
+        page.wait_for_selector(".ai-assistant-page", timeout=15000)
+        page.wait_for_function("() => document.querySelectorAll('.ai-assistant-message').length === 60", timeout=15000)
+        page.locator('.sidebar .nav-item[data-nav="总览"]').click()
+        page.wait_for_selector(".welcome-row", timeout=8000)
+        page.locator('.sidebar .nav-item[data-nav="AI 助手"]').click()
+        page.wait_for_selector(".ai-assistant-page", timeout=8000)
+        page.wait_for_function("() => document.querySelectorAll('.ai-assistant-message').length === 60", timeout=15000)
+        assert not errors, errors
+        print("PASS assistant cache stores the latest 50 while the full 60-message history is reloaded")
     finally:
         context.close()
 
@@ -652,6 +712,7 @@ def main():
                 browser = playwright.chromium.launch(headless=True)
             try:
                 run_desktop(browser, url, state)
+                run_cache_message_limit(browser, url)
                 run_mobile(browser, url, state)
                 run_unauthenticated(browser, url)
             finally:

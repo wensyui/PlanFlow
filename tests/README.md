@@ -24,6 +24,14 @@ node tests/unit.test.mjs
 
 测试脚本使用项目内已安装的 `typescript` 将纯逻辑模块编译到系统临时目录，运行后清理。
 
+## AI 页面缓存测试
+
+```bash
+node tests/ai-page-cache.test.mjs
+```
+
+覆盖纯内存缓存的按 userId 隔离、单用户/全部清理、模型按 config 隔离、对话只保留最近 50 条且不截断原始数组，以及账号级 epoch：清理后旧请求即使晚到也不能回写缓存。缓存不持久化、不包含密钥。基线 **1/1**。
+
 ## AI 功能分类测试
 
 ```bash
@@ -159,13 +167,17 @@ python tests/e2e/ui_smoke.py
 
 > AI 测试工作台已移除；`phase34_ai_lab.py` / `phase35_ai_write.py` 文件保留作历史参考，不再纳入当前验收。
 
-> `phase39_p1_4_2_fixes.py` 覆盖 P1-4.2：AI 服务隐藏 checkbox 点击区域、手机/桌面拖出时间轴清除 `plannedStart/plannedEnd`、pointercancel/Escape 不误取消，以及 Android PWA standalone 首页双击返回、多级页面冷启动父链（reviews/data-management/assistant）、刷新不重复建链、应用内连续导航和 Android Chrome 子页返回（Android UA + display-mode standalone shim 模拟）。普通 Chrome 不启用双击退出；真实 Android PWA 系统返回仍需真机验证。
+> `phase31_ai_config.py` 新增 AI 管理配置缓存回归：二次进入优先展示、后台刷新，以及认证失效后清理缓存并进入登录状态。
+
+> `phase39_p1_4_2_fixes.py` 覆盖 P1-4.2：AI 服务隐藏 checkbox 点击区域、手机/桌面拖出时间轴清除 `plannedStart/plannedEnd`、pointercancel/Escape 不误取消，以及多级页面冷启动父链（reviews/data-management/assistant）、刷新不重复建链、应用内连续导航、Android Chrome 子页返回、编辑复盘弹窗返回、编辑复盘输入焦点两步关闭和统计页复盘编辑失焦后返回（Android UA + display-mode standalone shim 模拟）。双击退出已放弃；真实 Android PWA 系统返回仍需真机验证。
 
 > History 诊断：启动必打一条 `[PlanFlow history] boot`（JS 哈希、Service Worker controller、display-mode、referrer 类型、history 快照）。详细 push/replace/popstate/sentinel/exit-guard 日志通过 `localStorage.planflow-history-debug=1` 或 URL `?historyDebug=1` 开启；不记录用户业务数据。
 
 > `phase38_p1_4_1_mobile.py` 覆盖 P1-4.1：日历与每日计划的 280ms 长按激活、快速滑动不触发拖动、二级页冷启动父级历史、菜单 sentinel 折叠导航；AI 登录间距与桌面 AI 工具栏断言并入 `phase36_ai_assistant.py`。手机触摸通过 CDP 模拟；真实 Android Chrome/PWA 的返回键与软键盘仍需人工验证。
 
 > `phase37_p1_4_mobile.py` 覆盖 P1-4 移动端交互：日历触摸拖拽改期、看板长按跨列改状态与同阶段排序、单 sentinel 返回层级（弹窗/嵌套 Select/抽屉）、未保存表单确认、输入框优先失焦、AI 输入页返回，以及桌面 HTML5 拖拽和 Esc 不变。桌面端功能路径不应因该套件产生改动；Android/iOS 真机仍需单独验收。
+
+> `phase36_ai_assistant.py` 的扩展用例验证 AI 助手二次进入优先展示缓存、后台刷新、清空会话后缓存不复活，以及 60 条历史仍完整加载。
 
 > `phase36_ai_assistant.py` 使用 Mock Supabase、Mock `/api/ai/conversation` 和 Mock SSE `/api/ai/chat/stream`，验证正式 AI 助手桌面/手机布局、无手动模式、页面不整体滚动、单行输入、发送按钮在输入框右侧、手机返回/居中标题/图标设置、紧凑输入栏、未登录卡片留白、流式回答、Markdown 表格/代码/引用、raw HTML 过滤、折行、刷新后恢复会话、清除确认、usage 失败提示、Provider 错误、任务截止日期/创建任务/常驻打卡候选、删除打卡预览、候选字段手动编辑、取消/确认、operation state 持久化、刷新后 applied 恢复、非法操作不显示候选及真实 `updateProjects` 写入。实际 Cloudflare SSE、真实 Supabase 会话表和真实 DeepSeek 仍未验收。
 

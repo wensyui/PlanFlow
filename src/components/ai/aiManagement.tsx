@@ -19,6 +19,7 @@ import { computeAiCost } from '../../lib/ai/cost'
 import { resolvedTimeZone } from '../../lib/ai/usagePeriods'
 import { demoConfigs, demoEvents, demoOverview, demoPrices } from '../../lib/ai/demo'
 import { AiSettings } from './aiSettings'
+import { beginAiConfigsLoad, clearAiPageCache, getAiCacheEpoch, getCachedAiConfigs, isAiCacheEpochCurrent, setCachedAiConfigsIfCurrent } from '../../lib/ai/aiPageCache'
 import { AiTrendChart } from './aiTrendChart'
 import { AiManagementMark } from './aiManagementMark'
 
@@ -97,37 +98,60 @@ function AiDemoServices() {
 
 export function AiManagementPage(props: AiAuthProps) {
   const { userId, cloudSession, onLogin, getAccessToken } = props
+  const cachedConfigs = userId ? getCachedAiConfigs(userId) : null
   const [tab, setTab] = useState<AiTab>('overview')
-  const [configs, setConfigs] = useState<AiConfigView[]>([])
-  const [configsLoading, setConfigsLoading] = useState(false)
+  const [configs, setConfigs] = useState<AiConfigView[]>(cachedConfigs ?? [])
+  const [configsLoading, setConfigsLoading] = useState(cachedConfigs === null)
   const [configsError, setConfigsError] = useState('')
   const [authExpired, setAuthExpired] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
+  const loadSeqRef = useRef(0)
 
   const loadConfigs = async () => {
     if (!cloudSession || !userId) {
       setConfigs([])
       setConfigsLoading(false)
       setConfigsError('')
+      clearAiPageCache()
       return
     }
-    setConfigsLoading(true)
+    const hadCache = getCachedAiConfigs(userId) !== null
+    const seq = ++loadSeqRef.current
+    const epoch = beginAiConfigsLoad(userId)
+    const accountEpoch = getAiCacheEpoch(userId)
+    setConfigsLoading(!hadCache)
     setConfigsError('')
     try {
       const token = await getAccessToken()
-      if (!token) throw new Error('请先登录云端账号')
-      setConfigs(await listAiConfigs(token))
+      if (seq !== loadSeqRef.current || !isAiCacheEpochCurrent(accountEpoch)) return
+      if (!token) {
+        clearAiPageCache(userId)
+        setConfigs([])
+        setConfigsError('请先登录云端账号')
+        setAuthExpired(true)
+        return
+      }
+      const list = await listAiConfigs(token)
+      if (seq !== loadSeqRef.current || !isAiCacheEpochCurrent(accountEpoch)) return
+      setCachedAiConfigsIfCurrent(userId, list, epoch)
+      setConfigs(list)
     } catch (error) {
+      if (seq !== loadSeqRef.current || !isAiCacheEpochCurrent(accountEpoch)) return
+      const expired = error instanceof AiConfigApiError && (error.status === 401 || error.status === 403)
+      if (expired) {
+        clearAiPageCache(userId)
+        setConfigs([])
+      }
       setConfigsError(errorText(error))
-      setAuthExpired(error instanceof AiConfigApiError && (error.status === 401 || error.status === 403))
+      setAuthExpired(expired)
     } finally {
-      setConfigsLoading(false)
+      if (seq === loadSeqRef.current) setConfigsLoading(false)
     }
   }
 
   useEffect(() => { void loadConfigs() }, [cloudSession, userId])
 
-  const demoFallback = !cloudSession || !userId || (Boolean(configsError) && !authExpired)
+  const demoFallback = !cloudSession || !userId || (Boolean(configsError) && !authExpired && configs.length === 0)
   const displayConfigs = demoFallback ? demoConfigs : configs
   const refresh = () => { setRefreshKey(value => value + 1); void loadConfigs() }
 

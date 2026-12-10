@@ -1,4 +1,4 @@
-"""P1-4.2 regression: AI cancel hit area, timeline drag-out cancel, Android PWA double back.
+"""P1-4.2 regression: AI cancel hit area, timeline drag-out cancel, Android back navigation and review editing.
 
 Android PWA is simulated with an Android user agent and a display-mode
 standalone matchMedia shim. This does not prove real Android system-back
@@ -103,6 +103,23 @@ def task_plan(page, task_id):
         }""",
         task_id,
     )
+
+
+def review_fixture():
+    project = valid_project("review-1", "复盘项目", "复盘任务")
+    meta = {
+        "id": "__planflow_meta__", "title": "PlanFlow 计划数据", "description": "",
+        "category": "系统", "color": "#6d75df", "priority": "low", "status": "archived",
+        "startDate": "", "endDate": "", "stages": [], "isSystem": True,
+        "planflowMeta": {
+            "reviews": [{
+                "id": "rev-1", "weekStart": "2026-12-07", "done": "完成 A",
+                "unfinished": "B", "reasons": "C", "next": "D",
+                "createdAt": "2026-12-10T09:00:00Z",
+            }],
+        },
+    }
+    return [project, meta]
 
 
 def test_ai_cancel_mobile(browser, cloud_url):
@@ -316,43 +333,6 @@ def test_schedule_mobile_cancel_does_not_clear(browser, url):
     print("PASS mobile pointercancel and Escape do not clear the plan")
 
 
-def test_android_pwa_double_back(browser, url):
-    context, page, errors = mobile_context(browser, android=True, standalone=True)
-    try:
-        page.goto(url, wait_until="domcontentloaded")
-        wait_app(page)
-        page.wait_for_timeout(400)
-        page.evaluate("history.back()")
-        page.wait_for_timeout(350)
-        assert "再按一次返回键退出" in page.locator(".toast").inner_text()
-        assert page.url.endswith("#home")
-        page.evaluate("history.back()")
-        page.wait_for_timeout(700)
-        assert not page.url.startswith(url), page.url
-        assert not errors
-        print("PASS Android PWA first back prompts; second back is released")
-    finally:
-        context.close()
-
-
-def test_android_pwa_rearm_after_timeout(browser, url):
-    context, page, errors = mobile_context(browser, android=True, standalone=True)
-    try:
-        page.goto(url, wait_until="domcontentloaded")
-        wait_app(page)
-        page.wait_for_timeout(400)
-        page.evaluate("history.back()")
-        page.wait_for_timeout(2300)
-        page.evaluate("history.back()")
-        page.wait_for_timeout(350)
-        assert "再按一次返回键退出" in page.locator(".toast").inner_text()
-        assert page.url.endswith("#home")
-        assert not errors
-        print("PASS Android PWA exit prompt re-arms after two seconds")
-    finally:
-        context.close()
-
-
 def test_android_pwa_overlay_and_secondary(browser, url):
     context, page, errors = mobile_context(browser, android=True, standalone=True)
     try:
@@ -361,16 +341,11 @@ def test_android_pwa_overlay_and_secondary(browser, url):
         page.wait_for_timeout(400)
         page.locator(".bell-btn").click()
         page.wait_for_selector(".notification-panel", timeout=5000)
-        page.wait_for_timeout(500)
+        page.wait_for_timeout(300)
         page.evaluate("history.back()")
         page.wait_for_timeout(500)
         assert page.locator(".notification-panel").count() == 0
-        assert page.locator(".toast").count() == 0 or "再按一次返回键退出" not in page.locator(".toast").inner_text()
-        page.wait_for_timeout(400)
-        page.evaluate("history.back()")
-        page.wait_for_timeout(350)
-        assert "再按一次返回键退出" in page.locator(".toast").inner_text()
-        page.wait_for_selector(".toast", state="detached", timeout=5000)
+        assert page.url.endswith("#home")
 
         page.locator('.mobile-bottom-nav [data-page="more"]').click()
         page.wait_for_selector(".mobile-more-grid", timeout=5000)
@@ -379,9 +354,110 @@ def test_android_pwa_overlay_and_secondary(browser, url):
         page.evaluate("history.back()")
         page.wait_for_timeout(500)
         assert page.url.endswith("#more")
-        assert page.locator(".toast").count() == 0 or "再按一次返回键退出" not in page.locator(".toast").inner_text()
         assert not errors
         print("PASS Android PWA layers keep priority; secondary pages use normal history")
+    finally:
+        context.close()
+
+
+def open_cold_page(context, url, route):
+    page = context.new_page()
+    page.goto(f"{url}/#{route}", wait_until="domcontentloaded")
+    wait_app(page)
+    return page
+
+
+def test_android_pwa_review_edit_back(browser, url):
+    context, seed_page, errors = mobile_context(browser, android=True, standalone=True)
+    try:
+        seed_local_projects(seed_page, url, review_fixture())
+        page = open_cold_page(context, url, "reviews")
+        page.wait_for_selector(".review-history-panel", timeout=8000)
+        assert_route(page, "reviews", 2)
+        page.locator('[aria-label="编辑复盘"]').first.click()
+        page.wait_for_selector(".modal", timeout=5000)
+        assert "编辑复盘" in page.locator(".modal").inner_text()
+        page.evaluate("history.back()")
+        page.wait_for_timeout(450)
+        assert page.locator(".modal").count() == 0
+        assert page.url.endswith("#reviews")
+        assert page.locator(".review-history-panel").is_visible()
+        page.evaluate("history.back()")
+        page.wait_for_timeout(450)
+        assert_route(page, "stats", 1)
+        assert not errors
+        print("PASS review edit back closes modal first, then returns to parent")
+    finally:
+        context.close()
+
+
+def test_android_pwa_review_edit_focus_back(browser, url):
+    context, seed_page, errors = mobile_context(browser, android=True, standalone=True)
+    try:
+        seed_local_projects(seed_page, url, review_fixture())
+        page = open_cold_page(context, url, "reviews")
+        page.wait_for_selector(".review-history-panel", timeout=8000)
+        page.locator('[aria-label="编辑复盘"]').first.click()
+        page.wait_for_selector(".modal", timeout=5000)
+        textarea = page.locator(".modal textarea").first
+        textarea.fill("未保存的复盘草稿")
+        page.evaluate("history.back()")
+        page.wait_for_timeout(400)
+        assert page.locator(".modal").count() == 1
+        assert page.url.endswith("#reviews")
+        assert textarea.input_value() == "未保存的复盘草稿"
+        page.evaluate("history.back()")
+        page.wait_for_timeout(450)
+        assert page.locator(".modal").count() == 0
+        assert page.url.endswith("#reviews")
+        page.evaluate("history.back()")
+        page.wait_for_timeout(450)
+        assert_route(page, "stats", 1)
+        assert not errors
+        print("PASS review edit first back blurs, second closes modal, third returns to parent")
+    finally:
+        context.close()
+
+
+def test_android_chrome_review_edit_back(browser, url):
+    context, seed_page, errors = mobile_context(browser, android=True, standalone=False)
+    try:
+        seed_local_projects(seed_page, url, review_fixture())
+        page = open_cold_page(context, url, "reviews")
+        page.wait_for_selector(".review-history-panel", timeout=8000)
+        page.locator('[aria-label="编辑复盘"]').first.click()
+        page.wait_for_selector(".modal", timeout=5000)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(450)
+        assert page.locator(".modal").count() == 0
+        assert page.url.endswith("#reviews")
+        page.evaluate("history.back()")
+        page.wait_for_timeout(450)
+        assert_route(page, "stats", 1)
+        assert not errors
+        print("PASS Android Chrome review edit back closes modal, no forced exit")
+    finally:
+        context.close()
+
+
+def test_android_pwa_stats_edit_blur(browser, url):
+    context, seed_page, errors = mobile_context(browser, android=True, standalone=True)
+    try:
+        seed_local_projects(seed_page, url, review_fixture())
+        page = open_cold_page(context, url, "stats")
+        page.wait_for_selector(".stats-grid", timeout=8000)
+        assert_route(page, "stats", 1)
+        textarea = page.locator(".review-form textarea").first
+        textarea.fill("未保存的复盘草稿")
+        page.evaluate("history.back()")
+        page.wait_for_timeout(450)
+        assert page.url.endswith("#stats")
+        assert page.locator(".modal").count() == 0
+        page.evaluate("history.back()")
+        page.wait_for_timeout(450)
+        assert_route(page, "more", 0)
+        assert not errors
+        print("PASS stats inline review edit first back blurs, second returns to parent")
     finally:
         context.close()
 
@@ -492,12 +568,8 @@ def test_in_app_navigation_chain(browser, url):
         page.evaluate("history.back()")
         page.wait_for_timeout(500)
         assert_route(page, "home", 0)
-        page.wait_for_timeout(400)
-        page.evaluate("history.back()")
-        page.wait_for_timeout(350)
-        assert "再按一次返回键退出" in page.locator(".toast").inner_text()
         assert not errors
-        print("PASS in-app navigation keeps one entry per page and exit guard re-arms home")
+        print("PASS in-app navigation keeps one entry per page")
     finally:
         context.close()
 
@@ -512,14 +584,13 @@ def test_android_chrome_subpage_history(browser, url):
         page.evaluate("history.back()")
         page.wait_for_timeout(500)
         assert_route(page, "more", 0)
-        assert page.locator(".toast").count() == 0 or "再按一次返回键退出" not in page.locator(".toast").inner_text()
         assert not errors
-        print("PASS Android Chrome subpage back reaches parent without exit guard")
+        print("PASS Android Chrome subpage back reaches parent")
     finally:
         context.close()
 
 
-def test_android_chrome_has_no_double_back(browser, url):
+def test_android_chrome_native_back(browser, url):
     context, page, errors = mobile_context(browser, android=True, standalone=False)
     try:
         page.goto(url, wait_until="domcontentloaded")
@@ -529,7 +600,7 @@ def test_android_chrome_has_no_double_back(browser, url):
         page.wait_for_timeout(700)
         assert not page.url.startswith(url), page.url
         assert not errors
-        print("PASS Android Chrome tab keeps the existing back behavior")
+        print("PASS Android Chrome tab keeps native history behavior")
     finally:
         context.close()
 
@@ -562,14 +633,16 @@ def main():
             test_schedule_desktop_resize_and_escape_do_not_cancel(browser, local_url)
             test_schedule_mobile_drag_out(browser, local_url)
             test_schedule_mobile_cancel_does_not_clear(browser, local_url)
-            test_android_pwa_double_back(browser, local_url)
-            test_android_pwa_rearm_after_timeout(browser, local_url)
             test_android_pwa_overlay_and_secondary(browser, local_url)
             test_android_pwa_multi_level_cold_start(browser, local_url)
             test_android_pwa_refresh_keeps_chain(browser, local_url)
             test_in_app_navigation_chain(browser, local_url)
             test_android_chrome_subpage_history(browser, local_url)
-            test_android_chrome_has_no_double_back(browser, local_url)
+            test_android_chrome_native_back(browser, local_url)
+            test_android_pwa_review_edit_back(browser, local_url)
+            test_android_pwa_review_edit_focus_back(browser, local_url)
+            test_android_chrome_review_edit_back(browser, local_url)
+            test_android_pwa_stats_edit_blur(browser, local_url)
             browser.close()
         print("ALL P1-4.2 TESTS PASSED")
     finally:
