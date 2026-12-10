@@ -74,9 +74,7 @@ def touch_drag_element(page, context, card, hour, cancel=False):
     sx, sy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     cdp = context.new_cdp_session(page)
     cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": sx, "y": sy}]})
-    page.wait_for_timeout(90)
-    cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": sx - 36, "y": sy}]})
-    page.wait_for_timeout(90)
+    page.wait_for_timeout(340)  # P1-4.1: touch drag activates after a 280ms long press
     for step in range(1, 9):
         cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": sx + (tx - sx) * step / 8, "y": sy + (ty - sy) * step / 8}]})
         page.wait_for_timeout(35)

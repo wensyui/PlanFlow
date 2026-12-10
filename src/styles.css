@@ -1743,10 +1743,10 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
   .schedule-blocks { left: 26px; right: 2px; }
   .schedule-drop-preview { left: 26px; height: 16px; transform: translateY(-8px); font-size: 8px; }
   .schedule-now span { left: -22px; font-size: 6.5px; }
-  .schedule-block { padding: 2px 2px 2px 4px; gap: 0; border-radius: 4px; min-height: 20px; border-left-width: 2px; touch-action: none; }
+  .schedule-block { padding: 2px 2px 2px 4px; gap: 0; border-radius: 4px; min-height: 20px; border-left-width: 2px; touch-action: pan-y; }
   .schedule-block-main { gap: 0; min-width: 0; }
   .schedule-block-main b { font-size: 9px; line-height: 1.1; white-space: normal; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .schedule-block .schedule-resize { position: absolute; left: 50%; top: 1px; right: auto; bottom: auto; width: 34px; min-width: 0; height: 10px; transform: translateX(-50%); align-self: auto; display: grid; place-items: center; border: 1px solid #d8dcec; border-radius: 4px; background: rgba(255,255,255,.94); color: #767dd0; box-shadow: 0 1px 2px rgba(32,38,74,.10); z-index: 4; touch-action: none; }
+  .schedule-block .schedule-resize { position: absolute; left: 50%; top: 1px; right: auto; bottom: auto; width: 34px; min-width: 0; height: 10px; transform: translateX(-50%); align-self: auto; display: grid; place-items: center; border: 1px solid #d8dcec; border-radius: 4px; background: rgba(255,255,255,.94); color: #767dd0; box-shadow: 0 1px 2px rgba(32,38,74,.10); z-index: 4; touch-action: pan-y; }
   .schedule-block .schedule-resize-start { top: 1px; bottom: auto; background: linear-gradient(180deg, #eef0ff, #fff); }
   .schedule-block .schedule-resize:not(.schedule-resize-start) { top: auto; bottom: 1px; background: linear-gradient(0deg, #eef0ff, #fff); }
   .schedule-block .schedule-resize svg { width: 11px; height: 11px; transform: rotate(90deg); }
@@ -2696,7 +2696,7 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
   min-width: 0;
 }
 .ai-assistant-tools { display: contents; }
-.ai-assistant-tools-toggle { display: inline-grid; }
+.ai-assistant-tools-toggle { display: none; }
 .ai-assistant-back { display: none; }
 .ai-op-danger-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: #a9554f; font-size: 9.5px; line-height: 1.55; }
 .ai-assistant-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex: none; }
@@ -2711,6 +2711,23 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
   color: #555b70; padding: 0 9px; font-size: 10px; outline: none; min-width: 0;
 }
 .ai-assistant-toolbar select:focus { border-color: #aeb2eb; box-shadow: 0 0 0 3px #6d75df12; }
+
+/* P1-4.1 desktop-only AI header: no three-dot menu; model config and new chat share one row */
+@media (min-width: 768px) {
+  .ai-assistant-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 180px) minmax(0, 180px) auto auto;
+    align-items: end;
+    gap: 8px;
+  }
+  .ai-assistant-toolbar label { min-width: 0; }
+  .ai-assistant-toolbar .ai-assistant-status { align-self: center; justify-self: start; white-space: nowrap; }
+  .ai-assistant-tools > .secondary-btn { align-self: end; height: 34px; min-height: 34px; padding-inline: 12px; white-space: nowrap; }
+}
+@media (min-width: 768px) and (max-width: 1100px) {
+  .ai-assistant-head { flex-wrap: wrap; align-items: flex-start; row-gap: 10px; }
+  .ai-assistant-toolbar { width: 100%; }
+}
 .ai-assistant-thread {
   flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
   gap: 14px; padding: 8px 4px 18px; scrollbar-width: thin; overscroll-behavior: contain;
@@ -2934,7 +2951,8 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
 
 /* P1-4 mobile calendar touch drag: mobile-only, desktop keeps HTML5 drag */
 @media (max-width: 767px) {
-  .calendar-event[data-task-id] { touch-action: none; -webkit-touch-callout: none; }
+  .calendar-event[data-task-id] { touch-action: pan-y; -webkit-touch-callout: none; transition: transform .12s ease, opacity .12s ease; }
+  .calendar-event.pressing { transform: scale(.96); opacity: .78; outline: 1px solid #6d75df; outline-offset: -1px; }
   .calendar-drag-ghost {
     position: fixed;
     z-index: 95;
@@ -3022,4 +3040,30 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
   .kanban-drag-notice .text-btn { flex: none; }
   body.kanban-pointer-dragging { overscroll-behavior: contain; }
   .kanban-board { overflow-anchor: none; }
+}
+
+/* P1-4 mobile daily-plan long-press feedback: no layout change, touch only */
+@media (max-width: 767px) {
+  .schedule-block.pressing, .schedule-task-card.pressing { opacity: .8; outline: 1px dashed #6d75df; outline-offset: -1px; }
+  .schedule-block, .schedule-task-card { transition: opacity .12s ease; }
+}
+
+
+/* P1-4.1 mobile AI login prompt: more breathing room, wrapping text, safe area */
+@media (max-width: 767px) {
+  .ai-assistant-login-page { padding: 0 10px calc(8px + env(safe-area-inset-bottom)); }
+  .ai-assistant-login-page .ai-settings-login {
+    padding: 20px 18px 18px;
+    gap: 14px 12px;
+    align-items: start;
+  }
+  .ai-assistant-login-page .ai-settings-login > div:nth-child(2) { gap: 8px; }
+  .ai-assistant-login-page .ai-settings-login small { overflow-wrap: anywhere; }
+  .ai-assistant-login-page .ai-settings-login > button {
+    margin-top: 10px;
+    max-width: 100%;
+    min-height: 38px;
+    white-space: normal;
+    line-height: 1.4;
+  }
 }

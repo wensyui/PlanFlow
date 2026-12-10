@@ -12,7 +12,8 @@ import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSess
 import { PLAN_META_PROJECT_ID } from './types'
 import { cloneDemo } from './data'
 import { isDateString, isDateTimeLocal, localDateString } from './date'
-import { consumeMobileBackPop, releaseMobileBackGuardForNavigation, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
+import { consumeMobileBackPop, prepareMobilePageNavigation, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
+import { isMobileUi } from './lib/mobileUi'
 import { normalizeProjects, type NormalizeReport } from './normalize'
 import { applyTaskStatus } from './taskStatus'
 import {
@@ -585,9 +586,12 @@ function App() {
   const pageIndexRef = useRef(0)
   function navigate(next: AppPage, options: { replace?: boolean } = {}) {
     if (next === pageRef.current) { setPageState(next); return }
+    // A guard sentinel is only valid while its layer is open. Fold it into the
+    // page we are about to show instead of pushing on top of it.
+    const foldGuard = prepareMobilePageNavigation()
     if (!options.replace) pageIndexRef.current += 1
     const state = { planflowPage: next, planflowIndex: pageIndexRef.current }
-    if (options.replace) window.history.replaceState(state, '', `#${next}`)
+    if (options.replace || foldGuard) window.history.replaceState(state, '', `#${next}`)
     else window.history.pushState(state, '', `#${next}`)
     pageRef.current = next
     setPageState(next)
@@ -595,7 +599,7 @@ function App() {
   }
   const setPage = navigate
   function goBack() {
-    if (releaseMobileBackGuardForNavigation()) {
+    if (prepareMobilePageNavigation()) {
       navigate(PAGE_PARENTS[pageRef.current] ?? 'home', { replace: true })
       return
     }
@@ -686,7 +690,30 @@ function App() {
 
   useEffect(() => {
     const initial = pageRef.current
-    window.history.replaceState({ planflowPage: initial, planflowIndex: pageIndexRef.current }, '', `#${initial}`)
+    const existing = window.history.state as { planflowPage?: AppPage; planflowIndex?: number; [key: string]: unknown } | null
+    const existingState = existing
+      ? Object.fromEntries(Object.entries(existing).filter(([key]) => key !== 'planflowGuard'))
+      : {}
+    const samePage = existing?.planflowPage === initial && typeof existing.planflowIndex === 'number'
+    let index = samePage ? Number(existing?.planflowIndex) : 0
+    const parent = PAGE_PARENTS[initial]
+    // Cold start on a known secondary page (deep link, PWA launch): create one
+    // real parent entry so the first back goes to the parent instead of
+    // leaving the app. Skip reloads, external referrers (a real page behind us)
+    // and any app state that already carries a page index.
+    const navigationType = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type
+    const externalReferrer = Boolean(document.referrer) && !document.referrer.startsWith(window.location.origin)
+    const needsParent = isMobileUi() && index === 0 && isSecondaryPage(initial) && Boolean(parent)
+      && navigationType !== 'reload' && !externalReferrer
+    if (needsParent && parent) {
+      window.history.replaceState({ ...existingState, planflowPage: parent, planflowIndex: 0 }, '', `#${parent}`)
+      index = 1
+      pageIndexRef.current = index
+      window.history.pushState({ planflowPage: initial, planflowIndex: index }, '', `#${initial}`)
+    } else {
+      pageIndexRef.current = index
+      window.history.replaceState({ ...existingState, planflowPage: initial, planflowIndex: index }, '', `#${initial}`)
+    }
     const onPop = (event: PopStateEvent) => {
       if (consumeMobileBackPop(event)) return
       const state = event.state as { planflowPage?: AppPage; planflowIndex?: number } | null

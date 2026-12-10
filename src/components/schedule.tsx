@@ -18,8 +18,8 @@ interface PointerDrag {
   startX: number
   startY: number
   pointerId: number
-  startedAt: number
   active: boolean
+  timer: number
 }
 interface DragPreview { minutes: number; top: number; label: string; inside: boolean }
 interface DragGhost { taskId: string; title: string; x: number; y: number }
@@ -91,6 +91,7 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
   const [menuTaskId,setMenuTaskId] = useState<string|null>(null)
   useMobileBackLayer(menuTaskId !== null, () => setMenuTaskId(null))
   const [dragGhost,setDragGhost] = useState<DragGhost|null>(null)
+  const [pressingTaskId,setPressingTaskId] = useState<string|null>(null)
   const [pointerPreview,setPointerPreview] = useState<DragPreview|null>(null)
   const [panelHeight,setPanelHeight] = useState<number|null>(null)
   const gridRef = useRef<HTMLDivElement|null>(null)
@@ -98,7 +99,7 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
   const layoutRef = useRef<HTMLDivElement|null>(null)
   const dragRef = useRef<PointerDrag|null>(null)
   const previewRef = useRef<DragPreview|null>(null)
-  const handlersRef = useRef<{ move:(event:PointerEvent)=>void; up:(event:PointerEvent)=>void; cancel:(event:PointerEvent)=>void; scroll:()=>void; key:(event:KeyboardEvent)=>void }|null>(null)
+  const handlersRef = useRef<{ move:(event:PointerEvent)=>void; up:(event:PointerEvent)=>void; cancel:(event:PointerEvent)=>void; scroll:()=>void; key:(event:KeyboardEvent)=>void; touch:(event:TouchEvent)=>void }|null>(null)
   const lastDropAtRef = useRef(0)
 
   const all = projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({p,s,t}))))
@@ -203,12 +204,16 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
       window.removeEventListener('pointercancel', handlers.cancel)
       window.removeEventListener('scroll', handlers.scroll, true)
       window.removeEventListener('keydown', handlers.key)
+      window.removeEventListener('touchmove', handlers.touch)
     }
+    const drag = dragRef.current
+    if (drag?.timer) window.clearTimeout(drag.timer)
     handlersRef.current = null
     dragRef.current = null
     previewRef.current = null
     setDragGhost(null)
     setPointerPreview(null)
+    setPressingTaskId(null)
     document.body.classList.remove('schedule-pointer-dragging')
   }
 
@@ -220,13 +225,30 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
       : 'button, a, input, select, .menu-wrap, .schedule-resize, .mini-menu'
     if (!fromEdge && target.closest(blocked)) return
     if (dragRef.current) cleanupPointerDrag()
+    const preventScroll = (touchEvent: TouchEvent) => {
+      if (dragRef.current?.active) touchEvent.preventDefault()
+    }
+    const activate = () => {
+      const current = dragRef.current
+      if (!current || current !== drag || current.active) return
+      current.active = true
+      setPressingTaskId(null)
+      document.body.classList.add('schedule-pointer-dragging')
+      window.addEventListener('touchmove', preventScroll, { passive: false })
+      const preview = computePreview(current.startX, current.startY)
+      previewRef.current = preview
+      setPointerPreview(preview?.inside ? preview : null)
+      setDragGhost({ taskId: current.ref.t.id, title: current.ref.t.title, x: current.startX, y: current.startY })
+      if (navigator.vibrate) navigator.vibrate(8)
+    }
     const drag: PointerDrag = {
       ref, mode,
       startX: event.clientX, startY: event.clientY,
-      pointerId: event.pointerId, startedAt: Date.now(), active: false,
+      pointerId: event.pointerId, active: false,
+      timer: window.setTimeout(activate, 280),
     }
     dragRef.current = drag
-    setDragGhost({ taskId: ref.t.id, title: ref.t.title, x: event.clientX, y: event.clientY })
+    setPressingTaskId(ref.t.id)
 
     const move = (moveEvent: PointerEvent) => {
       const current = dragRef.current
@@ -234,12 +256,12 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
       const dx = moveEvent.clientX - current.startX
       const dy = moveEvent.clientY - current.startY
       if (!current.active) {
-        if (Math.abs(dx) < 7 && Math.abs(dy) < 7) return
-        const horizontal = Math.abs(dx) > Math.abs(dy) * 1.15
-        const longPress = Date.now() - current.startedAt > 180
-        if (!horizontal && !longPress) return
-        current.active = true
-        document.body.classList.add('schedule-pointer-dragging')
+        if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
+          window.clearTimeout(current.timer)
+          current.timer = 0
+          cleanupPointerDrag()
+        }
+        return
       }
       moveEvent.preventDefault()
       const preview = computePreview(moveEvent.clientX, moveEvent.clientY)
@@ -309,7 +331,7 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
       }
     }
 
-    handlersRef.current = { move, up, cancel, scroll, key }
+    handlersRef.current = { move, up, cancel, scroll, key, touch: preventScroll }
     window.addEventListener('pointermove', move, { passive: false })
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', cancel)
@@ -379,7 +401,7 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
               const topHours=(start-bounds.start)/3600000
               const durationHours=(end-start)/3600000
               const payload = (mode: DragMode) => JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode,start:ref.t.plannedStart,end:ref.t.plannedEnd})
-              return <div className={`schedule-block ${ref.t.status} ${dragGhost?.taskId===ref.t.id?'dragging':''}`} key={ref.t.id} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`max(30px, calc(var(--hour-height) * ${durationHours}))`,borderLeftColor:ref.p.color||'#6d75df'}} onClick={()=>openTask(ref)} onPointerDown={event=>startPointerDrag(event,ref,'move')} draggable onDragStart={e=>{setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}} onDragEnd={dragEnd} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)} data-schedule-task={ref.t.id}>
+              return <div className={`schedule-block ${ref.t.status} ${dragGhost?.taskId===ref.t.id?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={ref.t.id} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`max(30px, calc(var(--hour-height) * ${durationHours}))`,borderLeftColor:ref.p.color||'#6d75df'}} onClick={()=>openTask(ref)} onPointerDown={event=>startPointerDrag(event,ref,'move')} draggable onDragStart={e=>{setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}} onDragEnd={dragEnd} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)} data-schedule-task={ref.t.id}>
                 <span className="schedule-resize schedule-resize-start" draggable title="拖动调整开始时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-start':'move',true)}} onDragStart={e=>{e.stopPropagation();setDragMode('resize-start');e.dataTransfer.setData('text/plain',payload('resize-start'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
                 <div className="schedule-block-main"><b>{ref.t.title}</b><small className="schedule-block-time">{ref.t.plannedStart?.slice(11,16)} – {ref.t.plannedEnd?.slice(11,16)}{ref.t.plannedStart&&ref.t.plannedEnd&&ref.t.plannedStart.slice(0,10)!==ref.t.plannedEnd.slice(0,10)?' · 跨天':''}</small><small className="schedule-block-project">{ref.p.title}</small></div>
                 <span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span>
@@ -394,7 +416,7 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
       </section>
       <section className="panel unscheduled-panel" ref={boardRef}>
         <div className="panel-heading"><div><h3>待安排任务</h3><p>按项目分组，拖到左侧时间轴安排</p></div><span className="small-count">{unplanned.length} 项</span></div>
-        {unplanned.length===0?<div className="schedule-board-empty"><CalendarDays size={20}/><span>没有待安排任务</span></div>:groups.map(group=><div className="schedule-group" key={group.id}><button type="button" className="schedule-group-head" aria-expanded={!collapsedGroups.includes(group.id)} onClick={()=>setCollapsedGroups(current=>current.includes(group.id)?current.filter(id=>id!==group.id):[...current,group.id])}><span className="schedule-group-dot" style={{background:group.color}}/><b>{group.title}</b><small>{group.items.length} 项</small>{collapsedGroups.includes(group.id)?<ChevronDown size={14}/>:<ChevronUp size={14}/>}</button>{!collapsedGroups.includes(group.id)&&<div className="schedule-group-body">{group.items.map(ref=><div className={`schedule-task-card unscheduled-task ${dragGhost?.taskId===ref.t.id&&dragGhost?'dragging':''}`} key={ref.t.id} data-schedule-task={ref.t.id} onPointerDown={event=>startPointerDrag(event,ref,'assign')} draggable onDragStart={e=>{setDragMode('assign');e.dataTransfer.setData('text/plain',JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode:'assign'}))}} onDragEnd={dragEnd} onClick={()=>openTask(ref)} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)}><span className="schedule-task-grip" aria-hidden="true"><GripVertical size={14}/></span><div className="schedule-task-main"><b>{ref.t.title}</b><small>{ref.s.title}</small></div><span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span><div className="menu-wrap"><button type="button" className="icon-btn tiny schedule-task-menu-btn" aria-label={`${ref.t.title} 的更多操作`} aria-expanded={menuTaskId===ref.t.id} onClick={e=>{e.stopPropagation();setMenuTaskId(menuTaskId===ref.t.id?null:ref.t.id)}} onPointerDown={e=>e.stopPropagation()}><MoreHorizontal size={15}/></button>{menuTaskId===ref.t.id&&<div className="mini-menu schedule-task-menu"><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);setEditRef(ref)}}><Clock size={13}/> 精确安排</button><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);onOpenTask(ref)}}><Pencil size={13}/> 打开任务</button></div>}</div></div>)}</div>}</div>)}
+        {unplanned.length===0?<div className="schedule-board-empty"><CalendarDays size={20}/><span>没有待安排任务</span></div>:groups.map(group=><div className="schedule-group" key={group.id}><button type="button" className="schedule-group-head" aria-expanded={!collapsedGroups.includes(group.id)} onClick={()=>setCollapsedGroups(current=>current.includes(group.id)?current.filter(id=>id!==group.id):[...current,group.id])}><span className="schedule-group-dot" style={{background:group.color}}/><b>{group.title}</b><small>{group.items.length} 项</small>{collapsedGroups.includes(group.id)?<ChevronDown size={14}/>:<ChevronUp size={14}/>}</button>{!collapsedGroups.includes(group.id)&&<div className="schedule-group-body">{group.items.map(ref=><div className={`schedule-task-card unscheduled-task ${dragGhost?.taskId===ref.t.id&&dragGhost?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={ref.t.id} data-schedule-task={ref.t.id} onPointerDown={event=>startPointerDrag(event,ref,'assign')} draggable onDragStart={e=>{setDragMode('assign');e.dataTransfer.setData('text/plain',JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode:'assign'}))}} onDragEnd={dragEnd} onClick={()=>openTask(ref)} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)}><span className="schedule-task-grip" aria-hidden="true"><GripVertical size={14}/></span><div className="schedule-task-main"><b>{ref.t.title}</b><small>{ref.s.title}</small></div><span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span><div className="menu-wrap"><button type="button" className="icon-btn tiny schedule-task-menu-btn" aria-label={`${ref.t.title} 的更多操作`} aria-expanded={menuTaskId===ref.t.id} onClick={e=>{e.stopPropagation();setMenuTaskId(menuTaskId===ref.t.id?null:ref.t.id)}} onPointerDown={e=>e.stopPropagation()}><MoreHorizontal size={15}/></button>{menuTaskId===ref.t.id&&<div className="mini-menu schedule-task-menu"><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);setEditRef(ref)}}><Clock size={13}/> 精确安排</button><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);onOpenTask(ref)}}><Pencil size={13}/> 打开任务</button></div>}</div></div>)}</div>}</div>)}
       </section>
     </div>
     {dragGhost&&<div className="schedule-drag-ghost" style={{left:`${dragGhost.x}px`,top:`${dragGhost.y}px`}}>{dragGhost.title}</div>}

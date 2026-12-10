@@ -299,6 +299,15 @@ def run_desktop(browser, url, state):
         page.wait_for_selector("text=服务端已启用", timeout=10000)
         page.wait_for_selector("text=历史回答", timeout=15000)
         assert not page.locator(".ai-assistant-back").is_visible()
+        # P1-4.1: desktop has no three-dot tool menu; model config and new chat share one row.
+        assert not page.locator(".ai-assistant-tools-toggle").is_visible()
+        new_chat_box = page.get_by_role("button", name="新建会话").bounding_box()
+        provider_box = page.locator(".ai-assistant-toolbar label").nth(0).bounding_box()
+        model_box = page.locator(".ai-assistant-toolbar label").nth(1).bounding_box()
+        assert new_chat_box and provider_box and model_box
+        assert new_chat_box["x"] > model_box["x"] > provider_box["x"]
+        assert abs((new_chat_box["y"] + new_chat_box["height"]) - (model_box["y"] + model_box["height"])) <= 3
+        assert new_chat_box["y"] < model_box["y"] + model_box["height"]
         assert page.locator('.ai-assistant-title-mark [data-ai-assistant-mark]').count() == 1
         assert page.locator('.ai-assistant-message-head [data-ai-assistant-mark]').count() >= 1
 
@@ -566,7 +575,7 @@ def run_mobile(browser, url, state):
 
 
 def run_unauthenticated(browser, url):
-    for width, height in ((1280, 900), (390, 844)):
+    for width, height in ((1280, 900), (390, 844), (360, 780), (320, 700)):
         errors, console_errors = [], []
         context, page = new_page(browser, errors, console_errors)
         try:
@@ -578,6 +587,17 @@ def run_unauthenticated(browser, url):
             assert page.locator(".ai-assistant-thread").count() == 0, "unauthenticated page must not render chat history"
             assert page.locator(".ai-assistant-composer textarea").count() == 0, "unauthenticated page must not render composer"
             assert page.get_by_role("button", name="登录账号").count() == 1
+            if width <= 767:
+                card = page.locator(".ai-settings-login").bounding_box()
+                text = page.locator(".ai-settings-login > div:nth-child(2)").bounding_box()
+                button = page.get_by_role("button", name="登录账号").bounding_box()
+                assert card and text and button, width
+                assert button["y"] - (text["y"] + text["height"]) >= 12, (width, text, button)
+                assert button["x"] >= card["x"] - 1, (width, card, button)
+                assert button["x"] + button["width"] <= card["x"] + card["width"] + 1, (width, card, button)
+                assert button["x"] + button["width"] <= width + 1, (width, button)
+                padding = page.locator(".ai-settings-login").evaluate("element => getComputedStyle(element).paddingLeft")
+                assert float(padding.replace("px", "")) >= 16, (width, padding)
             overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
             assert overflow <= 1, f"unauthenticated overflow at {width}px: {overflow}"
             assert not [item for item in errors if "realtime/v1/websocket" not in item and "[PlanFlow sync]" not in item], errors

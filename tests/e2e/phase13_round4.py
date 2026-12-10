@@ -482,7 +482,7 @@ def touch_resize(page, context, title, edge, minute_of_day, live_text=None, canc
         tx = grid["x"] + grid["width"] + 80
     cdp = context.new_cdp_session(page)
     cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": sx, "y": sy}]})
-    page.wait_for_timeout(220)
+    page.wait_for_timeout(340)  # P1-4.1: resize handles also require the long press
     cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": sx, "y": sy + (4 if ty > sy else -4)}]})
     page.wait_for_timeout(60)
     for step in range(1, 9):

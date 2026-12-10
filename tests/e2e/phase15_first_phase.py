@@ -282,7 +282,9 @@ def test_calendar_desktop_drag_and_mobile_reschedule(browser, url):
         seed_local_projects(page, url, [project])
         page.goto(f"{url}/#calendar", wait_until="domcontentloaded")
         wait_app(page)
-        page.locator('.calendar-cell[data-date="2026-12-10"]').click()
+        # P1-4.1: tapping the event itself opens task details on mobile, so tap
+        # the empty top-left of the date cell to enter the day agenda.
+        page.locator('.calendar-cell[data-date="2026-12-10"]').click(position={"x": 6, "y": 6})
         page.wait_for_selector(".day-agenda")
         page.get_by_role("button", name="改期").click()
         page.wait_for_selector(".modal")

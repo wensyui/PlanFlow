@@ -152,10 +152,13 @@ python tests/e2e/phase32_ai_usage.py
 python tests/e2e/phase33_ai_demo.py
 python tests/e2e/phase36_ai_assistant.py
 python tests/e2e/phase37_p1_4_mobile.py
+python tests/e2e/phase38_p1_4_1_mobile.py
 python tests/e2e/ui_smoke.py
 ```
 
 > AI 测试工作台已移除；`phase34_ai_lab.py` / `phase35_ai_write.py` 文件保留作历史参考，不再纳入当前验收。
+
+> `phase38_p1_4_1_mobile.py` 覆盖 P1-4.1：日历与每日计划的 280ms 长按激活、快速滑动不触发拖动、二级页冷启动父级历史、菜单 sentinel 折叠导航；AI 登录间距与桌面 AI 工具栏断言并入 `phase36_ai_assistant.py`。手机触摸通过 CDP 模拟；真实 Android Chrome/PWA 的返回键与软键盘仍需人工验证。
 
 > `phase37_p1_4_mobile.py` 覆盖 P1-4 移动端交互：日历触摸拖拽改期、看板长按跨列改状态与同阶段排序、单 sentinel 返回层级（弹窗/嵌套 Select/抽屉）、未保存表单确认、输入框优先失焦、AI 输入页返回，以及桌面 HTML5 拖拽和 Esc 不变。桌面端功能路径不应因该套件产生改动；Android/iOS 真机仍需单独验收。
 

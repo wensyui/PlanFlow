@@ -140,10 +140,44 @@ def test_calendar_touch_drag(browser, url):
         finish = cell.bounding_box()
         assert start and finish
         touch_drag(page, cdp, (start["x"] + start["width"] / 2, start["y"] + start["height"] / 2),
-                   (finish["x"] + finish["width"] / 2, finish["y"] + finish["height"] / 2))
+                   (finish["x"] + finish["width"] / 2, finish["y"] + finish["height"] / 2), hold_ms=320)
         assert stored_task(page)["dueDate"] == target
         assert not errors
-        print("PASS calendar mobile touch drag changes dueDate")
+        print("PASS calendar long-press drag changes dueDate")
+    finally:
+        context.close()
+
+
+def test_calendar_tap_and_scroll_do_not_drag(browser, url):
+    due = today_str()
+    context, page, errors = mobile_context(browser)
+    try:
+        seed_local_projects(page, url, project_fixture(due))
+        cdp = context.new_cdp_session(page)
+        go_calendar(page)
+        event = page.locator('.calendar-event[data-task-id="p1-t1"]').first
+        event.scroll_into_view_if_needed()
+        box = event.bounding_box()
+        assert box
+        cx = box["x"] + box["width"] / 2
+        cy = box["y"] + box["height"] / 2
+        page.touchscreen.tap(cx, cy)
+        page.wait_for_selector(".task-drawer", timeout=5000)
+        assert stored_task(page)["dueDate"] == due
+        page.get_by_role("button", name="关闭任务详情").click()
+        page.wait_for_timeout(300)
+
+        # A quick vertical swipe must scroll/cancel, not activate the drag.
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": cx, "y": cy, "radiusX": 2, "radiusY": 2, "force": 1}]})
+        for index in range(1, 6):
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": cx, "y": cy - index * 16, "radiusX": 2, "radiusY": 2, "force": 1}]})
+            page.wait_for_timeout(20)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.wait_for_timeout(350)
+        assert stored_task(page)["dueDate"] == due
+        assert page.locator(".calendar-drag-ghost").count() == 0
+        assert not errors
+        print("PASS calendar tap opens details; quick scroll does not drag")
     finally:
         context.close()
 
@@ -332,6 +366,7 @@ def main():
             except Exception:
                 browser = playwright.chromium.launch(headless=True)
             test_calendar_touch_drag(browser, url)
+            test_calendar_tap_and_scroll_do_not_drag(browser, url)
             test_kanban_touch_drag_cross_column(browser, url)
             test_kanban_touch_reorder_same_stage(browser, url)
             test_mobile_back_closes_layers(browser, url)

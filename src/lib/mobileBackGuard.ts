@@ -92,19 +92,25 @@ export function consumeMobileBackPop(event: PopStateEvent): boolean {
   return true
 }
 
+/** True while the current history entry is the guard sentinel. */
+export function isMobileBackSentinelCurrent(): boolean {
+  return isMobileUi() && sentinelPushed && Boolean(window.history.state?.planflowGuard)
+}
+
 /**
- * Explicit in-app Back bypasses a pending sentinel (for example a focused
- * input). The caller then navigates the page directly. Browser back is not
- * affected: it still goes through consumeMobileBackPop.
+ * Folds a current sentinel into an upcoming page navigation. Transient menus
+ * are dismissed silently; dialogs cover the in-app back button and keep their
+ * own guards. Returns true when App should replace the current entry instead
+ * of pushing a new one, so no stale sentinel is left underneath.
  */
-export function releaseMobileBackGuardForNavigation(): boolean {
+export function prepareMobilePageNavigation(): boolean {
   if (!isMobileUi()) return false
   if (removalTimer) { window.clearTimeout(removalTimer); removalTimer = 0 }
-  if (!sentinelPushed) return false
+  if (!isMobileBackSentinelCurrent()) {
+    if (sentinelPushed && !layers.length) sentinelPushed = false
+    return false
+  }
   sentinelPushed = false
-  // Dismiss transient menus; dialogs cover the in-app back button and keep
-  // their own guards. Closing here is silent, so no dirty-form prompt opens
-  // during a deliberate page navigation.
   for (const layer of [...layers]) {
     if (layer.priority === 20) layer.close()
   }
