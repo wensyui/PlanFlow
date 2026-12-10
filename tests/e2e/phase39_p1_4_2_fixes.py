@@ -386,6 +386,139 @@ def test_android_pwa_overlay_and_secondary(browser, url):
         context.close()
 
 
+def assert_route(page, expected_page, expected_index):
+    state = page.evaluate("history.state")
+    assert state and state.get("planflowPage") == expected_page and state.get("planflowIndex") == expected_index, state
+    assert page.url.endswith(f"#{expected_page}"), page.url
+
+
+def test_android_pwa_multi_level_cold_start(browser, url):
+    context, page, errors = mobile_context(browser, android=True, standalone=True)
+    try:
+        page.goto(f"{url}/#reviews", wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector(".review-history-panel", timeout=8000)
+        assert_route(page, "reviews", 2)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(400)
+        assert_route(page, "stats", 1)
+        page.wait_for_selector(".stats-grid", timeout=8000)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(400)
+        assert_route(page, "more", 0)
+        page.wait_for_selector(".mobile-more-grid", timeout=8000)
+        page.evaluate("history.forward()")
+        page.wait_for_timeout(400)
+        assert_route(page, "stats", 1)
+        page.evaluate("history.forward()")
+        page.wait_for_timeout(400)
+        assert_route(page, "reviews", 2)
+        assert not errors
+    finally:
+        context.close()
+
+    context, page, errors = mobile_context(browser, android=True, standalone=True)
+    try:
+        page.goto(f"{url}/#data-management", wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector(".data-tabs", timeout=8000)
+        assert_route(page, "data-management", 2)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(400)
+        assert_route(page, "settings", 1)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(400)
+        assert_route(page, "more", 0)
+        assert not errors
+    finally:
+        context.close()
+
+    context, page, errors = mobile_context(browser, android=True, standalone=True)
+    try:
+        page.goto(f"{url}/#assistant", wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector("[data-ai-assistant]", timeout=8000)
+        assert_route(page, "assistant", 1)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(400)
+        assert_route(page, "more", 0)
+        assert not errors
+        print("PASS Android PWA cold-start chains follow real PAGE_PARENTS")
+    finally:
+        context.close()
+
+
+def test_android_pwa_refresh_keeps_chain(browser, url):
+    context, page, errors = mobile_context(browser, android=True, standalone=True)
+    try:
+        page.goto(f"{url}/#reviews", wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector(".review-history-panel", timeout=8000)
+        length_before = page.evaluate("history.length")
+        assert_route(page, "reviews", 2)
+        page.reload(wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector(".review-history-panel", timeout=8000)
+        assert page.evaluate("history.length") == length_before
+        assert_route(page, "reviews", 2)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(400)
+        assert_route(page, "stats", 1)
+        assert not errors
+        print("PASS Android PWA refresh keeps the parent chain without duplication")
+    finally:
+        context.close()
+
+
+def test_in_app_navigation_chain(browser, url):
+    context, page, errors = mobile_context(browser, android=True, standalone=True)
+    try:
+        page.goto(url, wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_timeout(400)
+        page.locator('.mobile-bottom-nav [data-page="more"]').click()
+        page.wait_for_selector(".mobile-more-grid", timeout=5000)
+        page.locator('.mobile-more-list [data-page="settings"]').click()
+        page.wait_for_selector('[data-storage="panel"]', timeout=8000)
+        page.locator('[data-storage="panel"]').get_by_role("button", name="管理数据", exact=True).click()
+        page.wait_for_selector(".data-tabs", timeout=8000)
+        assert_route(page, "data-management", 3)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(400)
+        assert_route(page, "settings", 2)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(400)
+        assert_route(page, "more", 1)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(500)
+        assert_route(page, "home", 0)
+        page.wait_for_timeout(400)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(350)
+        assert "再按一次返回键退出" in page.locator(".toast").inner_text()
+        assert not errors
+        print("PASS in-app navigation keeps one entry per page and exit guard re-arms home")
+    finally:
+        context.close()
+
+
+def test_android_chrome_subpage_history(browser, url):
+    context, page, errors = mobile_context(browser, android=True, standalone=False)
+    try:
+        page.goto(f"{url}/#settings", wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector('[data-storage="panel"]', timeout=8000)
+        assert_route(page, "settings", 1)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(500)
+        assert_route(page, "more", 0)
+        assert page.locator(".toast").count() == 0 or "再按一次返回键退出" not in page.locator(".toast").inner_text()
+        assert not errors
+        print("PASS Android Chrome subpage back reaches parent without exit guard")
+    finally:
+        context.close()
+
+
 def test_android_chrome_has_no_double_back(browser, url):
     context, page, errors = mobile_context(browser, android=True, standalone=False)
     try:
@@ -432,6 +565,10 @@ def main():
             test_android_pwa_double_back(browser, local_url)
             test_android_pwa_rearm_after_timeout(browser, local_url)
             test_android_pwa_overlay_and_secondary(browser, local_url)
+            test_android_pwa_multi_level_cold_start(browser, local_url)
+            test_android_pwa_refresh_keeps_chain(browser, local_url)
+            test_in_app_navigation_chain(browser, local_url)
+            test_android_chrome_subpage_history(browser, local_url)
             test_android_chrome_has_no_double_back(browser, local_url)
             browser.close()
         print("ALL P1-4.2 TESTS PASSED")

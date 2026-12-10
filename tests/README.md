@@ -159,7 +159,9 @@ python tests/e2e/ui_smoke.py
 
 > AI 测试工作台已移除；`phase34_ai_lab.py` / `phase35_ai_write.py` 文件保留作历史参考，不再纳入当前验收。
 
-> `phase39_p1_4_2_fixes.py` 覆盖 P1-4.2：AI 服务隐藏 checkbox 点击区域、手机/桌面拖出时间轴清除 `plannedStart/plannedEnd`、pointercancel/Escape 不误取消，以及 Android PWA standalone 首页双击返回（Android UA + display-mode standalone shim 模拟）。普通 Chrome 不启用双击退出；真实 Android PWA 系统返回仍需真机验证。
+> `phase39_p1_4_2_fixes.py` 覆盖 P1-4.2：AI 服务隐藏 checkbox 点击区域、手机/桌面拖出时间轴清除 `plannedStart/plannedEnd`、pointercancel/Escape 不误取消，以及 Android PWA standalone 首页双击返回、多级页面冷启动父链（reviews/data-management/assistant）、刷新不重复建链、应用内连续导航和 Android Chrome 子页返回（Android UA + display-mode standalone shim 模拟）。普通 Chrome 不启用双击退出；真实 Android PWA 系统返回仍需真机验证。
+
+> History 诊断：启动必打一条 `[PlanFlow history] boot`（JS 哈希、Service Worker controller、display-mode、referrer 类型、history 快照）。详细 push/replace/popstate/sentinel/exit-guard 日志通过 `localStorage.planflow-history-debug=1` 或 URL `?historyDebug=1` 开启；不记录用户业务数据。
 
 > `phase38_p1_4_1_mobile.py` 覆盖 P1-4.1：日历与每日计划的 280ms 长按激活、快速滑动不触发拖动、二级页冷启动父级历史、菜单 sentinel 折叠导航；AI 登录间距与桌面 AI 工具栏断言并入 `phase36_ai_assistant.py`。手机触摸通过 CDP 模拟；真实 Android Chrome/PWA 的返回键与软键盘仍需人工验证。
 

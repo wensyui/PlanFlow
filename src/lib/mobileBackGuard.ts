@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { isAndroidStandalonePwa, isMobileUi } from './mobileUi'
+import { historyLog } from './historyDebug'
 
 /**
  * P1-4 mobile back guard.
@@ -29,6 +30,7 @@ function ensureSentinel() {
   sentinelPushed = true
   const state = { ...(window.history.state || {}), planflowGuard: true }
   window.history.pushState(state, '', window.location.href)
+  historyLog('sentinel push', { layers: layers.length, exitGuardArmed })
 }
 
 function scheduleSentinelRemoval() {
@@ -51,6 +53,7 @@ function removeLayer(layer: BackLayer) {
   const index = layers.indexOf(layer)
   if (index === -1) return
   layers.splice(index, 1)
+  historyLog('layer remove', { priority: layer.priority, layers: layers.length })
   scheduleSentinelRemoval()
   if (layers.length === 0) scheduleExitRearm(200)
 }
@@ -61,6 +64,7 @@ export function registerMobileBackLayer(close: () => void, priority = 20): () =>
   const layer: BackLayer = { close, priority }
   exitGuardArmed = false
   layers.push(layer)
+  historyLog('layer register', { priority, layers: layers.length })
   ensureSentinel()
   return () => removeLayer(layer)
 }
@@ -74,10 +78,12 @@ export function consumeMobileBackPop(event: PopStateEvent): boolean {
   if (!isMobileUi()) return false
   if (skipNextPop) {
     skipNextPop = false
+    historyLog('back guard skip cleanup')
     return true
   }
   if (!sentinelPushed) return false
   sentinelPushed = false
+  historyLog('back guard consume', { layers: layers.length, exitGuardArmed, statePage: (event.state as { planflowPage?: string } | null)?.planflowPage ?? null })
   exitGuardArmed = false
   // Fragment navigation (typing/linking #page) creates a state-less entry and
   // must be followed by App. Guarded back always lands on an app page entry.
@@ -119,6 +125,7 @@ export function prepareMobilePageNavigation(): boolean {
   if (!isMobileBackSentinelCurrent()) {
     if (sentinelPushed && !layers.length) sentinelPushed = false
     disarmMobileExitGuard()
+    historyLog('navigation fold', { folded: false, layers: layers.length, sentinelPushed })
     return false
   }
   sentinelPushed = false
@@ -126,6 +133,7 @@ export function prepareMobilePageNavigation(): boolean {
   for (const layer of [...layers]) {
     if (layer.priority === 20) layer.close()
   }
+  historyLog('navigation fold', { folded: true, layers: layers.length })
   return true
 }
 
@@ -167,9 +175,11 @@ export function armMobileExitGuard() {
   sentinelPushed = true
   exitGuardArmed = true
   window.history.pushState({ ...(window.history.state || {}), planflowGuard: true, planflowExit: true }, '', window.location.href)
+  historyLog('exit guard arm', { layers: layers.length })
 }
 
 function disarmMobileExitGuard() {
+  if (exitGuardArmed) historyLog('exit guard disarm')
   exitGuardArmed = false
   if (exitRearmTimer) { window.clearTimeout(exitRearmTimer); exitRearmTimer = 0 }
 }
@@ -189,6 +199,7 @@ export function consumeMobileExitGuard(event: PopStateEvent): boolean {
       exitAllowedAt = 0
       exitSuppressUntil = Date.now() + 2000
       scheduleExitRearm(2000)
+      historyLog('exit guard allow second back', { layers: layers.length })
     }
     return false
   }
@@ -199,6 +210,7 @@ export function consumeMobileExitGuard(event: PopStateEvent): boolean {
   exitGuardArmed = false
   exitAllowedAt = Date.now()
   exitSuppressUntil = 0
+  historyLog('exit guard prompt', { layers: layers.length })
   exitPromptHandler?.()
   scheduleExitRearm(2000)
   return true

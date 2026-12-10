@@ -13,7 +13,8 @@ import { PLAN_META_PROJECT_ID } from './types'
 import { cloneDemo } from './data'
 import { isDateString, isDateTimeLocal, localDateString } from './date'
 import { armMobileExitGuard, configureMobileExitGuard, consumeMobileBackPop, consumeMobileExitGuard, prepareMobilePageNavigation, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
-import { isMobileUi } from './lib/mobileUi'
+import { androidStandaloneInfo, isAndroidStandalonePwa, isMobileUi } from './lib/mobileUi'
+import { historyBoot, historyLog } from './lib/historyDebug'
 import { normalizeProjects, type NormalizeReport } from './normalize'
 import { applyTaskStatus } from './taskStatus'
 import {
@@ -590,10 +591,13 @@ function App() {
     if (next === pageRef.current) { setPageState(next); return }
     // A guard sentinel is only valid while its layer is open. Fold it into the
     // page we are about to show instead of pushing on top of it.
+    const from = pageRef.current
     const foldGuard = prepareMobilePageNavigation()
     if (!options.replace) pageIndexRef.current += 1
     const state = { planflowPage: next, planflowIndex: pageIndexRef.current }
-    if (options.replace || foldGuard) window.history.replaceState(state, '', `#${next}`)
+    const mode = options.replace || foldGuard ? 'replace' : 'push'
+    historyLog('navigate', { from, next, mode, foldGuard, index: pageIndexRef.current })
+    if (mode === 'replace') window.history.replaceState(state, '', `#${next}`)
     else window.history.pushState(state, '', `#${next}`)
     pageRef.current = next
     setPageState(next)
@@ -609,6 +613,24 @@ function App() {
     navigate(PAGE_PARENTS[pageRef.current] ?? 'home', { replace: true })
   }
   const secondaryPage = isSecondaryPage(page)
+  useEffect(() => {
+    const info = androidStandaloneInfo()
+    const asset = document.querySelector<HTMLScriptElement>('script[type="module"]')?.getAttribute('src') || ''
+    historyBoot({
+      page: pageRef.current,
+      asset,
+      controller: navigator.serviceWorker?.controller?.scriptURL || null,
+      android: info.android,
+      mobile: info.mobile,
+      modes: { standalone: info.standalone, fullscreen: info.fullscreen, minimalUi: info.minimalUi, browser: info.browser },
+      installed: info.installed,
+      referrerKind: info.referrer
+        ? (info.referrer.startsWith('android-app://') ? 'android-app'
+          : info.referrer.startsWith(window.location.origin) ? 'same-origin' : 'external')
+        : 'none',
+    })
+  }, [])
+
   useEffect(() => {
     configureMobileExitGuard(
       () => notifyRef.current('再按一次返回键退出'),
@@ -700,37 +722,61 @@ function App() {
     const initial = pageRef.current
     const existing = window.history.state as { planflowPage?: AppPage; planflowIndex?: number; [key: string]: unknown } | null
     const existingState = existing
-      ? Object.fromEntries(Object.entries(existing).filter(([key]) => key !== 'planflowGuard'))
+      ? Object.fromEntries(Object.entries(existing).filter(([key]) => key !== 'planflowGuard' && key !== 'planflowExit'))
       : {}
     const samePage = existing?.planflowPage === initial && typeof existing.planflowIndex === 'number'
     let index = samePage ? Number(existing?.planflowIndex) : 0
-    const parent = PAGE_PARENTS[initial]
-    // Cold start on a known secondary page (deep link, PWA launch): create one
-    // real parent entry so the first back goes to the parent instead of
-    // leaving the app. Skip reloads, external referrers (a real page behind us)
-    // and any app state that already carries a page index.
     const navigationType = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type
+    const standalonePwa = isAndroidStandalonePwa()
     const externalReferrer = Boolean(document.referrer) && !document.referrer.startsWith(window.location.origin)
-    const needsParent = isMobileUi() && index === 0 && isSecondaryPage(initial) && Boolean(parent)
-      && navigationType !== 'reload' && !externalReferrer
-    if (needsParent && parent) {
-      window.history.replaceState({ ...existingState, planflowPage: parent, planflowIndex: 0 }, '', `#${parent}`)
-      index = 1
+
+    // Only rebuild parents that really exist in PAGE_PARENTS, deepest first.
+    const parentChain: AppPage[] = []
+    const seen = new Set<AppPage>([initial])
+    let cursor = PAGE_PARENTS[initial]
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor)
+      parentChain.unshift(cursor)
+      cursor = PAGE_PARENTS[cursor]
+    }
+
+    // A standalone PWA relaunch can restore state while its history was reset.
+    // Never reset on history.length alone: require matching state, a cold
+    // navigation, and a non-zero index.
+    const staleStandaloneIndex = standalonePwa && navigationType === 'navigate'
+      && window.history.length <= 1 && samePage && index > 0
+    if (staleStandaloneIndex) index = 0
+
+    const coldLaunch = isMobileUi() && index === 0 && navigationType !== 'reload' && parentChain.length > 0
+    const needsParent = coldLaunch && (standalonePwa || !externalReferrer)
+    historyLog('mount', {
+      initial, index, existingIndex: existing?.planflowIndex ?? null, navigationType, standalonePwa,
+      externalReferrer, staleStandaloneIndex, chain: parentChain.join('>'), needsParent,
+    })
+    if (needsParent) {
+      window.history.replaceState({ ...existingState, planflowPage: parentChain[0], planflowIndex: 0 }, '', `#${parentChain[0]}`)
+      for (let i = 1; i < parentChain.length; i += 1) {
+        window.history.pushState({ planflowPage: parentChain[i], planflowIndex: i }, '', `#${parentChain[i]}`)
+      }
+      index = parentChain.length
       pageIndexRef.current = index
       window.history.pushState({ planflowPage: initial, planflowIndex: index }, '', `#${initial}`)
     } else {
       pageIndexRef.current = index
       window.history.replaceState({ ...existingState, planflowPage: initial, planflowIndex: index }, '', `#${initial}`)
     }
+    historyLog('mount result', { index, chain: parentChain.join('>'), needsParent, staleStandaloneIndex })
     const onPop = (event: PopStateEvent) => {
-      if (consumeMobileExitGuard(event)) return
-      if (consumeMobileBackPop(event)) return
+      historyLog('popstate', { page: pageRef.current, index: pageIndexRef.current })
+      if (consumeMobileExitGuard(event)) { historyLog('popstate result', { result: 'exitGuard' }); return }
+      if (consumeMobileBackPop(event)) { historyLog('popstate result', { result: 'backGuard' }); return }
       const state = event.state as { planflowPage?: AppPage; planflowIndex?: number } | null
       const next = state?.planflowPage ?? pageFromHash(window.location.hash)
       pageIndexRef.current = typeof state?.planflowIndex === 'number' ? state.planflowIndex : 0
       pageRef.current = next
       setPageState(next)
       window.scrollTo({ top: 0, behavior: 'auto' })
+      historyLog('popstate navigate', { next, index: pageIndexRef.current })
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
