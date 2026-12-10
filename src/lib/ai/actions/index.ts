@@ -8,10 +8,13 @@ export {
 } from './protocol'
 export { resolveAiAction, type ResolvedAction, type ResolvedActionTarget } from './targets'
 export {
+  aiActionCandidateFields,
   buildAiActionCandidate,
+  editAiActionCandidate,
   executeAiActionCandidate,
   type AiActionCandidate,
   type AiActionCandidateStatus,
+  type AiActionEditFields,
   type CheckinActionCandidate,
   type ProjectActionCandidate,
 } from './candidate'

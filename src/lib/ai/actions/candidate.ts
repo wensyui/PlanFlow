@@ -5,6 +5,7 @@ import {
   executeWriteCandidate,
   fingerprintProjects,
   fingerprintValue,
+  type AiTaskFields,
   type AiWriteCandidate,
 } from '../writeOperations'
 import type { AiTaskProposal, AiWriteErrorCode, AiWriteResult } from '../writeProtocol'
@@ -292,6 +293,129 @@ export function buildAiActionCandidate(
       },
     },
   }
+}
+
+export interface AiActionEditFields {
+  title?: string
+  description?: string
+  category?: string
+  color?: string
+  startDate?: string
+  endDate?: string
+  dueDate?: string
+  priority?: string
+  status?: string
+}
+
+function candidateOperationId(candidate: AiActionCandidate): string {
+  return candidate.kind === 'task' ? candidate.candidate.operationId : candidate.candidate.operationId
+}
+
+/** Current values shown by the editable candidate card. */
+export function aiActionCandidateFields(candidate: AiActionCandidate): AiActionEditFields {
+  if (candidate.kind === 'task') {
+    const after = candidate.candidate.after
+    return after ? {
+      title: after.title,
+      startDate: after.startDate,
+      dueDate: after.dueDate,
+      priority: after.priority,
+      status: after.status,
+    } : {}
+  }
+  if (candidate.kind === 'checkin_task') {
+    const after = candidate.candidate.after
+    return after ? {
+      title: after.title,
+      description: after.description,
+      startDate: after.startDate,
+      endDate: after.endDate,
+    } : {}
+  }
+  const after = candidate.candidate.after
+  return after ? {
+    title: after.title,
+    description: after.description,
+    category: after.category,
+    color: after.color,
+    priority: after.priority,
+    status: after.status,
+    startDate: after.startDate,
+    endDate: after.endDate,
+  } : {}
+}
+
+function actionTypeOf(candidate: AiActionCandidate): AiActionType {
+  if (candidate.kind === 'checkin_task' || candidate.kind === 'project') return candidate.candidate.type
+  const type = candidate.candidate.type
+  return type === 'create_task' ? 'task.create' : type === 'update_task' ? 'task.update' : 'task.delete'
+}
+
+function actionTargetOf(candidate: AiActionCandidate): AiActionProposal['target'] {
+  if (candidate.kind === 'task') {
+    const target = candidate.candidate.target
+    return {
+      projectId: target.projectId,
+      stageId: target.stageId,
+      ...(target.taskId ? { taskId: target.taskId } : {}),
+    }
+  }
+  if (candidate.kind === 'checkin_task') {
+    return candidate.candidate.target.checkinTaskId
+      ? { checkinTaskId: candidate.candidate.target.checkinTaskId }
+      : {}
+  }
+  return candidate.candidate.target.projectId
+    ? { projectId: candidate.candidate.target.projectId }
+    : {}
+}
+
+function editChanges(
+  type: AiActionType,
+  fields: AiActionEditFields,
+): AiActionProposal['changes'] {
+  if (type.endsWith('.delete')) return {}
+  const changes: AiActionProposal['changes'] = {}
+  if (fields.title !== undefined) changes.title = fields.title
+  if (type.startsWith('checkin_task.') || type.startsWith('project.')) {
+    if (fields.description !== undefined) changes.description = fields.description
+  }
+  if (type.startsWith('project.')) {
+    if (fields.category !== undefined) changes.category = fields.category
+    if (fields.color !== undefined) changes.color = fields.color
+  }
+  if (fields.startDate !== undefined && !type.startsWith('task.')) changes.startDate = fields.startDate
+  if (fields.endDate !== undefined && !type.startsWith('task.')) changes.endDate = fields.endDate
+  if (type.startsWith('task.')) {
+    if (fields.startDate !== undefined) changes.startDate = fields.startDate
+    if (fields.dueDate !== undefined) changes.dueDate = fields.dueDate
+  }
+  if (fields.priority !== undefined) changes.priority = fields.priority as AiActionProposal['changes']['priority']
+  if (fields.status !== undefined) changes.status = fields.status as AiActionProposal['changes']['status']
+  return changes
+}
+
+/**
+ * Rebuilds a candidate from user-edited fields. The operationId is preserved,
+ * while document/target fingerprints and field validation are recomputed
+ * against the current document before the card can be applied.
+ */
+export function editAiActionCandidate(
+  candidate: AiActionCandidate,
+  fields: AiActionEditFields,
+  projects: readonly Project[],
+  options: BuildActionOptions,
+): AiWriteResult<AiActionCandidate> {
+  const merged = { ...aiActionCandidateFields(candidate), ...fields }
+  const type = actionTypeOf(candidate)
+  return buildAiActionCandidate(projects, {
+    type,
+    target: actionTargetOf(candidate),
+    changes: editChanges(type, merged),
+  }, {
+    ...options,
+    operationId: options.operationId || candidateOperationId(candidate),
+  })
 }
 
 function validateCommon(

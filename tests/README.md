@@ -24,6 +24,14 @@ node tests/unit.test.mjs
 
 测试脚本使用项目内已安装的 `typescript` 将纯逻辑模块编译到系统临时目录，运行后清理。
 
+## AI 意图路由测试
+
+```bash
+node tests/ai-intent.test.mjs
+```
+
+覆盖 `chat` / `query` / `operation` 确定性路由，包括今天任务、项目进度、打卡查询、创建任务、修改截止日期、删除打卡、解释型问题和普通聊天。基线 **15/15 场景通过**（2026-12-10）。
+
 ## AI 命令层测试
 
 ```bash
@@ -55,7 +63,7 @@ node tests/ai-write-operations.test.mjs
 node tests/ai-actions.test.mjs
 ```
 
-覆盖 `plan:write` 显式权限、创建/修改/删除候选与 before/after、operationId 客户端生成、字段越权、目标锁定、全文档/任务指纹 stale、10 分钟过期、重复执行、apply 失败不误标成功、删除清理（活动计时/番茄钟、专注关联、历史标签）和深冻结只读。基线 **15/15 通过**（2026-12-09）；不调用 updateProjects、不访问网络。`ai-actions.test.mjs` **6/6** 覆盖任务/项目/常驻打卡候选、`12/15` 按可信年份归一化、打卡创建不补日期、删除打卡一次更新清理任务/全部记录/汇总/tombstone、项目 create/update、stale 与 operationId 防重（2026-12-10）。
+覆盖 `plan:write` 显式权限、创建/修改/删除候选与 before/after、operationId 客户端生成、字段越权、目标锁定、全文档/任务指纹 stale、10 分钟过期、重复执行、apply 失败不误标成功、删除清理（活动计时/番茄钟、专注关联、历史标签）和深冻结只读。基线 **15/15 通过**（2026-12-09）；不调用 updateProjects、不访问网络。`ai-actions.test.mjs` **7/7** 覆盖任务/项目/常驻打卡候选、`12/15` 按可信年份归一化、打卡创建不补日期、删除打卡一次更新清理任务/全部记录/汇总/tombstone、项目 create/update、候选字段手动编辑后重新校验、stale 与 operationId 防重（2026-12-10）。
 
 ## 服务端 Mock 测试
 
@@ -74,11 +82,11 @@ node tests/ai-chat-stream-client.test.mjs
 
 覆盖 Web Push aes128gcm 加密/解密、VAPID ES256、Supabase Auth JWT 缺失/伪造、VITE Supabase 环境别名、VAPID 公私钥不匹配、订阅跨账号隔离、endpoint 转移拒绝、多设备、Cron 去重/并发、410 清理、时区边界、失败退避、Cron Secret、Cron Worker、诊断脱敏和 fetch 绑定。当前基线：**18/18 通过**（2026-12-08）；不连接真实 Supabase、不发送真实 Push。
 
-AI 服务端测试覆盖 AES-256-GCM keyring/AAD/密钥轮换、SSRF、安全 fetch、用量收据、服务角色表范围、Provider 注册与 OpenAI Compatible 适配、配置 CRUD/默认切换/Key 掩码、模型列表失败降级和前端 API 路径/错误映射。基线：AI security **14/14**、AI config **10/10**、AI client **6/6**（2026-12-09）。AI Chat Gateway（A3-1/A3-3）Mock 测试覆盖鉴权、`AI_CHAT_ENABLED` 开关、30 次/分钟与 10 次/10 秒限流、Mock 回复、成功/失败用量记账、非法请求不记账、Key/密文/Base URL 不泄露、`AI_WRITE_ENABLED` 与 Preview 分支 fail-closed、mutate JSON 校验、多操作/非法输出拒绝、UUID requestId、usage 写入失败不阻断回答（`usageRecorded=false`）和 `invalid_output` 记账；基线 **18/18**（2026-12-09），不调用真实 Provider。
+AI 服务端测试覆盖 AES-256-GCM keyring/AAD/密钥轮换、SSRF、安全 fetch、用量收据、服务角色表范围、Provider 注册与 OpenAI Compatible 适配、配置 CRUD/默认切换/Key 掩码、模型列表失败降级和前端 API 路径/错误映射。基线：AI security **14/14**、AI config **10/10**、AI client **6/6**（2026-12-09）。AI Chat Gateway（A3-1/A3-3/A3-5）Mock 测试覆盖鉴权、`AI_CHAT_ENABLED` 开关、30 次/分钟与 10 次/10 秒限流、Mock 回复、成功/失败用量记账、非法请求不记账、Key/密文/Base URL 不泄露、`AI_WRITE_ENABLED` 与 Preview 分支 fail-closed、mutate JSON 校验、多操作/非法输出拒绝、UUID requestId、usage 写入失败不阻断回答（`usageRecorded=false`）和 `invalid_output` 记账；基线 **18/18**（2026-12-09），不调用真实 Provider。
 
 A3-4 流式与单会话补充：
-- `tests/server/ai-chat-stream.test.mjs` **17/17**：SSE 事件顺序、OpenAI Compatible 流式解析、reasoning 不转发、Provider 错误/超时/取消、usage 失败不阻断、mutate 单候选、auto 意图回答/操作候选/非法操作、可信日期时区注入、`12/15` 归一化、invalid_output、持久化 user/assistant、忽略客户端历史、`clientMessageId` 重放不重复调用 Provider、清除期间 generation stale 不复活会话。
-- `tests/server/ai-conversation.test.mjs` **6/6**：GET 会话/消息 DTO（不返回 `user_id`）、DELETE 调用 service-role RPC、开关关闭和缺失 Token 拒绝。
+- `tests/server/ai-chat-stream.test.mjs` **19/19**：SSE 事件顺序、OpenAI Compatible 流式解析、reasoning 不转发、Provider 错误/超时/取消、usage 失败不阻断、mutate 单候选、auto 意图回答/操作候选/非法操作、可信日期时区注入、`12/15` 归一化、invalid_output、持久化 user/assistant、忽略客户端历史、`clientMessageId` 重放不重复调用 Provider、清除期间 generation stale 不复活会话。
+- `tests/server/ai-conversation.test.mjs` **7/7**：GET 会话/消息 DTO（不返回 `user_id`）、DELETE 调用 service-role RPC、PATCH operation state、开关关闭和缺失 Token 拒绝。
 - `tests/ai-chat-stream-client.test.mjs` **5/5**：分块 SSE 解析、auto + 时区请求体、JSON 错误、缺失完成事件、调用方取消。
 - 这些测试不连接真实 Supabase、不执行 Migration、不调用真实 Provider。
 
@@ -144,7 +152,7 @@ python tests/e2e/ui_smoke.py
 
 > `phase35_ai_write.py` 同样使用 Mock Supabase 与拦截的 `/api/ai/**`，验证写候选的预览、取消、确认、修改取消、删除二次确认、真实 `updateProjects` 写入和 390px 手机布局。服务端 mutate 门禁与 JSON 校验由 Node 测试覆盖。
 
-> `phase36_ai_assistant.py` 使用 Mock Supabase、Mock `/api/ai/conversation` 和 Mock SSE `/api/ai/chat/stream`，验证正式 AI 助手桌面/手机布局、无手动模式、页面不整体滚动、单行输入、手机折叠设置、流式回答、Markdown 表格/代码/引用、raw HTML 过滤、折行、刷新后恢复会话、清除确认、usage 失败提示、Provider 错误、任务截止日期/创建任务/常驻打卡候选、删除打卡预览、取消/确认、非法操作不显示候选及真实 `updateProjects` 写入。实际 Cloudflare SSE、真实 Supabase 会话表和真实 DeepSeek 仍未验收。
+> `phase36_ai_assistant.py` 使用 Mock Supabase、Mock `/api/ai/conversation` 和 Mock SSE `/api/ai/chat/stream`，验证正式 AI 助手桌面/手机布局、无手动模式、页面不整体滚动、单行输入、发送按钮在输入框右侧、手机折叠设置、未登录页面、流式回答、Markdown 表格/代码/引用、raw HTML 过滤、折行、刷新后恢复会话、清除确认、usage 失败提示、Provider 错误、任务截止日期/创建任务/常驻打卡候选、删除打卡预览、候选字段手动编辑、取消/确认、operation state 持久化、刷新后 applied 恢复、非法操作不显示候选及真实 `updateProjects` 写入。实际 Cloudflare SSE、真实 Supabase 会话表和真实 DeepSeek 仍未验收。
 
 > 备份依赖说明：`phase26_c8_restore_mock.py` 需要本地 `tests/e2e/.c-backups/` 中的固定 C v6 备份；`phase27a_realflow_mock.py` 需要固定 C v20 备份。这些目录被 `.gitignore` 忽略，干净 clone 不能直接运行这两个 Mock。真实执行器还依赖 `.a/.c/.d-backups/` 和已授权的测试账号；它们不是 CI 测试。缺少备份时必须停止，不能用猜测数据替代。
 

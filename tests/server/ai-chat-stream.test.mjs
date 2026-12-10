@@ -278,19 +278,52 @@ try {
     assert.equal(events.find(item => item.event === 'answer').data.delta, '今天没有到期任务。')
     assert.equal(store.events[0].feature, 'query')
     assert.match(provider.calls[0].request.messages[0].content, /用户本地日期：2026-12-09/)
-    assert.match(provider.calls[0].request.messages[0].content, /PLANFLOW_ACTION_/)
+    assert.match(provider.calls[0].request.messages[0].content, /本次请求已由服务端判定为普通问答或数据查询/)
+    assert.doesNotMatch(provider.calls[0].request.messages[0].content, /PLANFLOW_ACTION_/)
     assert.doesNotMatch(provider.calls[0].request.messages[0].content, /当前为只读模式/)
+    assert.equal(events[0].data.intent, 'query')
+  })
+
+  test('query intent never turns a model write-like reply into an operation', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'text', delta: '{"action":{"type":"checkin_task.create","changes":{"title":"洗澡"}}}' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, { question: '今天有什么任务', feature: 'auto' }, makeDeps(store, provider))
+    assert.equal(events[0].data.intent, 'query')
+    assert.equal(events.some(item => item.event === 'operation'), false)
+    assert.equal(events.at(-1).event, 'done')
+  })
+
+  test('operation intent asks for missing information without creating a candidate', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'text', delta: '{"action":null,"clarification":"请告诉我要创建在哪个项目。"}' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, { question: '帮我创建一个任务', feature: 'auto' }, makeDeps(store, provider))
+    assert.equal(events[0].data.intent, 'operation')
+    assert.equal(events.some(item => item.event === 'operation'), false)
+    assert.equal(events.find(item => item.event === 'answer').data.delta, '请告诉我要创建在哪个项目。')
+    assert.equal(events.at(-1).event, 'done')
+    assert.equal(store.events[0].feature, 'query')
   })
 
   test('auto mode emits a real action candidate and normalizes 12/15 with the trusted date', async () => {
     const store = new MockStore(await makeConfig())
     const provider = new MockProvider([])
-    provider.stream = async function* (request) {
-      const marker = /PLANFLOW_ACTION_[0-9a-f]+/.exec(request.messages[0].content)?.[0]
-      assert.ok(marker)
+    provider.stream = async function* () {
       yield {
         type: 'text',
-        delta: `${marker}\n{"type":"task.update","target":{"taskTitle":"新增手机电脑"},"changes":{"dueDate":"12/15"}}`,
+        delta: JSON.stringify({
+          action: {
+            type: 'task.update',
+            target: { taskTitle: '新增手机电脑' },
+            changes: { dueDate: '12/15' },
+          },
+          clarification: '',
+        }),
       }
       yield { type: 'finish', reason: 'stop' }
     }
@@ -312,9 +345,8 @@ try {
   test('auto mode reports a fake or invalid action instead of pretending a candidate exists', async () => {
     const store = new MockStore(await makeConfig())
     const provider = new MockProvider([])
-    provider.stream = async function* (request) {
-      const marker = /PLANFLOW_ACTION_[0-9a-f]+/.exec(request.messages[0].content)?.[0]
-      yield { type: 'text', delta: `${marker}\nnot-json` }
+    provider.stream = async function* () {
+      yield { type: 'text', delta: 'not-json' }
       yield { type: 'finish', reason: 'stop' }
     }
     const events = await collect(userId, {

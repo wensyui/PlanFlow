@@ -2365,7 +2365,7 @@ function App() {
     if (isAiWriteFailure(result)) return { ok: false, error: result.error, code: result.code }
     return { ok: true, cloud: result.value.cloud }
   }
-  function applyAiAction(candidate: AiActionCandidate): { ok: boolean; error?: string; code?: string; cloud?: 'local' | 'pending' } {
+  function applyAiAction(candidate: AiActionCandidate): { ok: boolean; error?: string; code?: string; cloud?: 'local' | 'pending'; resultId?: string } {
     if (!AI_WRITE_LAB_ENABLED) return { ok: false, error: 'AI 写操作未在当前环境启用' }
     const session = aiActionSessionRef.current
     if (!session) return { ok: false, error: '写操作会话不可用' }
@@ -2382,7 +2382,7 @@ function App() {
       },
     })
     if (isAiWriteFailure(result)) return { ok: false, error: result.error, code: result.code }
-    return { ok: true, cloud: result.value.cloud }
+    return { ok: true, cloud: result.value.cloud, resultId: result.value.resultId }
   }
   async function signIn(e: React.FormEvent) {
     e.preventDefault(); if (!supabase) return

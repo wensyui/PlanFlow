@@ -12,8 +12,8 @@ import {
 import { buildChatContext } from '../../../lib/ai/chatContext'
 import { streamAiChat } from '../../../lib/ai/chat/streamClient'
 import {
-  clearAiConversation, getAiConversation,
-  type AiChatMessageView,
+  clearAiConversation, getAiConversation, patchAiOperationState,
+  type AiChatMessageView, type AiChatOperationState,
 } from '../../../lib/ai/chat/conversationApi'
 import type { AiChatFeature, AiChatUsageView } from '../../../lib/ai/chat/protocol'
 import {
@@ -24,8 +24,10 @@ import {
 } from '../../../lib/ai/writeOperations'
 import {
   buildAiActionCandidate,
+  editAiActionCandidate,
   parseAiActionProposal,
   type AiActionCandidate,
+  type AiActionEditFields,
 } from '../../../lib/ai/actions'
 import { isAiWriteFailure } from '../../../lib/ai/writeProtocol'
 import { AiOperationPreview } from '../aiOperationPreview'
@@ -44,7 +46,7 @@ interface AiAssistantPageProps {
   onOpenAiSettings: () => void
   getAccessToken: () => Promise<string | null>
   onApplyWrite: (candidate: AiWriteCandidate) => { ok: boolean; error?: string; cloud?: 'local' | 'pending' }
-  onApplyAction: (candidate: AiActionCandidate) => { ok: boolean; error?: string; cloud?: 'local' | 'pending' }
+  onApplyAction: (candidate: AiActionCandidate) => { ok: boolean; error?: string; cloud?: 'local' | 'pending'; resultId?: string }
   activeProjectId?: string
 }
 
@@ -57,10 +59,17 @@ interface ChatMessage {
   content: string
   status: MessageStatus
   feature?: AiChatFeature
-  operation: { proposalId?: string; operation?: unknown } | null
+  operation: {
+    proposalId?: string
+    operation?: unknown
+    state?: AiChatOperationState
+    appliedAt?: string | null
+    resultId?: string | null
+  } | null
   usage: (AiChatUsageView & { usageRecorded?: boolean }) | null
   createdAt: string
   errorCode?: string | null
+  errorMessage?: string | null
   model?: string | null
   persisted?: boolean
 }
@@ -142,6 +151,42 @@ function buildOperation(
   return { kind: 'legacy', candidate: result.value }
 }
 
+function initialOperationStatus(state?: AiChatOperationState): AiActionPreviewStatus {
+  if (state === 'applied') return 'applied'
+  if (state === 'cancelled') return 'cancelled'
+  if (state === 'failed') return 'failed'
+  if (state === 'expired') return 'expired'
+  return 'preview'
+}
+
+function OperationStateNotice({
+  state,
+  operation,
+  operationId,
+  onReset,
+}: {
+  state: AiChatOperationState
+  operation: unknown
+  operationId?: string
+  onReset: () => void
+}) {
+  const label = state === 'applied' ? '已应用到本地' : state === 'cancelled' ? '已取消，不会写入任何数据。' : state === 'expired' ? '候选已过期' : '操作执行失败'
+  const type = operation && typeof operation === 'object' && !Array.isArray(operation)
+    ? String((operation as { type?: unknown }).type ?? '')
+    : ''
+  return <section className="panel ai-op-preview" data-ai-operation-state={state}>
+    <div className="ai-op-head">
+      <div>
+        <div className="eyebrow">OPERATION STATE</div>
+        <h3>{label}</h3>
+        <p className="ai-op-target">{type || '操作候选'}{operationId ? ` · ${operationId}` : ''}</p>
+      </div>
+      <span className={`ai-op-badge ${state === 'applied' ? 'ok' : state === 'cancelled' ? '' : 'danger'}`}>{label}</span>
+    </div>
+    <div className="ai-op-actions"><button type="button" className="secondary-btn small" onClick={onReset}>关闭</button></div>
+  </section>
+}
+
 function AssistantOperation({
   message,
   projects,
@@ -150,6 +195,7 @@ function AssistantOperation({
   writeEnabled,
   onApplyWrite,
   onApplyAction,
+  onPersistState,
   onNotify,
 }: {
   message: ChatMessage
@@ -159,9 +205,10 @@ function AssistantOperation({
   writeEnabled: boolean
   onApplyWrite: AiAssistantPageProps['onApplyWrite']
   onApplyAction: AiAssistantPageProps['onApplyAction']
+  onPersistState: (message: ChatMessage, state: AiChatOperationState, resultId?: string) => void
   onNotify: (message: string) => void
 }) {
-  const [status, setStatus] = useState<AiActionPreviewStatus>('preview')
+  const [status, setStatus] = useState<AiActionPreviewStatus>(() => initialOperationStatus(message.operation?.state))
   const [cloud, setCloud] = useState<'local' | 'pending' | undefined>(undefined)
   const [error, setError] = useState('')
   const [dismissed, setDismissed] = useState(false)
@@ -179,6 +226,15 @@ function AssistantOperation({
   }, [message.operation, message.createdAt, projects, today, activeProjectId])
 
   if (dismissed || built.kind === 'none') return null
+  const persistedState = message.operation?.state
+  if (persistedState && persistedState !== 'pending') {
+    return <OperationStateNotice
+      state={persistedState}
+      operation={message.operation?.operation}
+      operationId={message.operation?.proposalId}
+      onReset={() => setDismissed(true)}
+    />
+  }
   if (built.kind === 'error') {
     return <div className="ai-op-empty error" role="alert"><AlertTriangle size={14}/> {built.error}</div>
   }
@@ -186,23 +242,45 @@ function AssistantOperation({
     return <div className="ai-op-empty" role="status"><AlertTriangle size={14}/> 当前环境未启用写操作候选。</div>
   }
 
-  function confirm() {
+  function confirm(fields?: AiActionEditFields) {
     if (status === 'applying' || status === 'applied') return
     setStatus('applying')
     setError('')
-    let result: { ok: boolean; error?: string; cloud?: 'local' | 'pending' }
-    if (built.kind === 'action') result = onApplyAction(built.candidate)
-    else if (built.kind === 'legacy') result = onApplyWrite(built.candidate)
-    else return
+    let result: { ok: boolean; error?: string; cloud?: 'local' | 'pending'; resultId?: string }
+    if (built.kind === 'action') {
+      let candidate = built.candidate
+      if (fields && !candidate.candidate.type.endsWith('.delete')) {
+        const edited = editAiActionCandidate(candidate, fields, projects, {
+          permissions: new Set<AiWritePermission>(['plan:write']),
+          activeProjectId,
+          now: candidate.candidate.createdAt,
+          today,
+          operationId: candidate.candidate.operationId,
+        })
+        if (isAiWriteFailure(edited)) {
+          setStatus('failed')
+          setError(edited.error)
+          return
+        }
+        candidate = edited.value
+      }
+      result = onApplyAction(candidate)
+    } else if (built.kind === 'legacy') {
+      result = onApplyWrite(built.candidate)
+    } else {
+      return
+    }
     if (result.ok) {
       setStatus('applied')
       setCloud(result.cloud ?? 'local')
+      onPersistState(message, 'applied', result.resultId)
       onNotify(result.cloud === 'pending'
         ? '已应用到本地，云端同步状态见顶部同步指示'
         : '已应用到本地')
     } else {
       setStatus('failed')
       setError(result.error || '写操作应用失败')
+      onPersistState(message, 'failed')
     }
   }
 
@@ -213,7 +291,7 @@ function AssistantOperation({
       error={error}
       cloud={cloud}
       onConfirm={confirm}
-      onCancel={() => { setStatus('cancelled'); setError('') }}
+      onCancel={() => { setStatus('cancelled'); setError(''); onPersistState(message, 'cancelled') }}
       onReset={() => setDismissed(true)}
     />
   }
@@ -222,8 +300,8 @@ function AssistantOperation({
     status={status as AiWriteCandidateStatus}
     error={error}
     cloud={cloud}
-    onConfirm={confirm}
-    onCancel={() => { setStatus('cancelled'); setError('') }}
+    onConfirm={() => confirm()}
+    onCancel={() => { setStatus('cancelled'); setError(''); onPersistState(message, 'cancelled') }}
     onReset={() => setDismissed(true)}
   />
 }
@@ -425,6 +503,36 @@ export function AiAssistantPage({
     setMessages(prev => prev.map(message => message.id === id ? { ...message, ...patch } : message))
   }
 
+  function persistOperationState(
+    message: ChatMessage,
+    state: AiChatOperationState,
+    resultId?: string,
+  ) {
+    const proposalId = message.operation?.proposalId
+    const appliedAt = state === 'applied' ? new Date().toISOString() : message.operation?.appliedAt ?? null
+    if (!proposalId || !message.serverId) return
+    void (async () => {
+      try {
+        const token = await getAccessToken()
+        if (!token) return
+        await patchAiOperationState(token, message.serverId as string, proposalId, state, resultId)
+        setMessages(prev => prev.map(item => item.id === message.id && item.operation
+          ? {
+              ...item,
+              operation: {
+                ...item.operation,
+                state,
+                appliedAt,
+                ...(resultId ? { resultId } : {}),
+              },
+            }
+          : item))
+      } catch {
+        setSendError('操作已执行，但状态未能保存到会话；刷新后可能仍显示待确认。')
+      }
+    })()
+  }
+
   function handleStreamEvent(assistantId: string, event: { event: string; data: unknown }) {
     if (event.event === 'meta') {
       const data = event.data as { assistantMessageId?: string | null; requestId?: string; model?: string }
@@ -445,6 +553,7 @@ export function AiAssistantPage({
         operation: {
           ...(typeof data.proposalId === 'string' ? { proposalId: data.proposalId } : {}),
           operation: data.operation ?? null,
+          state: 'pending',
         },
       })
     } else if (event.event === 'usage') {
@@ -463,6 +572,7 @@ export function AiAssistantPage({
       patchAssistant(assistantId, {
         status: cancelled ? 'cancelled' : 'error',
         errorCode: code,
+        errorMessage: data.message || null,
       })
       if (!cancelled && data.message) setSendError(data.message)
     }
@@ -593,7 +703,7 @@ export function AiAssistantPage({
     : undefined
 
   if (!cloudSession || !userId) {
-    return <div className="ai-assistant-page" data-ai-assistant>
+    return <div className="ai-assistant-page ai-assistant-login-page" data-ai-assistant>
       <section className="panel ai-settings-login">
         <div className="ai-login-icon"><Lock size={18}/></div>
         <div><b>需要登录云端账号</b><small>AI 助手使用真实 Supabase 登录和已配置的 AI 服务；对话历史只保存在你自己的账号下。</small></div>
@@ -672,7 +782,9 @@ export function AiAssistantPage({
                       ? <span className="ai-assistant-generating"><Loader2 size={14} className="ai-spinner"/> 正在生成…</span>
                       : message.operation?.operation != null
                         ? <span className="muted-paragraph">已生成操作候选，请检查下方卡片并确认。</span>
-                        : <span className="muted-paragraph">没有文本回答。</span>}
+                        : message.status === 'error'
+                          ? <span className="muted-paragraph">{message.errorMessage || '生成失败，请稍后重试。'}</span>
+                          : <span className="muted-paragraph">没有文本回答。</span>}
                 {message.status === 'streaming' && message.content && <span className="ai-stream-cursor" aria-hidden="true"/>}
               </div>
               {message.role === 'assistant' && message.operation && <AssistantOperation
@@ -683,6 +795,7 @@ export function AiAssistantPage({
                 writeEnabled={writeEnabled}
                 onApplyWrite={onApplyWrite}
                 onApplyAction={onApplyAction}
+                onPersistState={persistOperationState}
                 onNotify={onNotify}
               />}
               {message.role === 'assistant' && <div className="ai-assistant-meta">
@@ -706,31 +819,31 @@ export function AiAssistantPage({
     <div className="ai-assistant-composer-wrap">
       {sendError && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{sendError}</span></div>}
       <form className="ai-assistant-composer" onSubmit={submit}>
-        <textarea
-          ref={composerRef}
-          value={input}
-          onChange={event => setInput(event.target.value)}
-          onCompositionStart={() => { composingRef.current = true }}
-          onCompositionEnd={() => { composingRef.current = false }}
-          onKeyDown={event => {
-            if (event.key === 'Enter' && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing) {
-              event.preventDefault()
-              void sendQuestion()
-            }
-          }}
-          maxLength={MAX_QUESTION_CHARS}
-          rows={1}
-          placeholder={sending
-            ? 'AI 正在生成，可点击停止…'
-            : '输入问题，或直接说：把「复习高数」的截止日期改到明天'}
-          disabled={sending}
-          aria-label="AI 助手输入框"
-        />
-        <div className="ai-assistant-composer-actions">
-          <small>{input.length}/{MAX_QUESTION_CHARS} · Enter 发送，Shift+Enter 换行</small>
+        <div className="ai-assistant-composer-row">
+          <textarea
+            ref={composerRef}
+            value={input}
+            onChange={event => setInput(event.target.value)}
+            onCompositionStart={() => { composingRef.current = true }}
+            onCompositionEnd={() => { composingRef.current = false }}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                void sendQuestion()
+              }
+            }}
+            maxLength={MAX_QUESTION_CHARS}
+            rows={1}
+            placeholder={sending ? '正在生成…' : '问任务、项目，或描述要改的内容'}
+            disabled={sending}
+            aria-label="AI 助手输入框"
+          />
           {sending
-            ? <button type="button" className="secondary-btn" onClick={stopGeneration}><Square size={14}/> 停止生成</button>
-            : <button type="submit" className="primary-btn" disabled={!input.trim() || !configId || serverChatEnabled === false}><Send size={15}/> 发送</button>}
+            ? <button type="button" className="secondary-btn" onClick={stopGeneration} aria-label="停止生成"><Square size={14}/></button>
+            : <button type="submit" className="primary-btn" disabled={!input.trim() || !configId || serverChatEnabled === false} aria-label="发送"><Send size={15}/></button>}
+        </div>
+        <div className="ai-assistant-composer-actions">
+          <small>{input.length}/{MAX_QUESTION_CHARS} · Enter 发送</small>
         </div>
       </form>
       <p className="ai-assistant-hint">对话会保存到当前账号；任务操作只生成候选，确认后仍走现有校验和 updateProjects。新建会话不会回滚已执行的操作。</p>

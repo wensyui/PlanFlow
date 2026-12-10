@@ -70,21 +70,25 @@ const AI_WRITE_SYSTEM_PROMPT = [
   '如果无法形成合法操作，输出 {"operation":null}。',
 ].join('\n')
 
-const AI_AUTO_SYSTEM_PROMPT = [
-  '本次请求由你自行判断意图，不需要用户切换模式：普通问题直接回答；查询数据时基于上下文回答；只有用户明确要求创建、修改或删除数据时，才生成一个操作候选。',
-  '操作候选只是候选，不会被执行；你不得声称已经创建、修改或删除成功。',
-  '需要生成操作时，只输出下面两行，不要输出解释、Markdown 代码块、前后缀或“已生成”之类的话：',
-  '第一行：{ACTION_MARKER}',
-  '第二行：{"type":"操作类型","target":{...},"changes":{...}}',
+const AI_AUTO_OPERATION_PROMPT = [
+  '本次请求已由服务端判定为业务操作。你不执行操作，只输出一个待用户确认的候选；不得声称已经创建、修改或删除成功。',
+  '只输出一个 JSON 对象，不要 Markdown、代码块或解释，结构必须是：',
+  '{"action":{"type":"操作类型","target":{...},"changes":{...}},"clarification":""}',
   '可用操作类型：task.create / task.update / task.delete / checkin_task.create / checkin_task.update / checkin_task.delete / project.create / project.update。',
   'target 可用字段：taskId、taskTitle、projectId、projectTitle、stageId、stageTitle、checkinTaskId、checkinTaskTitle；优先使用上下文中的 ID，没有 ID 时可用唯一标题。',
   'changes 可用字段：title、description、category、color、startDate、endDate、dueDate、priority、status。日期必须输出 YYYY-MM-DD，并根据上方“用户本地日期”换算“今天/明天/后天/本周/12月15日”等相对日期。',
   'task.create 必须有 title；task.update / task.delete 必须有 taskId 或 taskTitle；checkin_task.update / delete 必须有 checkinTaskId 或 checkinTaskTitle；project.update 必须有 projectId 或 projectTitle。',
   '常驻打卡只能使用 checkin_task.*，绝不能创建成普通任务。用户说“没有开始和截止日期”时省略 startDate/endDate，不要补默认日期。',
   '上下文数据中 tasks 是普通任务，checkins 是常驻打卡；两者的 ID 和标题不能混用。',
-  '删除操作要明确说明将删除的对象；删除常驻打卡会同时删除其全部打卡记录。',
-  '一次只能输出一个操作。日期、目标或字段不明确时，不要猜，直接用自然语言向用户追问，不要输出标记。',
-  '不需要操作时必须用自然语言回答，绝不能输出标记或 JSON。',
+  '删除常驻打卡会同时删除其全部打卡记录；删除操作必须明确目标。',
+  '如果目标、日期或字段不明确，必须输出 {"action":null,"clarification":"需要向用户补充的具体信息"}，不得猜测或擅自创建/修改。',
+  '一次只能输出一个操作；不需要操作时 action 必须为 null。',
+].join('\n')
+
+const AI_AUTO_READ_PROMPT = [
+  '本次请求已由服务端判定为普通问答或数据查询，不是业务操作。你不能生成写操作候选，也不能声称已经修改任何数据。',
+  '如果是数据查询，必须优先使用用户端快照中的真实查询结果回答，并说明数据来自快照、可能不完整或已过期；不得把当前时间、示例或猜测当成任务数据。',
+  '如果信息不足或无法确认，请明确说明，不要编造。',
 ].join('\n')
 
 export function buildAiWriteSystemPrompt(boundary?: ChatContextBoundary): string {
@@ -113,7 +117,7 @@ function buildAiAutoSystemPrompt(boundary?: ChatContextBoundary): string {
 export function buildAiChatSystemPromptFor(
   feature: 'query' | 'mutate' | 'auto',
   nonce?: string,
-  options: { timeContext?: string; actionMarker?: string } = {},
+  options: { timeContext?: string; intent?: 'chat' | 'query' | 'operation' } = {},
 ): string {
   const boundary = nonce ? contextBoundary(nonce) : undefined
   const base = feature === 'mutate'
@@ -123,8 +127,8 @@ export function buildAiChatSystemPromptFor(
       : buildAiChatSystemPrompt(boundary)
   const extra: string[] = []
   if (options.timeContext) extra.push(options.timeContext)
-  if (feature === 'auto' && options.actionMarker) {
-    extra.push(AI_AUTO_SYSTEM_PROMPT.split('{ACTION_MARKER}').join(options.actionMarker))
+  if (feature === 'auto') {
+    extra.push(options.intent === 'operation' ? AI_AUTO_OPERATION_PROMPT : AI_AUTO_READ_PROMPT)
   }
   return [base, ...extra].join('\n\n')
 }

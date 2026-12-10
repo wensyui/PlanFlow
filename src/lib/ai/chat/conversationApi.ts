@@ -5,6 +5,7 @@ import type {
 } from './protocol'
 
 export type AiChatMessageStatus = 'streaming' | 'complete' | 'interrupted' | 'cancelled' | 'error'
+export type AiChatOperationState = 'pending' | 'applied' | 'cancelled' | 'expired' | 'failed'
 
 export interface AiChatMessageView {
   id: string
@@ -12,7 +13,13 @@ export interface AiChatMessageView {
   status: AiChatMessageStatus
   feature: AiChatFeature
   content: string
-  operation: { proposalId?: string; operation?: unknown } | null
+  operation: {
+    proposalId?: string
+    operation?: unknown
+    state?: AiChatOperationState
+    appliedAt?: string | null
+    resultId?: string | null
+  } | null
   usage: (AiChatUsageView & { usageRecorded?: boolean }) | null
   model: string | null
   requestId: string | null
@@ -34,6 +41,27 @@ export interface AiChatConversationView {
 export interface ClearConversationResult {
   cleared: boolean
   generation: number | null
+}
+
+export interface AiOperationStateResult {
+  messageId: string
+  operationId: string
+  state: AiChatOperationState
+  appliedAt: string | null
+}
+
+export async function patchAiOperationState(
+  accessToken: string,
+  messageId: string,
+  operationId: string,
+  state: AiChatOperationState,
+  resultId?: string | null,
+  options: AiApiOptions = {},
+): Promise<AiOperationStateResult> {
+  return await aiRequestJson<AiOperationStateResult>('/conversation', accessToken, options, {
+    method: 'PATCH',
+    body: JSON.stringify({ messageId, operationId, state, ...(resultId ? { resultId } : {}) }),
+  })
 }
 
 export async function getAiConversation(

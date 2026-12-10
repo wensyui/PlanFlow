@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, Trash2 } from 'lucide-react'
-import type { AiActionCandidate } from '../../../lib/ai/actions'
+import type { AiActionCandidate, AiActionEditFields } from '../../../lib/ai/actions'
 
 export type AiActionPreviewStatus = 'preview' | 'applying' | 'applied' | 'failed' | 'cancelled' | 'expired'
 
@@ -103,9 +103,62 @@ interface AiActionPreviewProps {
   error?: string
   cloud?: 'local' | 'pending'
   now?: string
-  onConfirm: () => void
+  onConfirm: (fields?: AiActionEditFields) => void
   onCancel: () => void
   onReset: () => void
+}
+
+function draftOf(after: Record<string, unknown> | null): AiActionEditFields {
+  if (!after) return {}
+  const fields: AiActionEditFields = {}
+  for (const key of ['title', 'description', 'category', 'color', 'startDate', 'endDate', 'dueDate', 'priority', 'status'] as const) {
+    if (typeof after[key] === 'string') fields[key] = after[key] as string
+  }
+  return fields
+}
+
+const TASK_STATUSES = [
+  ['todo', '待开始'], ['doing', '进行中'], ['done', '已完成'], ['paused', '已暂停'],
+] as const
+const PROJECT_STATUSES = [
+  ['todo', '未开始'], ['active', '进行中'], ['paused', '已暂停'], ['done', '已完成'], ['archived', '已归档'],
+] as const
+
+function FieldEditor({
+  field,
+  value,
+  project,
+  disabled,
+  onChange,
+}: {
+  field: string
+  value: string
+  project: boolean
+  disabled: boolean
+  onChange: (value: string) => void
+}) {
+  if (field === 'priority') {
+    return <select value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}>
+      <option value="high">高</option>
+      <option value="medium">中</option>
+      <option value="low">低</option>
+    </select>
+  }
+  if (field === 'status') {
+    return <select value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}>
+      {(project ? PROJECT_STATUSES : TASK_STATUSES).map(([option, label]) => <option key={option} value={option}>{label}</option>)}
+    </select>
+  }
+  if (field === 'description') {
+    return <textarea rows={2} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}/>
+  }
+  if (field === 'color') {
+    return <input type="color" value={value || '#6d75df'} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}/>
+  }
+  if (field === 'startDate' || field === 'endDate' || field === 'dueDate') {
+    return <input type="date" value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}/>
+  }
+  return <input type="text" value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}/>
 }
 
 export function AiActionPreview({
@@ -120,11 +173,21 @@ export function AiActionPreview({
 }: AiActionPreviewProps) {
   const view = viewOf(candidate)
   const [deleteConfirmed, setDeleteConfirmed] = useState(false)
-  useEffect(() => { setDeleteConfirmed(false) }, [view.operationId])
+  const [draft, setDraft] = useState<AiActionEditFields>(() => draftOf(view.after))
+  useEffect(() => {
+    setDeleteConfirmed(false)
+    setDraft(draftOf(view.after))
+  }, [view.operationId])
 
   const expired = status === 'preview' && Date.parse(now ?? new Date().toISOString()) > Date.parse(view.expiresAt)
   const isDanger = view.type.endsWith('.delete') || view.type === 'delete_task'
+  const project = view.type.startsWith('project.')
+  const editable = status === 'preview' && !expired && Boolean(view.after) && !isDanger
   const confirmDisabled = status !== 'preview' || expired || (view.requiresSecondConfirm && !deleteConfirmed)
+
+  function setField(field: string, value: string) {
+    setDraft(current => ({ ...current, [field]: value }))
+  }
 
   return <section className="panel ai-op-preview" data-ai-action-preview>
     <div className="ai-op-head">
@@ -144,12 +207,19 @@ export function AiActionPreview({
       </div>
       {view.fields.map(field => {
         const before = view.before ? displayValue(field, view.before[field]) : '—'
-        const after = view.after ? displayValue(field, view.after[field]) : '—（删除）'
-        const changed = Boolean(view.after) && Boolean(view.before) && before !== after
+        const current = draft[field as keyof AiActionEditFields] ?? ''
+        const after = view.after
+          ? (editable ? current : displayValue(field, view.after[field]))
+          : '—（删除）'
+        const changed = Boolean(view.after) && Boolean(view.before) && before !== (editable ? current || '未设置' : after)
         return <div key={field} className={`ai-op-row ${changed ? 'changed' : ''}`} role="row">
           <span role="cell">{FIELD_LABEL[field] ?? field}</span>
           <span role="cell">{before}</span>
-          <span role="cell">{after}</span>
+          <span role="cell" className={editable ? 'ai-op-edit-cell' : ''}>
+            {editable
+              ? <FieldEditor field={field} value={current} project={project} disabled={status !== 'preview'} onChange={value => setField(field, value)}/>
+              : after}
+          </span>
         </div>
       })}
     </div>
@@ -182,7 +252,7 @@ export function AiActionPreview({
       {(status === 'applied' || status === 'cancelled' || expired) && <button type="button" className="secondary-btn small" onClick={onReset}>关闭候选</button>}
       {status === 'failed' && <>
         <button type="button" className="secondary-btn small" onClick={onCancel}>取消</button>
-        <button type="button" className="primary-btn small" onClick={onConfirm}>重试</button>
+        <button type="button" className="primary-btn small" onClick={() => onConfirm()}>重试</button>
       </>}
       {status === 'preview' && !expired && <>
         <button type="button" className="secondary-btn small" onClick={onCancel}>取消</button>
@@ -190,7 +260,7 @@ export function AiActionPreview({
           type="button"
           className={isDanger ? 'danger-btn small' : 'primary-btn small'}
           disabled={confirmDisabled}
-          onClick={onConfirm}
+          onClick={() => onConfirm(editable ? draft : undefined)}
         >
           {isDanger ? <Trash2 size={14}/> : null} {isDanger ? '确认删除' : '确认应用'}
         </button>

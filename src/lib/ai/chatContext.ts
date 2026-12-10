@@ -2,6 +2,7 @@ import type { Project } from '../../types'
 import { dateFromDayNumber, dateToDayNumber, isDateString, localDateString } from '../../date'
 import { periodFor, shiftAnchor } from '../statsPeriod'
 import { createCommandContext, executeCommand } from './commands'
+import { classifyAiIntent, type AiChatIntent } from './intent'
 import {
   AI_CHAT_CLIENT_CONTEXT_MAX_BYTES,
   AI_CHAT_CONTEXT_VERSION,
@@ -205,6 +206,7 @@ function commandParams(
 }
 
 export interface BuildChatContextOptions {
+  intent?: AiChatIntent
   today?: string
   now?: string
   /** Test hook; clamped to the client budget. */
@@ -235,7 +237,21 @@ export function buildChatContext(
   const generatedAt = options.now && !Number.isNaN(Date.parse(options.now))
     ? options.now
     : new Date().toISOString()
-  const selected = selectContextCommands(text)
+  const intent = options.intent ?? classifyAiIntent(text)
+  if (intent === 'chat') {
+    return { context: null, commands: [], truncated: false, bytes: 0 }
+  }
+  const scored = selectContextCommands(text)
+  const forced: AiChatContextSource[] = [
+    'query_action_targets',
+    ...(/(打卡|签到|常驻)/.test(text) ? ['query_checkin' as const] : []),
+  ]
+  const selected: AiChatContextSource[] = intent === 'operation'
+    ? [
+        ...forced,
+        ...scored.filter(source => source !== 'query_action_targets' && source !== 'query_checkin'),
+      ].filter((source, index, list) => list.indexOf(source) === index).slice(0, MAX_SELECTED_COMMANDS)
+    : scored.filter(source => source !== 'query_action_targets')
   if (selected.length === 0) {
     return { context: null, commands: [], truncated: false, bytes: 0 }
   }

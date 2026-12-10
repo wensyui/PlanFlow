@@ -78,7 +78,9 @@ try {
       return new Response(JSON.stringify([conversationRow]), { status: 200 })
     }
     if (text.includes('/rest/v1/ai_chat_messages')) {
-      return new Response(JSON.stringify(messageRows), { status: 200 })
+      const id = /[?&]id=eq\.([^&]+)/.exec(text)?.[1]
+      const rows = id ? messageRows.filter(row => row.id === decodeURIComponent(id)) : messageRows
+      return new Response(JSON.stringify(rows), { status: 200 })
     }
     throw new Error(`unexpected fetch: ${url}`)
   }
@@ -121,6 +123,44 @@ try {
     assert.ok(rpc)
     assert.equal(rpc.method, 'POST')
     assert.deepEqual(JSON.parse(rpc.body), { p_user_id: userId })
+  })
+
+  test('PATCH persists an operation state only for the owning assistant message', async () => {
+    messageRows.push({
+      id: 'a1', conversation_id: 'conv-1', user_id: userId, seq: 2, generation: 1,
+      role: 'assistant', status: 'complete', feature: 'query', content: '', operation: { proposalId: 'op-1', operation: { type: 'task.update' } },
+      usage: null, model: 'mock-model', request_id: 'r1', client_message_id: null,
+      reply_to_message_id: 'm1', finish_reason: 'stop', error_code: null,
+      created_at: '2026-12-09T09:00:00.000Z', updated_at: '2026-12-09T09:00:00.000Z',
+    })
+    try {
+      const body = JSON.stringify({ messageId: 'a1', operationId: 'op-1', state: 'applied', resultId: 'task-1' })
+      const requestWithBody = new Request('https://planflow.test/api/ai/conversation', {
+        method: 'PATCH',
+        headers: { authorization: 'Bearer good-token', 'content-type': 'application/json' },
+        body,
+      })
+      let response
+      try {
+        response = await handleConversation({ request: requestWithBody, env })
+      } catch (error) {
+        const { errorResponse } = require(path.join(outDir, 'functions', '_lib', 'http.js'))
+        response = errorResponse(error)
+      }
+      assert.equal(response.status, 200)
+      const result = await response.json()
+      assert.equal(result.messageId, 'a1')
+      assert.equal(result.operationId, 'op-1')
+      assert.equal(result.state, 'applied')
+      const patch = calls.find(item => item.method === 'PATCH' && item.url.includes('/ai_chat_messages'))
+      assert.ok(patch)
+      const patchBody = JSON.parse(patch.body)
+      assert.equal(patchBody.operation.state, 'applied')
+      assert.equal(patchBody.operation.proposalId, 'op-1')
+      assert.equal(patchBody.operation.resultId, 'task-1')
+    } finally {
+      messageRows.pop()
+    }
   })
 
   test('chat disabled is rejected before any conversation access', async () => {

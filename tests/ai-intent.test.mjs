@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const outDir = mkdtempSync(path.join(root, 'node_modules', '.tmp', 'planflow-ai-intent-'))
+
+try {
+  const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc')
+  execFileSync(process.execPath, [
+    tsc,
+    path.join(root, 'src', 'lib', 'ai', 'intent.ts'),
+    '--outDir', outDir,
+    '--rootDir', root,
+    '--module', 'commonjs',
+    '--moduleResolution', 'node',
+    '--target', 'es2022',
+    '--skipLibCheck',
+  ], { cwd: root, stdio: 'inherit' })
+
+  const require = createRequire(import.meta.url)
+  const { classifyAiIntent } = require(path.join(outDir, 'src', 'lib', 'ai', 'intent.js'))
+
+  const cases = [
+    ['今天有什么任务', 'query'],
+    ['今天有哪些任务', 'query'],
+    ['明天有哪些任务', 'query'],
+    ['帮我看看项目进度', 'query'],
+    ['我有哪些打卡', 'query'],
+    ['创建一个常驻打卡，名为洗澡，没有开始和截止日期', 'operation'],
+    ['帮我创建一个任务', 'operation'],
+    ['可以帮我创建一个任务吗', 'operation'],
+    ['把新增手机电脑的截止日期改为12/15', 'operation'],
+    ['修改任务截止日期', 'operation'],
+    ['删除常驻打卡洗澡', 'operation'],
+    ['如何创建一个任务', 'chat'],
+    ['怎么把任务删除', 'chat'],
+    ['你好', 'chat'],
+    ['介绍一下这个项目', 'chat'],
+  ]
+  for (const [question, expected] of cases) {
+    assert.equal(classifyAiIntent(question), expected, question)
+  }
+  console.log(`PASS ${cases.length} intent routing cases`)
+  console.log('ALL AI INTENT TESTS PASSED')
+} finally {
+  rmSync(outDir, { recursive: true, force: true })
+}

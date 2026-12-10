@@ -1,0 +1,46 @@
+/**
+ * Deterministic intent routing shared by the client context builder and the
+ * Chat Gateway. The model never decides whether a request is an operation;
+ * it only fills the structured result for an explicitly routed operation.
+ */
+export type AiChatIntent = 'chat' | 'query' | 'operation'
+
+const EXPLANATION_PREFIX = /^(如何|怎么|怎样|为什么|为何|介绍|解释|说明|帮我看看怎么|如何把)/
+const OPERATION_LEAD = /^(请|麻烦|帮我|给我|替我|把|将|创建|新建|新增|添加|增加|修改|更新|编辑|调整|删除|删掉|移除|重命名|标记|设置|改到|改为|改成)/
+const OPERATION_VERB = /(创建|新建|新增|添加|增加|建一个|建个|加一个|加个|修改|更新|编辑|调整|删除|删掉|移除|重命名|标记为|设置为|改到|改为|改成)/
+const OPERATION_TARGET = /(任务|项目|阶段|子任务|打卡|常驻|截止日期|开始日期|结束日期|标题|描述|优先级|状态|分类)/
+const QUERY_WORD = /(有哪些|有什么|哪些|任务列表|待办|清单|项目列表|什么|多少|几个|查询|查一下|查查|看看|看一下|看下|进度|情况|完成率|统计|逾期|提醒|今天|今日|明天|后天|本周|这周|下周|本月|这个月|上个月|打卡情况|任务状态)/
+const QUESTION_TAIL = /(吗|呢|怎么样|如何|怎么|为什么|多少|哪些|什么)[？?]?$/
+
+function normalize(question: unknown): string {
+  return typeof question === 'string' ? question.trim() : ''
+}
+
+/**
+ * Operation requires an explicit imperative verb plus a business target.
+ * Query words win over weak operation words, but an explicit "把…改成…" or
+ * "创建一个…" remains an operation. Explanation questions stay chat.
+ */
+export function classifyAiIntent(question: unknown): AiChatIntent {
+  const text = normalize(question)
+  if (!text) return 'chat'
+  if (EXPLANATION_PREFIX.test(text)) return 'chat'
+  if (/(怎么|如何|怎样|为什么|为何)/.test(text) && /(创建|新建|修改|删除|删掉|设置|改成|改为|改到)/.test(text)) {
+    return 'chat'
+  }
+
+  const hasOperationVerb = OPERATION_VERB.test(text)
+  const hasTarget = OPERATION_TARGET.test(text)
+  const hasQueryWord = QUERY_WORD.test(text)
+  const startsWithOperation = OPERATION_LEAD.test(text)
+  const changePattern = /(把|将)[\s\S]{1,80}(改|修改|更新|调整|设置|标记|移动|删除|删掉|移除|重命名)/
+  const explicitCreate = /(创建|新建|新增|添加|增加|建一个|建个|加一个|加个)[\s\S]{0,40}(任务|项目|阶段|子任务|打卡|常驻)/
+
+  if (changePattern.test(text)) return 'operation'
+  if (explicitCreate.test(text)) return 'operation'
+  if (hasOperationVerb && hasTarget && (startsWithOperation || !hasQueryWord)) return 'operation'
+  if (hasOperationVerb && hasTarget && startsWithOperation) return 'operation'
+
+  if (hasQueryWord || QUESTION_TAIL.test(text)) return 'query'
+  return 'chat'
+}

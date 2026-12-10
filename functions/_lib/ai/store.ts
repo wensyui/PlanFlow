@@ -566,6 +566,35 @@ export class AiAdminStore {
     return rows[0] ?? null
   }
 
+  async getChatMessage(userId: string, messageId: string): Promise<AiChatMessageRow | null> {
+    const rows = await this.requestJson<AiChatMessageRow[]>(
+      `ai_chat_messages?user_id=eq.${encodeURIComponent(userId)}`
+      + `&id=eq.${encodeURIComponent(messageId)}`
+      + '&select=*&limit=1',
+    )
+    return rows[0] ?? null
+  }
+
+  async updateChatOperation(
+    userId: string,
+    messageId: string,
+    operation: unknown,
+  ): Promise<boolean> {
+    const response = await this.request(
+      `ai_chat_messages?user_id=eq.${encodeURIComponent(userId)}`
+      + `&id=eq.${encodeURIComponent(messageId)}`
+      + '&role=eq.assistant',
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ operation, updated_at: new Date().toISOString() }),
+      },
+    )
+    if (!response.ok) throw new HttpError(response.status, 'ai_chat_message_failed', 'AI 操作状态更新失败')
+    const rows = await response.json() as AiChatMessageRow[]
+    return rows.length > 0
+  }
+
   async insertChatUserMessage(
     input: AiChatUserMessageInsert,
   ): Promise<{ message: AiChatMessageRow; duplicate: boolean }> {

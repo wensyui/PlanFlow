@@ -22,6 +22,7 @@ import {
 } from './chatService'
 import { resolveAiTimeContext } from './timeContext'
 import { parseAiActionProposal, type AiActionProposal } from '../../../src/lib/ai/actions/protocol'
+import { classifyAiIntent, type AiChatIntent } from '../../../src/lib/ai/intent'
 import { HttpError } from '../http'
 import { AiCryptoError, type AiKeyring } from './crypto'
 import { resolveAiProvider } from './providers/registry'
@@ -249,6 +250,32 @@ function errorEvent(failure: HttpError, partial: boolean): AiChatStreamEvent {
     event: 'error',
     data: { code: failure.code, message: failure.message, retryable, partial },
   }
+}
+
+/** Strict schema for operation-intent output; never trusts free-form text. */
+function parseOperationIntentOutput(
+  text: string,
+  today: string,
+): { ok: true; action: AiActionProposal | null; clarification: string } | { ok: false; error: string } {
+  let value: unknown
+  try {
+    value = JSON.parse(stripJsonFence(text))
+  } catch {
+    return { ok: false, error: 'AI 返回的操作不是有效 JSON' }
+  }
+  if (!isPlainObject(value)) return { ok: false, error: 'AI 返回的操作结构无效' }
+  for (const key of Object.keys(value)) {
+    if (key !== 'action' && key !== 'clarification') return { ok: false, error: `AI 返回了不允许的字段：${key.slice(0, 30)}` }
+  }
+  const clarification = typeof value.clarification === 'string' ? value.clarification.trim() : ''
+  if (clarification.length > 1_000) return { ok: false, error: 'AI 返回的追问过长' }
+  if (value.action === null || value.action === undefined) {
+    if (!clarification) return { ok: false, error: 'AI 未说明需要补充的信息' }
+    return { ok: true, action: null, clarification }
+  }
+  const parsed = parseAiActionProposal(value.action, { today })
+  if ('error' in parsed) return { ok: false, error: parsed.error }
+  return { ok: true, action: parsed.value, clarification }
 }
 
 interface UsageBaseInput {
@@ -527,6 +554,16 @@ export async function* runAiChatStream(
   const effectiveFeature: 'query' | 'mutate' | 'auto' = values.feature === 'auto'
     ? (deps.writeEnabled === true ? 'auto' : 'query')
     : values.feature
+  const requestedIntent: AiChatIntent = values.feature === 'mutate'
+    ? 'operation'
+    : values.feature === 'auto'
+      ? classifyAiIntent(values.question)
+      : 'query'
+  const effectiveIntent: AiChatIntent = effectiveFeature === 'auto'
+    ? requestedIntent
+    : values.feature === 'mutate'
+      ? 'operation'
+      : 'query'
   const storedFeature: 'query' | 'mutate' = effectiveFeature === 'mutate' ? 'mutate' : 'query'
   const config = await resolveConfig(userId, values.providerConfigId, deps.store)
   if (!config.enabled) throw new HttpError(409, 'ai_config_disabled', 'AI 服务已停用')
@@ -616,14 +653,11 @@ export async function* runAiChatStream(
   }
 
   const contextNonce = values.context ? crypto.randomUUID().replace(/-/g, '') : null
-  const actionMarker = effectiveFeature === 'auto'
-    ? `PLANFLOW_ACTION_${crypto.randomUUID().replace(/-/g, '')}`
-    : null
   const messages: AIMessage[] = [{
     role: 'system',
     content: buildAiChatSystemPromptFor(effectiveFeature, contextNonce ?? undefined, {
       timeContext: timeContext.text,
-      actionMarker: actionMarker ?? undefined,
+      intent: effectiveIntent,
     }),
   }]
   if (values.context && contextNonce) {
@@ -644,6 +678,7 @@ export async function* runAiChatStream(
       requestId,
       model,
       feature: storedFeature,
+      intent: effectiveIntent,
       replayed: false,
     },
   }
@@ -651,16 +686,15 @@ export async function* runAiChatStream(
 
   const startedAt = Date.now()
   let answer = ''
-  let actionText = ''
-  let autoBuffer = ''
-  let autoPhase: 'pending' | 'answer' | 'action' = 'pending'
   let finishReason: 'stop' | 'length' | 'content_filter' | 'unknown' = 'unknown'
   let usage = emptyUsage()
+  const bufferResponse = effectiveFeature === 'mutate'
+    || (effectiveFeature === 'auto' && effectiveIntent === 'operation')
 
   try {
     const request = {
       messages,
-      responseFormat: effectiveFeature === 'mutate' ? 'json' as const : 'text' as const,
+      responseFormat: bufferResponse ? 'json' as const : 'text' as const,
       maxOutputTokens: values.maxOutputTokens,
       temperature: values.temperature,
       signal: deps.signal,
@@ -668,32 +702,9 @@ export async function* runAiChatStream(
     for await (const chunk of provider.stream(request, connection)) {
       if (chunk.type === 'text') {
         const delta = chunk.delta
-        if (effectiveFeature === 'query') {
-          answer += delta
-          if (delta) yield { event: 'answer', data: { delta } }
-        } else if (effectiveFeature === 'mutate') {
-          answer += delta
-        } else if (autoPhase === 'action') {
-          actionText += delta
-        } else if (autoPhase === 'answer') {
-          answer += delta
-          if (delta) yield { event: 'answer', data: { delta } }
-        } else {
-          autoBuffer += delta
-          const trimmed = autoBuffer.trimStart()
-          if (trimmed.startsWith(actionMarker ?? '')) {
-            autoPhase = 'action'
-            actionText = trimmed.slice((actionMarker ?? '').length)
-            autoBuffer = ''
-          } else if (trimmed.length >= (actionMarker ?? '').length
-            || (trimmed.length > 0 && !(actionMarker ?? '').startsWith(trimmed))) {
-            // The first meaningful text is not the action marker, so this is
-            // a normal answer. Stream it now rather than buffering the whole reply.
-            autoPhase = 'answer'
-            answer = autoBuffer
-            autoBuffer = ''
-            if (answer) yield { event: 'answer', data: { delta: answer } }
-          }
+        answer += delta
+        if (!bufferResponse && delta) {
+          yield { event: 'answer', data: { delta } }
         }
       } else if (chunk.type === 'usage') {
         usage = chunk.usage
@@ -702,18 +713,6 @@ export async function* runAiChatStream(
       }
       // reasoning chunks are intentionally not forwarded: PlanFlow does not
       // expose raw model reasoning to the client.
-    }
-    if (effectiveFeature === 'auto' && autoPhase === 'pending') {
-      const trimmed = autoBuffer.trimStart()
-      if (actionMarker && trimmed.startsWith(actionMarker)) {
-        autoPhase = 'action'
-        actionText = trimmed.slice(actionMarker.length)
-      } else {
-        autoPhase = 'answer'
-        answer = autoBuffer
-        if (answer) yield { event: 'answer', data: { delta: answer } }
-      }
-      autoBuffer = ''
     }
   } catch (error) {
     const failure = providerFailure(error)
@@ -729,7 +728,7 @@ export async function* runAiChatStream(
     }, failure)
     await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
       status: failure.code === 'provider_aborted' ? 'cancelled' : 'error',
-      content: effectiveFeature === 'mutate' ? '' : answer,
+      content: effectiveFeature === 'mutate' || (effectiveFeature === 'auto' && effectiveIntent === 'operation') ? '' : answer,
       operation: null,
       usage: null,
       finish_reason: null,
@@ -745,25 +744,21 @@ export async function* runAiChatStream(
   let invalidOutput = false
   let invalidOutputMessage = 'AI 未返回有效的结构化操作'
   let proposal: { proposalId: string; operation: unknown } | null = null
+  let clarificationAnswer = ''
 
-  if (effectiveFeature === 'auto' && autoPhase === 'action') {
-    actualFeature = 'mutate'
-    let actionValue: unknown = undefined
-    try {
-      actionValue = JSON.parse(stripJsonFence(actionText))
-    } catch {
+  if (effectiveFeature === 'auto' && effectiveIntent === 'operation') {
+    const parsed = parseOperationIntentOutput(answer, timeContext.today)
+    if (!parsed.ok) {
       invalidOutput = true
-      invalidOutputMessage = 'AI 返回的操作不是有效 JSON'
-    }
-    const parsed = invalidOutput
-      ? { ok: false as const, error: invalidOutputMessage }
-      : parseAiActionProposal(actionValue, { today: timeContext.today })
-    if (parsed.ok) {
-      proposal = { proposalId: crypto.randomUUID(), operation: parsed.value }
+      invalidOutputMessage = `AI 返回的操作无效：${(parsed as { error?: string }).error || '参数无效'}`
+      actualFeature = 'mutate'
+    } else if (parsed.action) {
+      actualFeature = 'mutate'
+      proposal = { proposalId: crypto.randomUUID(), operation: parsed.action }
     } else {
-      invalidOutput = true
-      const failure = parsed as { error?: string }
-      invalidOutputMessage = `AI 返回的操作无效：${failure.error || '参数无效'}`
+      actualFeature = 'query'
+      clarificationAnswer = parsed.clarification
+      answer = parsed.clarification
     }
   } else if (effectiveFeature === 'mutate') {
     const mutation = parseMutationOutput(answer)
@@ -772,7 +767,7 @@ export async function* runAiChatStream(
     } else if (mutation.operation) {
       proposal = { proposalId: crypto.randomUUID(), operation: mutation.operation }
     }
-  } else if (effectiveFeature === 'auto' && !answer.trim()) {
+  } else if (!answer.trim()) {
     invalidOutput = true
     invalidOutputMessage = 'AI 未返回回答，请稍后重试'
   }
@@ -794,6 +789,9 @@ export async function* runAiChatStream(
     feature: actualFeature,
   }, usage, pricing, invalidOutput)
 
+  if (clarificationAnswer) {
+    yield { event: 'answer', data: { delta: clarificationAnswer } }
+  }
   if (proposal) {
     yield { event: 'operation', data: proposal }
   }

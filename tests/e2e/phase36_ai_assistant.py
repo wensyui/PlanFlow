@@ -92,6 +92,30 @@ def install_ai_routes(context, state):
                 "messages": state.get("messages", []),
             })
             return
+        if path == "/api/ai/conversation" and request.method == "PATCH":
+            body = json.loads(request.post_data or "{}")
+            message = next((item for item in state.get("messages", []) if item.get("id") == body.get("messageId")), None)
+            if not message or not isinstance(message.get("operation"), dict):
+                json_route(route, {"error": "AI 消息不存在", "code": "ai_message_not_found"}, 404)
+                return
+            operation = message["operation"]
+            if operation.get("proposalId") != body.get("operationId"):
+                json_route(route, {"error": "操作候选不匹配", "code": "ai_operation_mismatch"}, 409)
+                return
+            if operation.get("state") == "applied" and body.get("state") != "applied":
+                json_route(route, {"error": "该操作已应用", "code": "ai_operation_final"}, 409)
+                return
+            operation["state"] = body.get("state")
+            if body.get("resultId"):
+                operation["resultId"] = body["resultId"]
+            if body.get("state") == "applied":
+                operation["appliedAt"] = "2026-12-09T10:01:00Z"
+            state["operation_patches"] = state.get("operation_patches", 0) + 1
+            json_route(route, {
+                "messageId": body.get("messageId"), "operationId": body.get("operationId"),
+                "state": body.get("state"), "appliedAt": operation.get("appliedAt"),
+            })
+            return
         if path == "/api/ai/conversation" and request.method == "DELETE":
             state["messages"] = []
             state["generation"] = state.get("generation", 1) + 1
@@ -209,6 +233,24 @@ def wait_chat_requests(state, count, timeout=10.0):
     raise AssertionError(f"chat request did not arrive: {len(state['chat_requests'])} < {count}")
 
 
+def last_operation_message(state):
+    for message in reversed(state.get("messages", [])):
+        operation = message.get("operation")
+        if isinstance(operation, dict) and operation.get("proposalId"):
+            return message
+    return None
+
+
+def wait_operation_state(state, expected, timeout=10.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        message = last_operation_message(state)
+        if message and (message.get("operation") or {}).get("state") == expected:
+            return message
+        time.sleep(0.15)
+    raise AssertionError(f"operation state did not become {expected}")
+
+
 def has_task(title):
     return lambda projects: any(
         task.get("title") == title
@@ -264,20 +306,21 @@ def run_desktop(browser, url, state):
         assert thread.locator("script").count() == 0, "raw script rendered"
         assert thread.locator('a[href^="javascript"]').count() == 0, "javascript link rendered"
 
-        page.locator(".ai-assistant-composer textarea").fill("查询今天任务")
+        page.locator(".ai-assistant-composer textarea").fill("今天有什么任务")
         page.locator(".ai-assistant-composer button[type=submit]").click()
         page.wait_for_selector("text=这是", timeout=15000)
         page.wait_for_selector(".ai-assistant-message.assistant .ai-md-table", timeout=10000)
         assert page.locator(".ai-op-preview").count() == 0, "normal chat must not render an operation card"
         request = state["chat_requests"][-1]
         assert request["feature"] == "auto", request
-        assert request["question"] == "查询今天任务", request
+        assert request["question"] == "今天有什么任务", request
         assert request.get("timeZone"), request
         assert "messages" not in request, "formal assistant must not send client history"
         assert re.match(r"^[0-9a-f-]{36}$", request["clientMessageId"], re.I), request
         context_sources = [block.get("source") for block in (request.get("context") or {}).get("commands", [])]
         assert "query_tasks" in context_sources, context_sources
-        assert page.locator(".ai-assistant-message.user").last.inner_text().find("查询今天任务") >= 0
+        assert "query_action_targets" not in context_sources, context_sources
+        assert page.locator(".ai-assistant-message.user").last.inner_text().find("今天有什么任务") >= 0
 
         request_count = len(state["chat_requests"])
         page.locator(".ai-assistant-composer textarea").fill("明天有哪些任务")
@@ -293,7 +336,7 @@ def run_desktop(browser, url, state):
         page_overflow = page.evaluate("() => document.documentElement.scrollHeight - window.innerHeight")
         assert page_overflow <= 1, f"desktop page should not scroll vertically: {page_overflow}"
 
-        page.reload()
+        page.reload(wait_until="domcontentloaded")
         wait_app(page)
         page.wait_for_selector(".ai-assistant-page", timeout=15000)
         page.wait_for_selector("text=这是", timeout=15000)
@@ -329,9 +372,10 @@ def run_desktop(browser, url, state):
         preview_text = page.locator(".ai-op-preview").last.inner_text()
         assert "修改任务" in preview_text, preview_text
         assert TASK_TITLE in preview_text, preview_text
-        assert "2026-12-15" in preview_text, preview_text
+        assert page.locator('.ai-op-preview').last.locator('input[aria-label="截止日期"]').input_value() == "2026-12-15"
         page.locator(".ai-op-preview").last.get_by_role("button", name="取消").click()
         page.wait_for_selector("text=已取消，不会写入任何数据。", timeout=8000)
+        wait_operation_state(state, "cancelled")
         assert task_due_date(TASK_TITLE)(STATE["data"].get("ai-user") or []) == "2026-12-11"
 
         state["operation"] = {
@@ -341,9 +385,11 @@ def run_desktop(browser, url, state):
         page.locator(".ai-assistant-composer textarea").fill("确认把截止日期改到12/15")
         page.get_by_role("button", name="发送").click()
         page.wait_for_selector(".ai-op-preview", timeout=15000)
+        page.locator(".ai-op-preview").last.locator('input[aria-label="截止日期"]').fill("2026-12-20")
         page.locator(".ai-op-preview").last.get_by_role("button", name="确认应用").click()
-        page.locator(".ai-op-preview").last.get_by_text("已应用到本地").wait_for(timeout=10000)
-        assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == "2026-12-15"), "confirmed due date did not persist"
+        page.locator(".ai-op-preview").last.get_by_text("已应用到本地").first.wait_for(timeout=10000)
+        wait_operation_state(state, "applied")
+        assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == "2026-12-20"), "edited due date did not persist"
 
         state["operation"] = {
             "type": "task.create", "target": {"projectTitle": "测试项目"},
@@ -352,10 +398,17 @@ def run_desktop(browser, url, state):
         page.locator(".ai-assistant-composer textarea").fill("创建一个高优先级任务")
         page.get_by_role("button", name="发送").click()
         page.wait_for_selector(".ai-op-preview", timeout=15000)
-        assert page.locator(".ai-op-preview").last.inner_text().find(NEW_TITLE) >= 0
+        assert page.locator('.ai-op-preview').last.locator('input[aria-label="标题"]').input_value() == NEW_TITLE
         page.locator(".ai-op-preview").last.get_by_role("button", name="确认应用").click()
-        page.locator(".ai-op-preview").last.get_by_text("已应用到本地").wait_for(timeout=10000)
+        page.locator(".ai-op-preview").last.get_by_text("已应用到本地").first.wait_for(timeout=10000)
+        wait_operation_state(state, "applied")
         assert wait_cloud(has_task(NEW_TITLE)), "confirmed task did not reach updateProjects"
+
+        page.reload(wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector(".ai-assistant-page", timeout=15000)
+        page.wait_for_selector('[data-ai-operation-state="applied"]', timeout=15000)
+        assert page.locator('[data-ai-operation-state="applied"]').count() >= 1
 
         state["operation"] = {
             "type": "checkin_task.create",
@@ -366,10 +419,12 @@ def run_desktop(browser, url, state):
         page.wait_for_selector(".ai-op-preview", timeout=15000)
         checkin_preview = page.locator(".ai-op-preview").last.inner_text()
         assert "创建常驻打卡" in checkin_preview, checkin_preview
-        assert "洗澡" in checkin_preview, checkin_preview
-        assert "未设置" in checkin_preview, checkin_preview
+        assert page.locator('.ai-op-preview').last.locator('input[aria-label="标题"]').input_value() == "洗澡"
+        assert page.locator('.ai-op-preview').last.locator('input[aria-label="开始日期"]').input_value() == ""
+        assert page.locator('.ai-op-preview').last.locator('input[aria-label="结束日期"]').input_value() == ""
         page.locator(".ai-op-preview").last.get_by_role("button", name="确认应用").click()
-        page.locator(".ai-op-preview").last.get_by_text("已应用到本地").wait_for(timeout=10000)
+        page.locator(".ai-op-preview").last.get_by_text("已应用到本地").first.wait_for(timeout=10000)
+        wait_operation_state(state, "applied")
         assert wait_cloud(has_checkin("洗澡")), "confirmed check-in did not reach updateProjects"
         checkin = find_checkin("洗澡")(STATE["data"].get("ai-user") or [])
         assert checkin and checkin.get("startDate") == "" and checkin.get("endDate") == "", checkin
@@ -387,6 +442,7 @@ def run_desktop(browser, url, state):
         assert "0 条" in delete_preview, delete_preview
         page.locator(".ai-op-preview").last.get_by_role("button", name="取消").click()
         page.wait_for_selector("text=已取消，不会写入任何数据。", timeout=8000)
+        wait_operation_state(state, "cancelled")
         assert has_checkin("洗澡")(STATE["data"].get("ai-user") or []), "cancelled delete must keep the check-in"
 
         state["operation"] = None
@@ -397,7 +453,7 @@ def run_desktop(browser, url, state):
         assert page.locator(".ai-assistant-message.assistant").last.locator(".ai-op-preview").count() == 0, "invalid action must not render a candidate"
         state["invalid_action"] = False
 
-        page.reload()
+        page.reload(wait_until="domcontentloaded")
         wait_app(page)
         page.wait_for_selector(".ai-assistant-page", timeout=15000)
         page.wait_for_selector("text=已生成操作候选", timeout=15000)
@@ -432,6 +488,8 @@ def run_mobile(browser, url, state):
         assert page.get_by_role("button", name=re.compile("AI 助手")).count() == 1
         page.get_by_role("button", name=re.compile("AI 助手")).click()
         page.wait_for_selector(".ai-assistant-page", timeout=15000)
+        assert not page.locator(".topbar").is_visible(), "AI assistant must not use the main header on mobile"
+        assert page.locator(".ai-assistant-title h1").inner_text() == "AI 助手"
         assert not page.locator(".ai-assistant-tools").is_visible(), "mobile low-frequency settings should be collapsed"
         page.get_by_role("button", name="设置").click()
         page.wait_for_selector("text=服务端已启用", timeout=10000)
@@ -446,6 +504,11 @@ def run_mobile(browser, url, state):
         assert composer_height <= 60, f"composer should start as a single line: {composer_height}"
         mobile_page_overflow = page.evaluate("() => document.documentElement.scrollHeight - window.innerHeight")
         assert mobile_page_overflow <= 1, f"mobile page should not scroll vertically: {mobile_page_overflow}"
+        textarea_box = page.locator(".ai-assistant-composer textarea").bounding_box()
+        send_box = page.get_by_role("button", name="发送").bounding_box()
+        assert textarea_box and send_box and send_box["x"] > textarea_box["x"] + textarea_box["width"] - 1, "send button must sit right of the input"
+        composer_box = page.locator(".ai-assistant-composer").bounding_box()
+        assert composer_box and composer_box["y"] + composer_box["height"] <= 844 + 1, "composer must stay at the bottom"
 
         page.locator(".ai-assistant-composer textarea").fill("手机流式问题")
         page.get_by_role("button", name="发送").click()
@@ -467,12 +530,39 @@ def run_mobile(browser, url, state):
         )
         assert font_320 == "16px", font_320
 
+        page.set_viewport_size({"width": 390, "height": 500})
+        page.wait_for_timeout(200)
+        keyboard_composer = page.locator(".ai-assistant-composer").bounding_box()
+        assert keyboard_composer and keyboard_composer["y"] + keyboard_composer["height"] <= 500 + 1, "composer must remain visible after viewport shrink"
+        assert page.locator(".ai-assistant-thread").is_visible()
+
         assert not errors, errors
         relevant_console = [item for item in console_errors if "realtime/v1/websocket" not in item and "[PlanFlow sync]" not in item]
         assert not relevant_console, relevant_console
         print("PASS mobile layout, 16px composer and scrollable markdown table")
     finally:
         context.close()
+
+
+def run_unauthenticated(browser, url):
+    for width, height in ((1280, 900), (390, 844)):
+        errors, console_errors = [], []
+        context, page = new_page(browser, errors, console_errors)
+        try:
+            page.set_viewport_size({"width": width, "height": height})
+            page.goto(f"{url}/#assistant")
+            wait_app(page)
+            page.wait_for_selector(".ai-assistant-login-page", timeout=15000)
+            page.wait_for_selector("text=需要登录云端账号", timeout=8000)
+            assert page.locator(".ai-assistant-thread").count() == 0, "unauthenticated page must not render chat history"
+            assert page.locator(".ai-assistant-composer textarea").count() == 0, "unauthenticated page must not render composer"
+            assert page.get_by_role("button", name="登录账号").count() == 1
+            overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
+            assert overflow <= 1, f"unauthenticated overflow at {width}px: {overflow}"
+            assert not [item for item in errors if "realtime/v1/websocket" not in item and "[PlanFlow sync]" not in item], errors
+        finally:
+            context.close()
+    print("PASS unauthenticated desktop/mobile layout")
 
 
 def main():
@@ -522,6 +612,7 @@ def main():
             try:
                 run_desktop(browser, url, state)
                 run_mobile(browser, url, state)
+                run_unauthenticated(browser, url)
             finally:
                 browser.close()
     finally:

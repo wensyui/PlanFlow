@@ -42,7 +42,7 @@ try {
 
   const require = createRequire(import.meta.url)
   const { parseAiActionProposal } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'protocol.js'))
-  const { buildAiActionCandidate, executeAiActionCandidate } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'candidate.js'))
+  const { buildAiActionCandidate, editAiActionCandidate, executeAiActionCandidate } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'candidate.js'))
   const { AiActionSession } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'session.js'))
   const { getPlanMeta, upsertPlanMeta, defaultPlanMeta } = require(path.join(outDir, 'src', 'lib', 'meta.js'))
 
@@ -128,6 +128,30 @@ try {
     const executed = executeAiActionCandidate(built.value, projects, options())
     assert.equal(executed.ok, true)
     assert.equal(executed.value.projects[0].stages[0].tasks[0].dueDate, '2026-12-15')
+  })
+
+  test('user edits rebuild validation and the applied values', () => {
+    const projects = projectsWithMeta()
+    const action = parseAiActionProposal({
+      type: 'task.update',
+      target: { taskTitle: '新增手机电脑' },
+      changes: { dueDate: '2026-12-15' },
+    }, { today: TODAY })
+    const built = buildAiActionCandidate(projects, action.value, options())
+    assert.equal(built.ok, true)
+    const edited = editAiActionCandidate(built.value, { title: '手机电脑（已改）', dueDate: '2026-12-20' }, projects, options({
+      now: built.value.candidate.createdAt,
+      operationId: built.value.candidate.operationId,
+    }))
+    assert.equal(edited.ok, true)
+    assert.equal(edited.value.candidate.after.title, '手机电脑（已改）')
+    assert.equal(edited.value.candidate.after.dueDate, '2026-12-20')
+    const executed = executeAiActionCandidate(edited.value, projects, options())
+    assert.equal(executed.ok, true)
+    assert.equal(executed.value.projects[0].stages[0].tasks[0].title, '手机电脑（已改）')
+    assert.equal(executed.value.projects[0].stages[0].tasks[0].dueDate, '2026-12-20')
+    assert.equal(built.value.candidate.after.title, '新增手机电脑')
+    assert.equal(projects[0].stages[0].tasks[0].dueDate, '2026-12-01')
   })
 
   test('creates a standing check-in without inventing start/end dates and never creates a task', () => {
