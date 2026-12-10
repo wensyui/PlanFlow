@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js'
 import {
   Activity, Bell, CalendarCheck, CalendarDays, Check, CheckCircle2, Clock3,
-  ChevronLeft, ChevronRight, Cloud, Bot,
+  ChevronLeft, ChevronRight, Cloud,
   FolderKanban, LayoutDashboard, ListTodo, LogIn, LogOut,
   Settings, Target,
   PanelLeftClose, PanelLeftOpen,
-  Search, Layers, BellRing, Timer, Plus, BookOpen, UserRound, X, Sparkles, FlaskConical
+  Search, Layers, BellRing, Timer, Plus, BookOpen, UserRound, X, Sparkles
 } from 'lucide-react'
 import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSession, PlanMeta, PomodoroMode, PomodoroSettings, Priority, Project, ProjectStatus, QuadrantLevel, Review, Stage, Status, Task, TimeEntry } from './types'
 import { PLAN_META_PROJECT_ID } from './types'
@@ -69,9 +69,9 @@ import { isDirectAccountSwitch, isInteractiveInitialLogin } from './lib/account'
 import { BACKUP_REMINDER_DAYS, backupDaysSince, dismissBackupReminder, markBackupExported, markFirstSeenDate, readBackupReminderDismissed, readFirstSeenDate, readLastBackupDate, shouldShowBackupReminder } from './lib/backupReminder'
 import { WebPushSettings } from './components/webPushSettings'
 import { AiManagementPage } from './components/ai/aiManagement'
-import { AiLabPage } from './components/ai/aiLab'
+import { AiAssistantMark } from './components/ai/aiAssistantMark'
 import { AiAssistantPage } from './components/ai/assistant/aiAssistantPage'
-import { AI_LAB_UI_ENABLED, AI_WRITE_LAB_ENABLED } from './lib/ai/labConfig'
+import { AI_ASSISTANT_UI_ENABLED, AI_WRITE_UI_ENABLED } from './lib/ai/aiAssistantConfig'
 import { AiWriteSession } from './lib/ai/writeSession'
 import { AiActionSession, type AiActionCandidate } from './lib/ai/actions'
 import { deleteCheckinTaskFromDocument } from './lib/ai/checkinWrites'
@@ -2350,7 +2350,7 @@ function App() {
     return data.session?.access_token ?? null
   }
   function applyAiOperation(candidate: AiWriteCandidate): { ok: boolean; error?: string; code?: string; cloud?: 'local' | 'pending' } {
-    if (!AI_WRITE_LAB_ENABLED) return { ok: false, error: 'AI 写操作未在当前环境启用' }
+    if (!AI_WRITE_UI_ENABLED) return { ok: false, error: 'AI 写操作未在当前环境启用' }
     const session = aiWriteSessionRef.current
     if (!session) return { ok: false, error: '写操作会话不可用' }
     const result = session.confirm(candidate, projectsRef.current, {
@@ -2366,7 +2366,7 @@ function App() {
     return { ok: true, cloud: result.value.cloud }
   }
   function applyAiAction(candidate: AiActionCandidate): { ok: boolean; error?: string; code?: string; cloud?: 'local' | 'pending'; resultId?: string } {
-    if (!AI_WRITE_LAB_ENABLED) return { ok: false, error: 'AI 写操作未在当前环境启用' }
+    if (!AI_WRITE_UI_ENABLED) return { ok: false, error: 'AI 写操作未在当前环境启用' }
     const session = aiActionSessionRef.current
     if (!session) return { ok: false, error: '写操作会话不可用' }
     const result = session.confirm(candidate, projectsRef.current, {
@@ -4014,8 +4014,7 @@ function App() {
         <NavButton icon={<Activity size={18}/>} label="复盘统计" active={page === 'stats'} collapsed={collapsed} onClick={() => {setPage('stats')}}/>
         <NavButton icon={<BookOpen size={18}/>} label="复盘历史" active={page === 'reviews'} collapsed={collapsed} onClick={() => {setPage('reviews')}} count={reviews.length}/>
         <NavButton icon={<Sparkles size={18}/>} label="AI 管理" active={page === 'ai'} collapsed={collapsed} onClick={() => {setPage('ai')}}/>
-        {AI_LAB_UI_ENABLED && <NavButton icon={<Bot size={18}/>} label="AI 助手" active={page === 'assistant'} collapsed={collapsed} onClick={() => {setPage('assistant')}}/>}
-        {AI_LAB_UI_ENABLED && <NavButton icon={<FlaskConical size={18}/>} label="AI 测试" active={page === 'ai-lab'} collapsed={collapsed} onClick={() => {setPage('ai-lab')}}/>}
+        {AI_ASSISTANT_UI_ENABLED && <NavButton icon={<AiAssistantMark size={18}/>} label="AI 助手" active={page === 'assistant'} collapsed={collapsed} onClick={() => {setPage('assistant')}}/>}
       </nav>
       <div className="sidebar-bottom">
         <button type="button" className="sidebar-toggle" onClick={()=>setCollapsed(!collapsed)} title={collapsed?'展开导航':'收起导航'} aria-label={collapsed?'展开导航':'收起导航'}>{collapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}{!collapsed&&<span>收起导航</span>}</button>
@@ -4034,17 +4033,14 @@ function App() {
         {page === 'calendar' && <CalendarPage projects={liveProjects} today={today} view={calendarView} cursor={calendarCursor} selected={calendarSelected} onViewChange={setCalendarView} onCursorChange={setCalendarCursor} onSelectedChange={setCalendarSelected} onReschedule={(p,s,t,date)=>rescheduleTaskDueDate({p,s,t},date)} onOpen={(p,s,t)=>{setActiveProjectId(p.id);setSelectedTask({projectId:p.id,stageId:s.id,taskId:t.id})}}/>}
         {page === 'schedule' && <SchedulePage projects={liveProjects} today={today} date={scheduleDate} onDateChange={setScheduleDate} onSchedule={scheduleTask} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}}/>}
         {page === 'checkin' && <CheckinPage tasks={planMeta.checkinTasks} records={planMeta.checkinRecords} today={today} onSave={saveCheckinTask} onDeleteTask={deleteCheckinTask} onCheckIn={checkIn} onDeleteRecord={deleteCheckinRecord}/>}
-        {page === 'more' && <MobileMorePage userEmail={userEmail} onNavigate={setPage} onLogin={()=>setAuthOpen(true)} onLogout={signOut} aiLabEnabled={AI_LAB_UI_ENABLED}/>}
+        {page === 'more' && <MobileMorePage userEmail={userEmail} onNavigate={setPage} onLogin={()=>setAuthOpen(true)} onLogout={signOut} aiAssistantEnabled={AI_ASSISTANT_UI_ENABLED}/>}
         {page === 'templates' && (templateEditorProject ? <TemplateEditorPage template={templateEditorProject} draftMode={Boolean(templateDraft)} expandedStages={expandedStages} onBack={discardTemplateDraft} onSaveDraft={saveTemplateDraft} onEditInfo={()=>setEditingProject(templateEditorProject)} onApply={()=>instantiateTemplate(templateEditorProject)} onAddStage={()=>setShowStageModal({projectId:templateEditorProject.id})} onToggleStage={toggleStage} onEditStage={stage=>setShowStageModal({projectId:templateEditorProject.id,stage})} onDeleteStage={stageId=>removeStage(templateEditorProject.id,stageId)} onMoveStage={(stageId,direction)=>reorderStage(templateEditorProject.id,stageId,direction)} onReorderStage={(draggedId,targetId,after)=>reorderStageTo(templateEditorProject.id,draggedId,targetId,after)} onReorderTask={(stageId,draggedId,targetId,after)=>reorderTaskTo(templateEditorProject.id,stageId,draggedId,targetId,after)} onMoveTask={(stageId,taskId,direction)=>moveTask(templateEditorProject.id,stageId,taskId,direction)} onToggleStageDone={stage=>toggleStageDone(templateEditorProject.id,stage)} onAddTask={stageId=>setShowTaskModal({projectId:templateEditorProject.id,stageId})} onOpenTask={(stageId,taskId)=>{const stage=templateEditorProject.stages.find(item=>item.id===stageId);const task=stage?.tasks.find(item=>item.id===taskId);if(stage&&task)setShowTaskModal({projectId:templateEditorProject.id,stageId,task})}} onEditTask={(stage,task)=>setShowTaskModal({projectId:templateEditorProject.id,stageId:stage.id,task})} onDeleteTask={(stage,task)=>deleteTask(templateEditorProject.id,stage.id,task.id)} onTaskStatus={(stage,task,status)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))} onToggleTaskStatus={(stage,task)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,x.status==='done'?'doing':'done'))}/> : <TemplatesPage templates={templates} builtIns={builtInTemplates} onNewTemplate={createBlankTemplate} onApply={instantiateTemplate} onEditTemplate={template=>setEditingTemplateId(template.id)} onEditCopy={startTemplateDraft} onDelete={removeTemplate} onBack={()=>setPage('projects')}/>)}
         {page === 'stats' && <StatsPage projects={liveProjects} trendProjects={workProjects} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} overdueMarks={planMeta.overdueMarks ?? []} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
         {page === 'ai' && <AiManagementPage userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>}
-        {page === 'assistant' && (AI_LAB_UI_ENABLED
-          ? <AiAssistantPage projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_LAB_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onApplyWrite={applyAiOperation} onApplyAction={applyAiAction} activeProjectId={activeProjectId}/>
+        {page === 'assistant' && (AI_ASSISTANT_UI_ENABLED
+          ? <AiAssistantPage projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_UI_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onBack={goBack} onApplyWrite={applyAiOperation} onApplyAction={applyAiAction} activeProjectId={activeProjectId}/>
           : <section className="panel"><h3>AI 助手未启用</h3><p className="muted-paragraph">当前构建未开启 AI 助手入口。</p></section>)}
-        {page === 'ai-lab' && (AI_LAB_UI_ENABLED
-          ? <AiLabPage projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_LAB_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken} onApplyWrite={applyAiOperation}/>
-          : <section className="panel"><p className="muted-paragraph">AI 测试工作台未在当前环境启用。</p></section>)}
         {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} webPush={<WebPushSettings userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
         {page === 'data-management' && <DataManagementPage projects={projects} planMeta={planMeta} protectedKeys={protectedStorageKeys} userEmail={userEmail} cloudSession={cloudSession} offline={offline} syncLabel={syncLabelText} pending={cloudSession ? draftUnsynced : false} onBack={()=>setPage('settings')} onRestoreProject={project=>archiveProject(project,false)} onPermanentDeleteProject={permanentlyDeleteArchivedProject} onCleanup={cleanupHistory} onExportJson={(value,filename)=>downloadJson(value,filename)} onExportStorageKey={exportStorageKey} onDeleteStorageKey={deleteStorageKey} onRestoreStorageKey={restoreStorageKey}/>}
         {page === 'today' && <TodayPage today={today} todayTasks={todayTasks} upcoming={upcoming} onOpen={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} onDone={ref=>patchTask(ref.p.id,ref.s.id,ref.t.id,t=>applyTaskStatus(t,'done'))}/>}

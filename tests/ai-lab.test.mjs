@@ -61,11 +61,12 @@ try {
   const tests = []
   const test = (name, fn) => tests.push([name, fn])
 
-  test('navigation exposes the lab as a secondary page', () => {
-    assert.equal(pageFromHash('#ai-lab'), 'ai-lab')
-    assert.equal(PAGE_TITLES['ai-lab'], 'AI 测试')
-    assert.equal(isSecondaryPage('ai-lab'), true)
-    assert.equal(PAGE_PARENTS['ai-lab'], 'more')
+  test('navigation no longer exposes the removed AI lab route', () => {
+    assert.equal(pageFromHash('#ai-lab'), 'home')
+    assert.equal(PAGE_TITLES['ai-lab'], undefined)
+    assert.equal(isSecondaryPage('ai-lab'), false)
+    assert.equal(PAGE_PARENTS['ai-lab'], undefined)
+    assert.equal(isSecondaryPage('assistant'), true)
   })
 
   test('chat history keeps recent non-error turns and the new question', () => {

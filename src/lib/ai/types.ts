@@ -4,6 +4,13 @@ export type AiProtocol = typeof AI_PROTOCOLS[number]
 export const AI_FEATURES = ['query', 'review', 'risk', 'breakdown', 'daily-plan', 'mutate', 'config_test'] as const
 export type AiFeature = typeof AI_FEATURES[number]
 
+/**
+ * Features that have a real automatic producer today. Historical values stay
+ * accepted by AI_FEATURES so old usage rows and receipts remain readable.
+ */
+export const AI_USAGE_FEATURES = ['query', 'mutate'] as const
+export type AiUsageFeature = typeof AI_USAGE_FEATURES[number]
+
 export const AI_USAGE_STATUSES = ['success', 'invalid_output', 'provider_error', 'timeout'] as const
 export type AiUsageStatus = typeof AI_USAGE_STATUSES[number]
 

@@ -24,6 +24,14 @@ node tests/unit.test.mjs
 
 测试脚本使用项目内已安装的 `typescript` 将纯逻辑模块编译到系统临时目录，运行后清理。
 
+## AI 功能分类测试
+
+```bash
+node tests/ai-features.test.mjs
+```
+
+确认当前自动记录的功能分类只有 `query` / `mutate`；`review/risk/breakdown/daily-plan/config_test` 仅保留在历史枚举中用于读取旧记录，不再作为新补记或筛选选项；手工补记 API 也只接受当前分类。基线 **1/1**。
+
 ## AI 意图路由测试
 
 ```bash
@@ -48,13 +56,13 @@ node tests/ai-chat-context.test.mjs
 
 覆盖客户端命令选择（今天/明天真实任务、打卡与写操作目标）、上下文构建与 UTF-8 字节预算、鉴权到 Chat Gateway 的完整 Mock 链路、system prompt 固定、不可信数据边界、恶意标题/标签/Unicode/控制字符、上下文与请求体的深度/节点/字段/字节上限、空数据、用户隔离、服务端生成 requestId、usage 记账去重和业务数据只读。基线 **18/18 通过**（2026-12-10）；不访问网络、数据库或真实 Provider。
 
-## AI 测试工作台纯逻辑测试
+## AI 助手辅助逻辑测试
 
 ```bash
 node tests/ai-lab.test.mjs
 ```
 
-覆盖工作台路由元数据、对话历史上限与错误消息过滤、上下文摘要（空/已注入/已裁剪）、Provider 模型去重和错误映射。基线 **6/6 通过**（2026-12-09）；不渲染 React、不访问网络。
+覆盖正式助手移除测试页后的导航、对话历史上限与错误消息过滤、上下文摘要（空/已注入/已裁剪）、Provider 模型去重和错误映射。基线 **6/6 通过**（2026-12-09）；不渲染 React、不访问网络。
 
 ## AI 写操作纯逻辑测试
 
@@ -82,7 +90,7 @@ node tests/ai-chat-stream-client.test.mjs
 
 覆盖 Web Push aes128gcm 加密/解密、VAPID ES256、Supabase Auth JWT 缺失/伪造、VITE Supabase 环境别名、VAPID 公私钥不匹配、订阅跨账号隔离、endpoint 转移拒绝、多设备、Cron 去重/并发、410 清理、时区边界、失败退避、Cron Secret、Cron Worker、诊断脱敏和 fetch 绑定。当前基线：**18/18 通过**（2026-12-08）；不连接真实 Supabase、不发送真实 Push。
 
-AI 服务端测试覆盖 AES-256-GCM keyring/AAD/密钥轮换、SSRF、安全 fetch、用量收据、服务角色表范围、Provider 注册与 OpenAI Compatible 适配、配置 CRUD/默认切换/Key 掩码、模型列表失败降级和前端 API 路径/错误映射。基线：AI security **14/14**、AI config **10/10**、AI client **6/6**（2026-12-09）。AI Chat Gateway（A3-1/A3-3/A3-5）Mock 测试覆盖鉴权、`AI_CHAT_ENABLED` 开关、30 次/分钟与 10 次/10 秒限流、Mock 回复、成功/失败用量记账、非法请求不记账、Key/密文/Base URL 不泄露、`AI_WRITE_ENABLED` 与 Preview 分支 fail-closed、mutate JSON 校验、多操作/非法输出拒绝、UUID requestId、usage 写入失败不阻断回答（`usageRecorded=false`）和 `invalid_output` 记账；基线 **18/18**（2026-12-09），不调用真实 Provider。
+AI 服务端测试覆盖 AES-256-GCM keyring/AAD/密钥轮换、SSRF、安全 fetch、用量收据、服务角色表范围、Provider 注册与 OpenAI Compatible 适配、配置 CRUD/默认切换/Key 掩码、模型列表失败降级和前端 API 路径/错误映射。基线：AI security **14/14**、AI config **10/10**、AI client **6/6**、AI usage **13/13**（2026-12-10）。AI Chat Gateway（A3-1/A3-3/A3-5）Mock 测试覆盖鉴权、`AI_CHAT_ENABLED` 开关、30 次/分钟与 10 次/10 秒限流、Mock 回复、成功/失败用量记账、非法请求不记账、Key/密文/Base URL 不泄露、`AI_WRITE_ENABLED` 与 Preview 分支 fail-closed、mutate JSON 校验、多操作/非法输出拒绝、UUID requestId、usage 写入失败不阻断回答（`usageRecorded=false`）和 `invalid_output` 记账；基线 **18/18**（2026-12-09），不调用真实 Provider。
 
 A3-4 流式与单会话补充：
 - `tests/server/ai-chat-stream.test.mjs` **19/19**：SSE 事件顺序、OpenAI Compatible 流式解析、reasoning 不转发、Provider 错误/超时/取消、usage 失败不阻断、mutate 单候选、auto 意图回答/操作候选/非法操作、可信日期时区注入、`12/15` 归一化、invalid_output、持久化 user/assistant、忽略客户端历史、`clientMessageId` 重放不重复调用 Provider、清除期间 generation stale 不复活会话。
@@ -142,17 +150,13 @@ python tests/e2e/phase30_web_push.py
 python tests/e2e/phase31_ai_config.py
 python tests/e2e/phase32_ai_usage.py
 python tests/e2e/phase33_ai_demo.py
-python tests/e2e/phase34_ai_lab.py
-python tests/e2e/phase35_ai_write.py
 python tests/e2e/phase36_ai_assistant.py
 python tests/e2e/ui_smoke.py
 ```
 
-> `phase34_ai_lab.py` 使用 Mock Supabase 登录和 Playwright 拦截的 `/api/ai/**`，验证桌面与 390px 手机上的 AI 测试工作台、上下文注入展示、只读请求结构和清空对话；不调用真实 Supabase 写接口或真实 Provider。
+> AI 测试工作台已移除；`phase34_ai_lab.py` / `phase35_ai_write.py` 文件保留作历史参考，不再纳入当前验收。
 
-> `phase35_ai_write.py` 同样使用 Mock Supabase 与拦截的 `/api/ai/**`，验证写候选的预览、取消、确认、修改取消、删除二次确认、真实 `updateProjects` 写入和 390px 手机布局。服务端 mutate 门禁与 JSON 校验由 Node 测试覆盖。
-
-> `phase36_ai_assistant.py` 使用 Mock Supabase、Mock `/api/ai/conversation` 和 Mock SSE `/api/ai/chat/stream`，验证正式 AI 助手桌面/手机布局、无手动模式、页面不整体滚动、单行输入、发送按钮在输入框右侧、手机折叠设置、未登录页面、流式回答、Markdown 表格/代码/引用、raw HTML 过滤、折行、刷新后恢复会话、清除确认、usage 失败提示、Provider 错误、任务截止日期/创建任务/常驻打卡候选、删除打卡预览、候选字段手动编辑、取消/确认、operation state 持久化、刷新后 applied 恢复、非法操作不显示候选及真实 `updateProjects` 写入。实际 Cloudflare SSE、真实 Supabase 会话表和真实 DeepSeek 仍未验收。
+> `phase36_ai_assistant.py` 使用 Mock Supabase、Mock `/api/ai/conversation` 和 Mock SSE `/api/ai/chat/stream`，验证正式 AI 助手桌面/手机布局、无手动模式、页面不整体滚动、单行输入、发送按钮在输入框右侧、手机返回/居中标题/图标设置、紧凑输入栏、未登录卡片留白、流式回答、Markdown 表格/代码/引用、raw HTML 过滤、折行、刷新后恢复会话、清除确认、usage 失败提示、Provider 错误、任务截止日期/创建任务/常驻打卡候选、删除打卡预览、候选字段手动编辑、取消/确认、operation state 持久化、刷新后 applied 恢复、非法操作不显示候选及真实 `updateProjects` 写入。实际 Cloudflare SSE、真实 Supabase 会话表和真实 DeepSeek 仍未验收。
 
 > 备份依赖说明：`phase26_c8_restore_mock.py` 需要本地 `tests/e2e/.c-backups/` 中的固定 C v6 备份；`phase27a_realflow_mock.py` 需要固定 C v20 备份。这些目录被 `.gitignore` 忽略，干净 clone 不能直接运行这两个 Mock。真实执行器还依赖 `.a/.c/.d-backups/` 和已授权的测试账号；它们不是 CI 测试。缺少备份时必须停止，不能用猜测数据替代。
 

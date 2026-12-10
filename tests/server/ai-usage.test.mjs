@@ -249,6 +249,22 @@ try {
     assert.equal(store.events[0].api_key_ciphertext, undefined)
   })
 
+  test('manual usage only accepts features with a real automatic producer', async () => {
+    const store = new MockStore()
+    await assert.rejects(
+      () => createManualUsage(userId, {
+        providerConfigId: config.id, model: 'model-a', feature: 'breakdown', status: 'success',
+        occurredAt: now.toISOString(), inputTokens: 10, cachedInputTokens: 0, outputTokens: 5,
+      }, store, now),
+      error => error.status === 400 && error.code === 'invalid_request',
+    )
+    const current = await createManualUsage(userId, {
+      providerConfigId: config.id, model: 'model-a', feature: 'mutate', status: 'success',
+      occurredAt: now.toISOString(), inputTokens: 10, cachedInputTokens: 0, outputTokens: 5,
+    }, store, now)
+    assert.equal(current.event.feature, 'mutate')
+  })
+
   test('manual records are voided instead of edited or deleted', async () => {
     const store = new MockStore()
     const created = await createManualUsage(userId, {

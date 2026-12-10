@@ -138,6 +138,13 @@ def test_filter_control_style_and_mobile_tabs(browser, url):
         page.locator(".ai-demo-badge").first.wait_for(timeout=10000)
         page.locator('[data-ai-tab="usage"]').click()
         page.locator("[data-ai-usage-event]").first.wait_for(timeout=5000)
+        page.locator(".ai-usage-filters .select-trigger").last.click()
+        feature_options = page.locator(".select-option").all_inner_texts()
+        assert "拆解" not in feature_options, feature_options
+        assert "操作候选" in feature_options, feature_options
+        page.locator(".select-option").filter(has_text="操作候选").click()
+        page.wait_for_timeout(150)
+        assert page.locator("[data-ai-usage-event]").count() == 3
         styles = page.evaluate("""() => {
           const input = document.querySelector('.ai-usage-filters input');
           const select = document.querySelector('.ai-usage-filters .select-trigger');

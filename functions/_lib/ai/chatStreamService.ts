@@ -747,16 +747,14 @@ export async function* runAiChatStream(
   let clarificationAnswer = ''
 
   if (effectiveFeature === 'auto' && effectiveIntent === 'operation') {
+    actualFeature = 'mutate'
     const parsed = parseOperationIntentOutput(answer, timeContext.today)
     if (!parsed.ok) {
       invalidOutput = true
       invalidOutputMessage = `AI 返回的操作无效：${(parsed as { error?: string }).error || '参数无效'}`
-      actualFeature = 'mutate'
     } else if (parsed.action) {
-      actualFeature = 'mutate'
       proposal = { proposalId: crypto.randomUUID(), operation: parsed.action }
     } else {
-      actualFeature = 'query'
       clarificationAnswer = parsed.clarification
       answer = parsed.clarification
     }
@@ -799,7 +797,7 @@ export async function* runAiChatStream(
 
   const persisted = await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
     status: invalidOutput ? 'error' : 'complete',
-    content: actualFeature === 'query' ? answer : '',
+    content: actualFeature === 'query' || clarificationAnswer ? answer : '',
     operation: proposal,
     usage: { ...usageView(usage), usageRecorded },
     finish_reason: finishReason,

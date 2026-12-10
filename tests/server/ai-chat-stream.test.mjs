@@ -307,7 +307,7 @@ try {
     assert.equal(events.some(item => item.event === 'operation'), false)
     assert.equal(events.find(item => item.event === 'answer').data.delta, '请告诉我要创建在哪个项目。')
     assert.equal(events.at(-1).event, 'done')
-    assert.equal(store.events[0].feature, 'query')
+    assert.equal(store.events[0].feature, 'mutate')
   })
 
   test('auto mode emits a real action candidate and normalizes 12/15 with the trusted date', async () => {

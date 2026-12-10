@@ -12,13 +12,12 @@ export type AppPage =
   | 'settings'
   | 'ai'
   | 'assistant'
-  | 'ai-lab'
   | 'data-management'
   | 'more'
 
 export const APP_PAGES: AppPage[] = [
   'home', 'project-list', 'projects', 'today', 'calendar', 'schedule',
-  'checkin', 'stats', 'reviews', 'templates', 'settings', 'ai', 'assistant', 'ai-lab', 'data-management', 'more',
+  'checkin', 'stats', 'reviews', 'templates', 'settings', 'ai', 'assistant', 'data-management', 'more',
 ]
 
 export const PAGE_TITLES: Record<AppPage, string> = {
@@ -35,14 +34,13 @@ export const PAGE_TITLES: Record<AppPage, string> = {
   settings: '设置与数据',
   ai: 'AI 管理',
   assistant: 'AI 助手',
-  'ai-lab': 'AI 测试',
   'data-management': '数据管理',
   more: '我的',
 }
 
 /** Pages reached from 「我的」 or a deeper entry. They hide the primary bottom nav on mobile. */
 export const SECONDARY_PAGES: AppPage[] = [
-  'today', 'schedule', 'templates', 'stats', 'reviews', 'settings', 'ai', 'assistant', 'ai-lab', 'data-management',
+  'today', 'schedule', 'templates', 'stats', 'reviews', 'settings', 'ai', 'assistant', 'data-management',
 ]
 
 /** Fallback parent when a secondary page is opened directly (no in-app history entry). */
@@ -55,7 +53,6 @@ export const PAGE_PARENTS: Partial<Record<AppPage, AppPage>> = {
   settings: 'more',
   ai: 'more',
   assistant: 'more',
-  'ai-lab': 'more',
   'data-management': 'settings',
 }
 

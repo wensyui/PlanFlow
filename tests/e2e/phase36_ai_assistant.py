@@ -293,10 +293,14 @@ def run_desktop(browser, url, state):
     try:
         install_ai_routes(context, state)
         open_assistant(page, url)
+        assert page.get_by_role("button", name="AI 测试").count() == 0
         login(page, USER_EMAIL)
         page.wait_for_selector(".ai-assistant-page", timeout=15000)
         page.wait_for_selector("text=服务端已启用", timeout=10000)
         page.wait_for_selector("text=历史回答", timeout=15000)
+        assert not page.locator(".ai-assistant-back").is_visible()
+        assert page.locator('.ai-assistant-title-mark [data-ai-assistant-mark]').count() == 1
+        assert page.locator('.ai-assistant-message-head [data-ai-assistant-mark]').count() >= 1
 
         thread = page.locator(".ai-assistant-thread")
         assert thread.locator("table").count() >= 1, "loaded markdown table missing"
@@ -486,10 +490,20 @@ def run_mobile(browser, url, state):
         wait_app(page)
         page.wait_for_selector(".mobile-more-grid", timeout=10000)
         assert page.get_by_role("button", name=re.compile("AI 助手")).count() == 1
+        assert page.get_by_role("button", name=re.compile("AI 测试")).count() == 0
+        assert page.locator(".mobile-more-grid [data-ai-assistant-mark]").count() == 1
         page.get_by_role("button", name=re.compile("AI 助手")).click()
         page.wait_for_selector(".ai-assistant-page", timeout=15000)
         assert not page.locator(".topbar").is_visible(), "AI assistant must not use the main header on mobile"
+        assert page.locator(".ai-assistant-back").is_visible()
         assert page.locator(".ai-assistant-title h1").inner_text() == "AI 助手"
+        title_box = page.locator(".ai-assistant-title h1").bounding_box()
+        assert title_box and abs(title_box["x"] + title_box["width"] / 2 - 195) <= 2, title_box
+        settings = page.get_by_role("button", name="设置")
+        assert settings.inner_text().strip() == "", "settings button must be icon-only"
+        settings_style = settings.evaluate("element => { const s=getComputedStyle(element); return {background:s.backgroundColor,border:s.borderTopWidth}; }")
+        assert settings_style["background"] in ("rgba(0, 0, 0, 0)", "transparent"), settings_style
+        assert settings_style["border"] == "0px", settings_style
         assert not page.locator(".ai-assistant-tools").is_visible(), "mobile low-frequency settings should be collapsed"
         page.get_by_role("button", name="设置").click()
         page.wait_for_selector("text=服务端已启用", timeout=10000)
@@ -509,6 +523,7 @@ def run_mobile(browser, url, state):
         assert textarea_box and send_box and send_box["x"] > textarea_box["x"] + textarea_box["width"] - 1, "send button must sit right of the input"
         composer_box = page.locator(".ai-assistant-composer").bounding_box()
         assert composer_box and composer_box["y"] + composer_box["height"] <= 844 + 1, "composer must stay at the bottom"
+        assert composer_box["height"] <= 44, f"mobile composer should stay compact: {composer_box['height']}"
 
         page.locator(".ai-assistant-composer textarea").fill("手机流式问题")
         page.get_by_role("button", name="发送").click()
@@ -535,6 +550,11 @@ def run_mobile(browser, url, state):
         keyboard_composer = page.locator(".ai-assistant-composer").bounding_box()
         assert keyboard_composer and keyboard_composer["y"] + keyboard_composer["height"] <= 500 + 1, "composer must remain visible after viewport shrink"
         assert page.locator(".ai-assistant-thread").is_visible()
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.wait_for_timeout(150)
+        page.locator(".ai-assistant-back").click()
+        page.wait_for_selector(".mobile-more-grid", timeout=10000)
 
         assert not errors, errors
         relevant_console = [item for item in console_errors if "realtime/v1/websocket" not in item and "[PlanFlow sync]" not in item]

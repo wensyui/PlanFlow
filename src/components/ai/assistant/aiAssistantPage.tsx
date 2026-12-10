@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import {
-  AlertTriangle, ArrowDown, Copy, Loader2, Lock, MoreHorizontal, Plus, RotateCcw,
-  Send, Settings2, Sparkles, Square, Trash2,
+  AlertTriangle, ArrowDown, ChevronLeft, Copy, Loader2, Lock, MoreHorizontal, Plus, RotateCcw,
+  Send, Settings2, Square, Trash2,
 } from 'lucide-react'
 import type { Project } from '../../../types'
 import { EmptyState, Modal, Select } from '../../common'
+import { AiAssistantMark } from '../aiAssistantMark'
 import {
   getAiConfigStatus, listAiConfigs, listAiModels,
   type AiConfigView, type AiModelOption,
@@ -45,6 +46,7 @@ interface AiAssistantPageProps {
   onNotify: (message: string) => void
   onOpenAiSettings: () => void
   getAccessToken: () => Promise<string | null>
+  onBack: () => void
   onApplyWrite: (candidate: AiWriteCandidate) => { ok: boolean; error?: string; cloud?: 'local' | 'pending' }
   onApplyAction: (candidate: AiActionCandidate) => { ok: boolean; error?: string; cloud?: 'local' | 'pending'; resultId?: string }
   activeProjectId?: string
@@ -316,6 +318,7 @@ export function AiAssistantPage({
   onNotify,
   onOpenAiSettings,
   getAccessToken,
+  onBack,
   onApplyWrite,
   onApplyAction,
   activeProjectId,
@@ -714,19 +717,23 @@ export function AiAssistantPage({
 
   return <div className="ai-assistant-page" style={style} data-ai-assistant>
     <header className="ai-assistant-head">
+      <button type="button" className="icon-btn ai-assistant-back" onClick={onBack} aria-label="返回">
+        <ChevronLeft size={20}/>
+      </button>
       <div className="ai-assistant-title">
         <div className="eyebrow">AI ASSISTANT</div>
-        <h1>AI 助手</h1>
+        <h1><span className="ai-assistant-title-mark"><AiAssistantMark size={18}/></span>AI 助手</h1>
         <p>直接提问或描述操作：普通问题由模型回答，数据查询使用真实任务；业务操作只生成候选，确认后才执行。</p>
       </div>
       <div className="ai-assistant-toolbar">
         <button
           type="button"
-          className="secondary-btn small ai-assistant-tools-toggle"
+          className="icon-btn ai-assistant-tools-toggle"
+          aria-label="设置"
           aria-expanded={toolsOpen}
           onClick={() => setToolsOpen(value => !value)}
         >
-          <MoreHorizontal size={14}/> 设置
+          <MoreHorizontal size={18}/>
         </button>
         <div className={`ai-assistant-tools ${toolsOpen ? 'open' : ''}`}>
           <label>Provider
@@ -739,7 +746,7 @@ export function AiAssistantPage({
               {availableModels.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
             </Select>
           </label>
-          <span className={`ai-lab-status ${serverChatEnabled === true ? 'ok' : serverChatEnabled === false ? 'off' : 'unknown'}`}>
+          <span className={`ai-assistant-status ${serverChatEnabled === true ? 'ok' : serverChatEnabled === false ? 'off' : 'unknown'}`}>
             {configsLoading || modelsLoading ? <Loader2 size={12} className="ai-spinner"/> : null}
             {serverChatEnabled === true ? '服务端已启用' : serverChatEnabled === false ? '服务端未启用' : '服务端状态未知'}
           </span>
@@ -766,13 +773,13 @@ export function AiAssistantPage({
         ? <div className="ai-assistant-loading"><Loader2 size={16} className="ai-spinner"/> 正在读取会话…</div>
         : messages.length === 0
           ? <div className="ai-assistant-empty">
-              <EmptyState icon={<Sparkles/>} title="开始和 AI 助手对话" desc="问一个关于今天、项目或统计的问题；也可以直接描述要创建或修改的任务。"/>
+              <EmptyState icon={<AiAssistantMark size={20}/>} title="开始和 AI 助手对话" desc="问一个关于今天、项目或统计的问题；也可以直接描述要创建或修改的任务。"/>
               <div className="ai-assistant-examples">
                 {EXAMPLE_QUESTIONS.map(question => <button key={question} type="button" className="ai-assistant-example" onClick={() => setInput(question)}>{question}</button>)}
               </div>
             </div>
           : messages.map((message, index) => <div key={message.id} className={`ai-assistant-message ${message.role} ${message.status}`}>
-              {message.role === 'assistant' && <div className="ai-assistant-message-head"><Sparkles size={13}/> <b>AI 助手</b>{message.model && <span>{message.model}</span>}</div>}
+              {message.role === 'assistant' && <div className="ai-assistant-message-head"><AiAssistantMark size={13}/> <b>AI 助手</b>{message.model && <span>{message.model}</span>}</div>}
               <div className="ai-assistant-bubble">
                 {message.role === 'user'
                   ? <p className="ai-assistant-user-text">{message.content}</p>

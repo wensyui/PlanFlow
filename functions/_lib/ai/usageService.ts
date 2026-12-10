@@ -8,7 +8,7 @@ import {
   isValidTimeZone,
   type AiUsagePeriod,
 } from '../../../src/lib/ai/usagePeriods'
-import type { AiFeature, AiUsageEvent, AiUsageOverview, AiUsagePeriodSummary, AiUsageStatus } from '../../../src/lib/ai/types'
+import { AI_USAGE_FEATURES, type AiFeature, type AiUsageEvent, type AiUsageOverview, type AiUsagePeriodSummary, type AiUsageStatus } from '../../../src/lib/ai/types'
 import type { AiAdminStore, AiUsageQuery } from './store'
 import type { AiUsageEventRow } from './types'
 
@@ -16,6 +16,7 @@ import type { AiUsageEventRow } from './types'
 export const AI_USAGE_OVERVIEW_LIMIT = 20_000
 
 const FEATURES = new Set<AiFeature>(['query', 'review', 'risk', 'breakdown', 'daily-plan', 'mutate', 'config_test'])
+const CURRENT_USAGE_FEATURES = new Set<string>(AI_USAGE_FEATURES)
 const STATUSES = new Set<AiUsageStatus>(['success', 'invalid_output', 'provider_error', 'timeout'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -120,7 +121,9 @@ export async function createManualUsage(
   const providerConfigId = text(input.providerConfigId, 'Provider 配置', 80)
   const model = text(input.model, '模型', 200)
   const feature = text(input.feature, '功能', 40) as AiFeature
-  if (!FEATURES.has(feature)) throw new HttpError(400, 'invalid_request', '功能类型无效')
+  if (!FEATURES.has(feature) || !CURRENT_USAGE_FEATURES.has(feature)) {
+    throw new HttpError(400, 'invalid_request', '功能类型无效')
+  }
   const status = text(input.status, '状态', 40) as AiUsageStatus
   if (!STATUSES.has(status)) throw new HttpError(400, 'invalid_request', '用量状态无效')
 
