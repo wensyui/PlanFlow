@@ -73,6 +73,8 @@ import { AiLabPage } from './components/ai/aiLab'
 import { AiAssistantPage } from './components/ai/assistant/aiAssistantPage'
 import { AI_LAB_UI_ENABLED, AI_WRITE_LAB_ENABLED } from './lib/ai/labConfig'
 import { AiWriteSession } from './lib/ai/writeSession'
+import { AiActionSession, type AiActionCandidate } from './lib/ai/actions'
+import { deleteCheckinTaskFromDocument } from './lib/ai/checkinWrites'
 import { isAiWriteFailure } from './lib/ai/writeProtocol'
 import type { AiWriteCandidate, AiWritePermission } from './lib/ai/writeOperations'
 import { PUSH_CONSENT_VERSION, getBrowserPushSubscription, getPushPermission, isPushSupported, parsePushTarget, parsePushTargetMessage, readPushOwner, releaseBrowserPush, retryPendingPushRevoke, stripPushQuery, subscribeBrowserPush, type PushTaskTarget } from './lib/webPush'
@@ -358,6 +360,8 @@ function App() {
   const projectsRef = useRef(projects)
   const aiWriteSessionRef = useRef<AiWriteSession | null>(null)
   if (!aiWriteSessionRef.current) aiWriteSessionRef.current = new AiWriteSession()
+  const aiActionSessionRef = useRef<AiActionSession | null>(null)
+  if (!aiActionSessionRef.current) aiActionSessionRef.current = new AiActionSession()
   const startupHandledRef = useRef(false)
   const localErrorNotifiedRef = useRef(false)
   const localWriteBlockedRef = useRef(false)
@@ -2361,6 +2365,25 @@ function App() {
     if (isAiWriteFailure(result)) return { ok: false, error: result.error, code: result.code }
     return { ok: true, cloud: result.value.cloud }
   }
+  function applyAiAction(candidate: AiActionCandidate): { ok: boolean; error?: string; code?: string; cloud?: 'local' | 'pending' } {
+    if (!AI_WRITE_LAB_ENABLED) return { ok: false, error: 'AI 写操作未在当前环境启用' }
+    const session = aiActionSessionRef.current
+    if (!session) return { ok: false, error: '写操作会话不可用' }
+    const result = session.confirm(candidate, projectsRef.current, {
+      permissions: new Set<AiWritePermission>(['plan:write']),
+      now: new Date().toISOString(),
+      today,
+      newTaskId: uid(),
+      newProjectId: uid(),
+      newStageId: uid(),
+      apply: next => {
+        updateProjects(() => next)
+        return { cloud: supabase && userRef.current.id ? 'pending' : 'local' }
+      },
+    })
+    if (isAiWriteFailure(result)) return { ok: false, error: result.error, code: result.code }
+    return { ok: true, cloud: result.value.cloud }
+  }
   async function signIn(e: React.FormEvent) {
     e.preventDefault(); if (!supabase) return
     const { error } = await supabase.auth.signInWithPassword({ email: authEmail, password: authPassword })
@@ -3508,14 +3531,10 @@ function App() {
       confirmLabel: '删除常驻任务', danger: true,
       onConfirm: () => {
         const now = new Date().toISOString()
-        updateProjects(prev => updatePlanMeta(prev, meta => {
-          const recordIds = meta.checkinRecords.filter(record => record.taskId === task.id).map(record => record.id)
-          return addTombstones({
-            ...meta,
-            checkinTasks: meta.checkinTasks.filter(item => item.id !== task.id),
-            checkinRecords: meta.checkinRecords.filter(record => record.taskId !== task.id),
-          }, [{ id: task.id, kind: 'checkinTask' }, ...recordIds.map(id => ({ id, kind: 'checkinRecord' as const }))], now)
-        }))
+        updateProjects(prev => {
+          const result = deleteCheckinTaskFromDocument(prev, task.id, now)
+          return result.ok ? result.value.projects : prev
+        })
         notify('常驻任务已删除')
       },
     })
@@ -3981,7 +4000,7 @@ function App() {
     </div>
   }
 
-  return <div className={`app-shell ${secondaryPage ? 'mobile-secondary' : ''}`}>
+  return <div className={`app-shell ${secondaryPage ? 'mobile-secondary' : ''} ${page === 'assistant' ? 'ai-assistant-shell' : ''}`}>
     <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
       <div className="brand"><div className="brand-mark"><Target size={19}/></div>{!collapsed && <div><b>PlanFlow</b><span>把计划变成进度</span></div>}</div>
       <div className="nav-label">工作空间</div>
@@ -4021,7 +4040,7 @@ function App() {
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
         {page === 'ai' && <AiManagementPage userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>}
         {page === 'assistant' && (AI_LAB_UI_ENABLED
-          ? <AiAssistantPage projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_LAB_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onApplyWrite={applyAiOperation}/>
+          ? <AiAssistantPage projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_LAB_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onApplyWrite={applyAiOperation} onApplyAction={applyAiAction} activeProjectId={activeProjectId}/>
           : <section className="panel"><h3>AI 助手未启用</h3><p className="muted-paragraph">当前构建未开启 AI 助手入口。</p></section>)}
         {page === 'ai-lab' && (AI_LAB_UI_ENABLED
           ? <AiLabPage projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_LAB_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken} onApplyWrite={applyAiOperation}/>

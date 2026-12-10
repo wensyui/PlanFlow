@@ -501,7 +501,9 @@ try {
     const sent = provider.calls[0]
     assert.equal(sent.connection.apiKey, API_KEY)
     assert.equal(sent.request.messages[0].role, 'system')
-    assert.equal(sent.request.messages[0].content, AI_CHAT_SYSTEM_PROMPT)
+    assert.ok(sent.request.messages[0].content.startsWith(AI_CHAT_SYSTEM_PROMPT))
+    assert.match(sent.request.messages[0].content, /服务端当前 UTC 时间/)
+    assert.match(sent.request.messages[0].content, /用户本地日期：2026-12-09/)
     assert.equal(sent.request.messages.at(-1).role, 'user')
     assert.equal(sent.request.messages.at(-1).content, '帮我看看今天的任务')
     assert.equal(sent.request.responseFormat, 'text')

@@ -17,8 +17,11 @@ import {
   parseMutationOutput,
   providerFailure,
   resolveConfig,
+  stripJsonFence,
   type AiChatStore,
 } from './chatService'
+import { resolveAiTimeContext } from './timeContext'
+import { parseAiActionProposal, type AiActionProposal } from '../../../src/lib/ai/actions/protocol'
 import { HttpError } from '../http'
 import { AiCryptoError, type AiKeyring } from './crypto'
 import { resolveAiProvider } from './providers/registry'
@@ -54,6 +57,7 @@ export interface AiChatStreamInput {
   clientMessageId?: unknown
   messages?: unknown
   feature?: unknown
+  timeZone?: unknown
   context?: unknown
   providerConfigId?: unknown
   model?: unknown
@@ -111,7 +115,8 @@ interface ParsedStreamInput {
   question: string
   clientMessageId: string
   messages: AIMessage[]
-  feature: 'query' | 'mutate'
+  feature: 'query' | 'mutate' | 'auto'
+  timeZone: string
   context: ReturnType<typeof parseChatContext>
   providerConfigId: string | null
   model: string
@@ -120,7 +125,7 @@ interface ParsedStreamInput {
 }
 
 const STREAM_INPUT_KEYS = [
-  'question', 'clientMessageId', 'messages', 'feature', 'context',
+  'question', 'clientMessageId', 'messages', 'feature', 'timeZone', 'context',
   'providerConfigId', 'model', 'maxOutputTokens', 'temperature',
 ] as const
 
@@ -159,9 +164,9 @@ function optionalTemperature(value: unknown): number {
   return number
 }
 
-function parseFeature(value: unknown): 'query' | 'mutate' {
+function parseFeature(value: unknown): 'query' | 'mutate' | 'auto' {
   if (value === undefined || value === null) return 'query'
-  if (value !== 'query' && value !== 'mutate') throw invalidRequest('feature 无效')
+  if (value !== 'query' && value !== 'mutate' && value !== 'auto') throw invalidRequest('feature 无效')
   return value
 }
 
@@ -200,6 +205,7 @@ function parseStreamInput(input: AiChatStreamInput): ParsedStreamInput {
     clientMessageId: parseClientMessageId(input.clientMessageId),
     messages,
     feature: parseFeature(input.feature),
+    timeZone: optionalText(input.timeZone, '时区', 64) ?? 'UTC',
     context: parseChatContext(input.context),
     providerConfigId: optionalText(input.providerConfigId, 'Provider 配置', MAX_PROVIDER_CONFIG_ID),
     model: optionalText(input.model, '模型', MAX_MODEL_ID) ?? '',
@@ -432,7 +438,7 @@ function replayAssistantEvents(
     assistantMessageId: string
     requestId: string
     model: string
-    feature: 'query' | 'mutate'
+    feature: 'query' | 'mutate' | 'auto'
   },
 ): AiChatStreamEvent[] {
   const events: AiChatStreamEvent[] = [
@@ -516,6 +522,12 @@ export async function* runAiChatStream(
   if (values.feature === 'mutate' && deps.writeEnabled !== true) {
     throw new HttpError(503, 'ai_write_disabled', 'AI 写操作暂未启用')
   }
+  // Auto mode is the formal assistant path. When writes are disabled it
+  // degrades to read-only chat instead of failing the whole page.
+  const effectiveFeature: 'query' | 'mutate' | 'auto' = values.feature === 'auto'
+    ? (deps.writeEnabled === true ? 'auto' : 'query')
+    : values.feature
+  const storedFeature: 'query' | 'mutate' = effectiveFeature === 'mutate' ? 'mutate' : 'query'
   const config = await resolveConfig(userId, values.providerConfigId, deps.store)
   if (!config.enabled) throw new HttpError(409, 'ai_config_disabled', 'AI 服务已停用')
   const model = values.model || config.default_model_id.trim()
@@ -532,7 +544,9 @@ export async function* runAiChatStream(
   }
 
   const requestId = deps.requestId?.trim() || crypto.randomUUID()
-  const occurredAt = (deps.now?.() ?? new Date()).toISOString()
+  const now = deps.now?.() ?? new Date()
+  const occurredAt = now.toISOString()
+  const timeContext = resolveAiTimeContext(now, values.timeZone)
   const connection: AIProviderConnection = {
     protocol: config.protocol,
     baseUrl: config.base_url,
@@ -560,7 +574,7 @@ export async function* runAiChatStream(
       client_message_id: values.clientMessageId,
       request_id: requestId,
       model,
-      feature: values.feature,
+      feature: storedFeature,
     })
     userMessage = inserted.message
     if (inserted.duplicate) {
@@ -584,7 +598,7 @@ export async function* runAiChatStream(
       reply_to_message_id: userMessage.id,
       request_id: requestId,
       model,
-      feature: values.feature,
+      feature: storedFeature,
     })
     if (assistantMessage.status !== 'streaming') {
       for (const event of replayAssistantEvents(assistantMessage, {
@@ -602,9 +616,15 @@ export async function* runAiChatStream(
   }
 
   const contextNonce = values.context ? crypto.randomUUID().replace(/-/g, '') : null
+  const actionMarker = effectiveFeature === 'auto'
+    ? `PLANFLOW_ACTION_${crypto.randomUUID().replace(/-/g, '')}`
+    : null
   const messages: AIMessage[] = [{
     role: 'system',
-    content: buildAiChatSystemPromptFor(values.feature, contextNonce ?? undefined),
+    content: buildAiChatSystemPromptFor(effectiveFeature, contextNonce ?? undefined, {
+      timeContext: timeContext.text,
+      actionMarker: actionMarker ?? undefined,
+    }),
   }]
   if (values.context && contextNonce) {
     messages.push({
@@ -623,7 +643,7 @@ export async function* runAiChatStream(
       assistantMessageId: assistantMessage?.id ?? null,
       requestId,
       model,
-      feature: values.feature,
+      feature: storedFeature,
       replayed: false,
     },
   }
@@ -631,22 +651,49 @@ export async function* runAiChatStream(
 
   const startedAt = Date.now()
   let answer = ''
+  let actionText = ''
+  let autoBuffer = ''
+  let autoPhase: 'pending' | 'answer' | 'action' = 'pending'
   let finishReason: 'stop' | 'length' | 'content_filter' | 'unknown' = 'unknown'
   let usage = emptyUsage()
 
   try {
     const request = {
       messages,
-      responseFormat: values.feature === 'mutate' ? 'json' as const : 'text' as const,
+      responseFormat: effectiveFeature === 'mutate' ? 'json' as const : 'text' as const,
       maxOutputTokens: values.maxOutputTokens,
       temperature: values.temperature,
       signal: deps.signal,
     }
     for await (const chunk of provider.stream(request, connection)) {
       if (chunk.type === 'text') {
-        answer += chunk.delta
-        if (values.feature === 'query' && chunk.delta) {
-          yield { event: 'answer', data: { delta: chunk.delta } }
+        const delta = chunk.delta
+        if (effectiveFeature === 'query') {
+          answer += delta
+          if (delta) yield { event: 'answer', data: { delta } }
+        } else if (effectiveFeature === 'mutate') {
+          answer += delta
+        } else if (autoPhase === 'action') {
+          actionText += delta
+        } else if (autoPhase === 'answer') {
+          answer += delta
+          if (delta) yield { event: 'answer', data: { delta } }
+        } else {
+          autoBuffer += delta
+          const trimmed = autoBuffer.trimStart()
+          if (trimmed.startsWith(actionMarker ?? '')) {
+            autoPhase = 'action'
+            actionText = trimmed.slice((actionMarker ?? '').length)
+            autoBuffer = ''
+          } else if (trimmed.length >= (actionMarker ?? '').length
+            || (trimmed.length > 0 && !(actionMarker ?? '').startsWith(trimmed))) {
+            // The first meaningful text is not the action marker, so this is
+            // a normal answer. Stream it now rather than buffering the whole reply.
+            autoPhase = 'answer'
+            answer = autoBuffer
+            autoBuffer = ''
+            if (answer) yield { event: 'answer', data: { delta: answer } }
+          }
         }
       } else if (chunk.type === 'usage') {
         usage = chunk.usage
@@ -655,6 +702,18 @@ export async function* runAiChatStream(
       }
       // reasoning chunks are intentionally not forwarded: PlanFlow does not
       // expose raw model reasoning to the client.
+    }
+    if (effectiveFeature === 'auto' && autoPhase === 'pending') {
+      const trimmed = autoBuffer.trimStart()
+      if (actionMarker && trimmed.startsWith(actionMarker)) {
+        autoPhase = 'action'
+        actionText = trimmed.slice(actionMarker.length)
+      } else {
+        autoPhase = 'answer'
+        answer = autoBuffer
+        if (answer) yield { event: 'answer', data: { delta: answer } }
+      }
+      autoBuffer = ''
     }
   } catch (error) {
     const failure = providerFailure(error)
@@ -666,11 +725,11 @@ export async function* runAiChatStream(
       model,
       occurredAt,
       latencyMs: Math.max(0, Date.now() - startedAt),
-      feature: values.feature,
+      feature: storedFeature,
     }, failure)
     await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
       status: failure.code === 'provider_aborted' ? 'cancelled' : 'error',
-      content: values.feature === 'query' ? answer : '',
+      content: effectiveFeature === 'mutate' ? '' : answer,
       operation: null,
       usage: null,
       finish_reason: null,
@@ -682,8 +741,42 @@ export async function* runAiChatStream(
   }
 
   const latencyMs = Math.max(0, Date.now() - startedAt)
-  const mutation = values.feature === 'mutate' ? parseMutationOutput(answer) : null
-  const invalidOutput = mutation !== null && !mutation.ok
+  let actualFeature: 'query' | 'mutate' = effectiveFeature === 'mutate' ? 'mutate' : 'query'
+  let invalidOutput = false
+  let invalidOutputMessage = 'AI 未返回有效的结构化操作'
+  let proposal: { proposalId: string; operation: unknown } | null = null
+
+  if (effectiveFeature === 'auto' && autoPhase === 'action') {
+    actualFeature = 'mutate'
+    let actionValue: unknown = undefined
+    try {
+      actionValue = JSON.parse(stripJsonFence(actionText))
+    } catch {
+      invalidOutput = true
+      invalidOutputMessage = 'AI 返回的操作不是有效 JSON'
+    }
+    const parsed = invalidOutput
+      ? { ok: false as const, error: invalidOutputMessage }
+      : parseAiActionProposal(actionValue, { today: timeContext.today })
+    if (parsed.ok) {
+      proposal = { proposalId: crypto.randomUUID(), operation: parsed.value }
+    } else {
+      invalidOutput = true
+      const failure = parsed as { error?: string }
+      invalidOutputMessage = `AI 返回的操作无效：${failure.error || '参数无效'}`
+    }
+  } else if (effectiveFeature === 'mutate') {
+    const mutation = parseMutationOutput(answer)
+    if (!mutation.ok) {
+      invalidOutput = true
+    } else if (mutation.operation) {
+      proposal = { proposalId: crypto.randomUUID(), operation: mutation.operation }
+    }
+  } else if (effectiveFeature === 'auto' && !answer.trim()) {
+    invalidOutput = true
+    invalidOutputMessage = 'AI 未返回回答，请稍后重试'
+  }
+
   let pricing: AiModelPricingRow | null = null
   try {
     pricing = await deps.store.getActivePricing(userId, config.id, model, occurredAt)
@@ -698,15 +791,9 @@ export async function* runAiChatStream(
     model,
     occurredAt,
     latencyMs,
-    feature: values.feature,
+    feature: actualFeature,
   }, usage, pricing, invalidOutput)
 
-  const proposal = values.feature === 'mutate' && !invalidOutput
-    ? {
-        proposalId: crypto.randomUUID(),
-        operation: mutation && mutation.ok ? mutation.operation : null,
-      }
-    : null
   if (proposal) {
     yield { event: 'operation', data: proposal }
   }
@@ -714,7 +801,7 @@ export async function* runAiChatStream(
 
   const persisted = await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
     status: invalidOutput ? 'error' : 'complete',
-    content: values.feature === 'query' ? answer : '',
+    content: actualFeature === 'query' ? answer : '',
     operation: proposal,
     usage: { ...usageView(usage), usageRecorded },
     finish_reason: finishReason,
@@ -725,7 +812,7 @@ export async function* runAiChatStream(
     await trimConversation(deps, userId, conversation, generation)
   }
   if (invalidOutput) {
-    yield errorEvent(new HttpError(502, 'invalid_ai_output', 'AI 未返回有效的结构化操作'), false)
+    yield errorEvent(new HttpError(502, 'invalid_ai_output', invalidOutputMessage), false)
     return
   }
   if (persisted === 'stale') {

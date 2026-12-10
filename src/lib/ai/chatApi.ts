@@ -93,7 +93,11 @@ async function postChat<T>(
   if (!safeMessages.some(message => message.role === 'user')) {
     throw new AiApiError('至少需要一条用户消息', 400, 'invalid_request')
   }
-  const body: Record<string, unknown> = { messages: safeMessages, feature }
+  const body: Record<string, unknown> = {
+    messages: safeMessages,
+    feature,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+  }
   if (context) body.context = context
   if (options.providerConfigId) body.providerConfigId = options.providerConfigId
   if (options.model) body.model = options.model

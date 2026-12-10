@@ -62,6 +62,9 @@ export function filterTombstonedMeta(meta: PlanMeta): PlanMeta {
     focusSessions: meta.focusSessions.filter(item => !isTombstoned(item, focusIds)),
     checkinRecords: meta.checkinRecords.filter(item => !isTombstoned(item, checkinRecordIds)),
     checkinTasks: meta.checkinTasks.filter(item => !isTombstoned(item, checkinTaskIds)),
+    // A deleted check-in task must not leave aggregate rows that still count
+    // its historical records in "累计打卡" statistics.
+    checkinSummaries: (meta.checkinSummaries ?? []).filter(item => !checkinTaskIds.has(item.taskId)),
     reviews: meta.reviews.filter(item => !isTombstoned(item, reviewIds)),
   }
 }

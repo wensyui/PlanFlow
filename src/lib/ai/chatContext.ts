@@ -26,9 +26,20 @@ interface SelectionRule {
  */
 const RULES: readonly SelectionRule[] = [
   {
+    command: 'query_action_targets',
+    priority: 0,
+    strong: [
+      '创建任务', '新建任务', '修改任务', '删除任务', '创建一个', '新建一个',
+      '帮我创建', '帮我新建', '帮我修改', '帮我删除', '改到', '改为', '重命名',
+      '截止日期改', '标记为', '创建一个项目', '新建一个项目', '创建打卡',
+    ],
+    weak: ['创建', '新建', '修改', '删除', '添加', '设置', '把', '改成', '常驻'],
+    combinations: [['帮', '创建'], ['把', '改为'], ['任务', '删除'], ['任务', '修改'], ['项目', '创建'], ['打卡', '创建']],
+  },
+  {
     command: 'query_daily_plan',
     priority: 1,
-    strong: ['每日计划', '今天的安排', '明天的安排', '日程安排', '时间表', '怎么安排', '如何安排'],
+    strong: ['每日计划', '今天的安排', '明天的安排', '日程安排', '时间表', '怎么安排', '如何安排', '今天有哪些任务', '明天有哪些任务'],
     weak: ['今天', '今日', '明天', '后天', '昨天', '安排', '日程', '计划', '时间'],
     combinations: [['今天', '安排'], ['明天', '安排'], ['今日', '计划'], ['今天', '计划']],
   },
@@ -40,11 +51,18 @@ const RULES: readonly SelectionRule[] = [
     combinations: [['逾期', '任务'], ['到期', '任务'], ['今天', '截止']],
   },
   {
+    command: 'query_checkin',
+    priority: 3,
+    strong: ['打卡', '签到', '常驻任务', '打卡记录', '哪些打卡', '今天打卡'],
+    weak: ['习惯', '常驻', '签到', '连续'],
+    combinations: [['今天', '打卡'], ['本周', '打卡'], ['打卡', '记录']],
+  },
+  {
     command: 'query_tasks',
     priority: 3,
     strong: ['任务列表', '待办任务', '任务状态', '未完成任务', '完成了哪些', '高优先级', '待办事项'],
     weak: ['任务', '待办', 'todo', '状态', '优先级', '标签', '进行中', '待开始', '已完成', '未完成'],
-    combinations: [['任务', '今天'], ['任务', '逾期'], ['任务', '项目'], ['任务', '本周'], ['完成', '任务']],
+    combinations: [['任务', '今天'], ['任务', '明天'], ['任务', '逾期'], ['任务', '项目'], ['任务', '本周'], ['完成', '任务']],
   },
   {
     command: 'query_calendar',
@@ -128,16 +146,32 @@ function commandParams(
 ): Record<string, unknown> {
   switch (source) {
     case 'query_daily_plan':
-      return { date: relativeDate(text, today), includeUnscheduled: true, limit: 15 }
+      return {
+        date: relativeDate(text, today),
+        includeUnscheduled: /(安排|日程|计划|时间表|未安排)/.test(text),
+        limit: 15,
+      }
     case 'query_reminders':
       return { today, importantWindowDays: 3, limit: 10 }
     case 'query_tasks': {
       const params: Record<string, unknown> = {
         includeDone: /(已完成|完成了|完成情况|done)/.test(text),
-        limit: 10,
+        limit: 20,
       }
       if (text.includes('进行中')) params.status = 'doing'
       if (text.includes('高优先级')) params.priority = 'high'
+      if (text.includes('明天')) {
+        const date = relativeDate(text, today)
+        params.dueFrom = date
+        params.dueTo = date
+      } else if (text.includes('今天') || text.includes('今日')) {
+        params.dueFrom = today
+        params.dueTo = today
+      } else if (text.includes('本周') || text.includes('这周')) {
+        const range = calendarRange(text, today)
+        params.dueFrom = range.dateFrom
+        params.dueTo = range.dateTo
+      }
       return params
     }
     case 'query_calendar': {
@@ -157,6 +191,14 @@ function commandParams(
         compare: true,
         trendCount: 2,
       }
+    case 'query_checkin':
+      return {
+        date: relativeDate(text, today),
+        includeInactive: /(全部|所有|历史|已结束|停用)/.test(text),
+        limit: 20,
+      }
+    case 'query_action_targets':
+      return { query: text, limit: 60 }
     default:
       return {}
   }

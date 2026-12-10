@@ -180,11 +180,11 @@ try {
   const tests = []
   const test = (name, fn) => tests.push([name, fn])
 
-  test('registry exposes exactly six read-only commands with schemas', () => {
+  test('registry exposes exactly eight read-only commands with schemas', () => {
     const names = listCommands().map(command => command.name).sort()
     assert.deepEqual(names, [
-      'query_calendar', 'query_daily_plan', 'query_projects',
-      'query_reminders', 'query_stats', 'query_tasks',
+      'query_action_targets', 'query_calendar', 'query_checkin', 'query_daily_plan',
+      'query_projects', 'query_reminders', 'query_stats', 'query_tasks',
     ])
     for (const command of listCommands()) {
       assert.equal(command.permission, 'plan:read')
@@ -415,6 +415,30 @@ try {
     expectError(run('query_reminders', { today: '2026-02-30' }), 'invalid_params', 'today')
   })
 
+  test('query_checkin returns standing check-in tasks and records without becoming tasks', () => {
+    const data = expectOk(run('query_checkin', { date: TODAY }), 'checkin')
+    assert.equal(data.date, TODAY)
+    assert.equal(data.total, 1)
+    assert.equal(data.tasks[0].checkinTaskId, 'ct-secret')
+    assert.equal(data.tasks[0].checkedOnDate, false)
+    assert.equal(data.tasks[0].totalRecords, 1)
+    assert.equal(data.tasks[0].latestDate, '2026-12-08')
+    expectError(run('query_checkin', { date: '2026-02-30' }), 'invalid_params', 'date')
+    expectError(run('query_checkin', { extra: true }), 'invalid_params', 'extra')
+  })
+
+  test('query_action_targets exposes IDs and titles for write target resolution', () => {
+    const data = expectOk(run('query_action_targets', { query: '任务-t1' }), 'targets')
+    assert.equal(data.today, TODAY)
+    assert.equal(data.tasks[0].taskId, 't1')
+    assert.equal(data.tasks[0].title, '任务-t1')
+    assert.equal(data.projects[0].projectId, 'proj-a')
+    assert.equal(data.stages[0].stageId, 's1')
+    assert.equal(data.checkins[0].checkinTaskId, 'ct-secret')
+    expectError(run('query_action_targets', { limit: 81 }), 'invalid_params', 'limit')
+    expectError(run('query_action_targets', { extra: true }), 'invalid_params', 'extra')
+  })
+
   test('two user contexts never leak data across each other', () => {
     const userB = [
       project('proj-b', [stage('bs1', [task('b1', { dueDate: TODAY })])]),
@@ -443,6 +467,11 @@ try {
     const stats = expectOk(run('query_stats', {}, context), 'stats')
     assert.equal(stats.totals.tasks, 0)
     assert.equal(stats.overdue.cumulative, 0)
+    const checkin = expectOk(run('query_checkin', {}, context), 'checkin')
+    assert.equal(checkin.total, 0)
+    const targets = expectOk(run('query_action_targets', {}, context), 'targets')
+    assert.equal(targets.totalTasks, 0)
+    assert.deepEqual(targets.tasks, [])
   })
 
   test('large documents are truncated and text fields are clipped', () => {
@@ -472,6 +501,8 @@ try {
       ['query_daily_plan', {}],
       ['query_stats', { trendCount: 2 }],
       ['query_reminders', {}],
+      ['query_checkin', {}],
+      ['query_action_targets', {}],
     ]
     for (const [name, params] of calls) {
       const result = run(name, params, context)

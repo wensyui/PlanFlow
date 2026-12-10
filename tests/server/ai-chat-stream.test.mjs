@@ -263,6 +263,71 @@ try {
     assert.equal(events.at(-1).event, 'done')
   })
 
+  test('auto mode streams a normal answer when the model does not request a write', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'text', delta: '今天没有到期任务。' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, {
+      question: '今天有哪些任务',
+      feature: 'auto',
+      timeZone: 'Asia/Shanghai',
+    }, makeDeps(store, provider))
+    assert.equal(events.some(item => item.event === 'operation'), false)
+    assert.equal(events.find(item => item.event === 'answer').data.delta, '今天没有到期任务。')
+    assert.equal(store.events[0].feature, 'query')
+    assert.match(provider.calls[0].request.messages[0].content, /用户本地日期：2026-12-09/)
+    assert.match(provider.calls[0].request.messages[0].content, /PLANFLOW_ACTION_/)
+    assert.doesNotMatch(provider.calls[0].request.messages[0].content, /当前为只读模式/)
+  })
+
+  test('auto mode emits a real action candidate and normalizes 12/15 with the trusted date', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([])
+    provider.stream = async function* (request) {
+      const marker = /PLANFLOW_ACTION_[0-9a-f]+/.exec(request.messages[0].content)?.[0]
+      assert.ok(marker)
+      yield {
+        type: 'text',
+        delta: `${marker}\n{"type":"task.update","target":{"taskTitle":"新增手机电脑"},"changes":{"dueDate":"12/15"}}`,
+      }
+      yield { type: 'finish', reason: 'stop' }
+    }
+    const events = await collect(userId, {
+      question: '把新增手机电脑的截止日期改为12/15',
+      feature: 'auto',
+      timeZone: 'Asia/Shanghai',
+    }, makeDeps(store, provider))
+    assert.equal(events.some(item => item.event === 'answer'), false)
+    const operation = events.find(item => item.event === 'operation')
+    assert.ok(operation)
+    assert.equal(operation.data.operation.type, 'task.update')
+    assert.equal(operation.data.operation.target.taskTitle, '新增手机电脑')
+    assert.equal(operation.data.operation.changes.dueDate, '2026-12-15')
+    assert.equal(store.events[0].feature, 'mutate')
+    assert.equal(events.at(-1).event, 'done')
+  })
+
+  test('auto mode reports a fake or invalid action instead of pretending a candidate exists', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([])
+    provider.stream = async function* (request) {
+      const marker = /PLANFLOW_ACTION_[0-9a-f]+/.exec(request.messages[0].content)?.[0]
+      yield { type: 'text', delta: `${marker}\nnot-json` }
+      yield { type: 'finish', reason: 'stop' }
+    }
+    const events = await collect(userId, {
+      question: '删除常驻打卡洗澡',
+      feature: 'auto',
+    }, makeDeps(store, provider))
+    assert.equal(events.some(item => item.event === 'operation'), false)
+    assert.equal(events.at(-1).event, 'error')
+    assert.equal(events.at(-1).data.code, 'invalid_ai_output')
+    assert.match(events.at(-1).data.message, /操作无效/)
+    assert.equal(store.events[0].status, 'invalid_output')
+  })
+
   test('invalid mutate output is recorded as invalid_output and not emitted as operation', async () => {
     const store = new MockStore(await makeConfig())
     const provider = new MockProvider([

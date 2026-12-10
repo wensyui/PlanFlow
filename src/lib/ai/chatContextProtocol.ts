@@ -13,6 +13,8 @@ export const AI_CHAT_CONTEXT_SOURCES = [
   'query_calendar',
   'query_projects',
   'query_stats',
+  'query_checkin',
+  'query_action_targets',
 ] as const
 
 export type AiChatContextSource = typeof AI_CHAT_CONTEXT_SOURCES[number]

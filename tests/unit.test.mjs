@@ -98,7 +98,7 @@ try {
   const { clearMetaTaskRefs, defaultPlanMeta, getPlanMeta, upsertPlanMeta, migrateLegacyReviews } = require(path.join(outDir, 'lib', 'meta.js'))
   const { analyzeProjects, analyzeLocalStorage, readStorageEstimate, describeStorageEntry, formatBytes, sizeLevel, utf8Bytes, SIZE_NOTICE_BYTES, SIZE_WARNING_BYTES, SIZE_DANGER_BYTES } = require(path.join(outDir, 'lib', 'storageStats.js'))
   const { applyCleanup, previewCleanup } = require(path.join(outDir, 'lib', 'dataCleanup.js'))
-  const { addTombstones, mergeTombstones, pruneTombstones } = require(path.join(outDir, 'lib', 'tombstones.js'))
+  const { addTombstones, filterTombstonedMeta, mergeTombstones, pruneTombstones } = require(path.join(outDir, 'lib', 'tombstones.js'))
   const { stripLegacyCleanupLogs } = require(path.join(outDir, 'lib', 'legacyCleanup.js'))
   const { parseStoredProjects } = require(path.join(outDir, 'lib', 'restoreCopy.js'))
   const { createActivePomodoro, nextPhase, normalizePomodoroSettings, phaseMinutes, upcomingPhase } = require(path.join(outDir, 'lib', 'pomodoro.js'))
@@ -1498,6 +1498,21 @@ try {
       const mergedHistory = mergeProjectDocuments([metaProject(mBase)], [metaProject(mLocal)], [metaProject(mRemote)])
       assert.equal(getPlanMeta(mergedHistory.merged).timeEntries.length, 0)
       assert.equal(getPlanMeta(mergedHistory.merged).tombstones.length, 1)
+
+      const checkinMeta = {
+        ...defaultPlanMeta(),
+        checkinTasks: [{ id: 'ct1', title: '洗澡', description: '', startDate: '', endDate: '', createdAt: '2026-01-01T00:00:00.000Z' }],
+        checkinRecords: [{ id: 'cr1', taskId: 'ct1', date: '2026-01-02', checkedAt: '2026-01-02T00:00:00.000Z' }],
+        checkinSummaries: [{ id: 'sum1', taskId: 'ct1', taskTitle: '洗澡' }],
+        tombstones: [
+          { id: 'ct1', kind: 'checkinTask', deletedAt: '2026-12-01T00:00:00.000Z' },
+          { id: 'cr1', kind: 'checkinRecord', deletedAt: '2026-12-01T00:00:00.000Z' },
+        ],
+      }
+      const filtered = filterTombstonedMeta(checkinMeta)
+      assert.equal(filtered.checkinTasks.length, 0)
+      assert.equal(filtered.checkinRecords.length, 0)
+      assert.equal(filtered.checkinSummaries.length, 0)
     }],
     ['tombstones merge by latest time and prune by retention', () => {
       const older = { id: 'p1', kind: 'project', deletedAt: '2026-11-01T00:00:00.000Z' }

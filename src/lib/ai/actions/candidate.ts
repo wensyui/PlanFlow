@@ -1,0 +1,381 @@
+import type { PlanMeta, Project } from '../../../types'
+import { getPlanMeta } from '../../meta'
+import {
+  buildWriteCandidate,
+  executeWriteCandidate,
+  fingerprintProjects,
+  fingerprintValue,
+  type AiWriteCandidate,
+} from '../writeOperations'
+import type { AiTaskProposal, AiWriteErrorCode, AiWriteResult } from '../writeProtocol'
+import { isAiWriteFailure } from '../writeProtocol'
+import {
+  createCheckinTaskInDocument,
+  deleteCheckinTaskFromDocument,
+  isCheckinWriteFailure,
+  updateCheckinTaskInDocument,
+  validateCheckinFields,
+  type CheckinTaskFields,
+} from '../checkinWrites'
+import {
+  createProjectInDocument,
+  isProjectWriteFailure,
+  projectFieldsOf,
+  updateProjectInDocument,
+  validateProjectFields,
+  type ProjectFields,
+} from '../projectWrites'
+import type { AiActionProposal, AiActionType } from './protocol'
+import { resolveAiAction } from './targets'
+import { AI_WRITE_OPERATION_TTL_MS } from '../writeProtocol'
+
+export type AiActionCandidateStatus = 'preview' | 'applying' | 'applied' | 'failed' | 'cancelled' | 'expired'
+
+export interface CheckinActionCandidate {
+  kind: 'checkin_task'
+  operationId: string
+  type: AiActionType
+  target: { checkinTaskId?: string }
+  before: CheckinTaskFields | null
+  after: CheckinTaskFields | null
+  expectedDocumentFingerprint: string
+  expectedTargetFingerprint: string | null
+  createdAt: string
+  expiresAt: string
+  requiresSecondConfirm: boolean
+  labels: { checkinTaskTitle?: string; recordCount?: number }
+}
+
+export interface ProjectActionCandidate {
+  kind: 'project'
+  operationId: string
+  type: AiActionType
+  target: { projectId?: string }
+  before: ProjectFields | null
+  after: ProjectFields | null
+  expectedDocumentFingerprint: string
+  expectedTargetFingerprint: string | null
+  createdAt: string
+  expiresAt: string
+  requiresSecondConfirm: boolean
+  labels: { projectTitle?: string }
+}
+
+export type AiActionCandidate =
+  | { kind: 'task'; candidate: AiWriteCandidate }
+  | { kind: 'checkin_task'; candidate: CheckinActionCandidate }
+  | { kind: 'project'; candidate: ProjectActionCandidate }
+
+export interface BuildActionOptions {
+  permissions: ReadonlySet<'plan:write'>
+  activeProjectId?: string
+  now?: string
+  ttlMs?: number
+  today?: string
+  operationId?: string
+}
+
+export interface ExecuteActionOptions {
+  permissions: ReadonlySet<'plan:write'>
+  now?: string
+  today?: string
+  newTaskId?: string
+  newProjectId?: string
+  newStageId?: string
+}
+
+function fail(error: string): { ok: false; code: AiWriteErrorCode; error: string } {
+  return { ok: false, code: 'invalid_proposal', error }
+}
+
+function parsedNow(value?: string): string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : new Date().toISOString()
+}
+
+function parsedToday(value?: string): string {
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : new Date().toISOString().slice(0, 10)
+}
+
+function ttlOf(value?: number): number {
+  return Math.max(1_000, Math.min(60 * 60_000, Number.isFinite(value) ? Math.trunc(value as number) : AI_WRITE_OPERATION_TTL_MS))
+}
+
+function taskProposal(action: AiActionProposal, resolvedTarget: { projectId?: string; stageId?: string; taskId?: string }): AiTaskProposal {
+  const type = action.type === 'task.create'
+    ? 'create_task'
+    : action.type === 'task.update'
+      ? 'update_task'
+      : 'delete_task'
+  return {
+    type,
+    projectId: resolvedTarget.projectId as string,
+    stageId: resolvedTarget.stageId as string,
+    ...(resolvedTarget.taskId ? { taskId: resolvedTarget.taskId } : {}),
+    ...(action.changes.title !== undefined ? { title: action.changes.title } : {}),
+    ...(action.changes.startDate !== undefined ? { startDate: action.changes.startDate } : {}),
+    ...(action.changes.dueDate !== undefined ? { dueDate: action.changes.dueDate } : {}),
+    ...(action.changes.priority !== undefined ? { priority: action.changes.priority } : {}),
+    ...(action.changes.status !== undefined ? { status: action.changes.status as AiTaskProposal['status'] } : {}),
+  }
+}
+
+function checkinFieldsOf(task: { title: string; description: string; startDate: string; endDate: string }): CheckinTaskFields {
+  return {
+    title: task.title,
+    description: task.description,
+    startDate: task.startDate,
+    endDate: task.endDate,
+  }
+}
+
+function mergedCheckinFields(
+  action: AiActionProposal,
+  before: CheckinTaskFields | null,
+): CheckinTaskFields {
+  const base = before ?? { title: '', description: '', startDate: '', endDate: '' }
+  return {
+    title: action.changes.title ?? base.title,
+    description: action.changes.description ?? base.description,
+    startDate: action.changes.startDate ?? base.startDate,
+    endDate: action.changes.endDate ?? base.endDate,
+  }
+}
+
+function mergedProjectFields(
+  action: AiActionProposal,
+  before: ProjectFields | null,
+  today: string,
+): ProjectFields {
+  const base = before ?? {
+    title: '',
+    description: '',
+    category: '个人项目',
+    color: '#6d75df',
+    priority: 'medium',
+    status: 'active',
+    startDate: today,
+    endDate: '',
+  }
+  return {
+    title: action.changes.title ?? base.title,
+    description: action.changes.description ?? base.description,
+    category: action.changes.category ?? base.category,
+    color: action.changes.color ?? base.color,
+    priority: action.changes.priority ?? base.priority,
+    status: (action.changes.status as ProjectFields['status']) ?? base.status,
+    startDate: action.changes.startDate ?? base.startDate,
+    endDate: action.changes.endDate ?? base.endDate,
+  }
+}
+
+export function buildAiActionCandidate(
+  projects: readonly Project[],
+  actionInput: AiActionProposal,
+  options: BuildActionOptions,
+): AiWriteResult<AiActionCandidate> {
+  if (!options.permissions?.has('plan:write')) return fail('缺少 plan:write 权限')
+  const resolved = resolveAiAction(projects, actionInput, { activeProjectId: options.activeProjectId })
+  if ('error' in resolved) return fail(resolved.error)
+  const action = resolved.value.action
+  const now = parsedNow(options.now)
+  const today = parsedToday(options.today)
+  const operationId = options.operationId?.trim()
+    || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `op-${Date.now().toString(36)}`)
+  const expiresAt = new Date(Date.parse(now) + ttlOf(options.ttlMs)).toISOString()
+  const documentFingerprint = fingerprintProjects(projects)
+
+  if (action.type.startsWith('task.')) {
+    const built = buildWriteCandidate(projects, taskProposal(action, resolved.value.target), {
+      permissions: new Set(['plan:write']),
+      now,
+      today,
+      operationId,
+      ...(options.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),
+    })
+    if (isAiWriteFailure(built)) return built
+    return { ok: true, value: { kind: 'task', candidate: built.value } }
+  }
+
+  const meta = getPlanMeta([...projects])
+  if (action.type.startsWith('checkin_task.')) {
+    const checkinTaskId = resolved.value.target.checkinTaskId
+    const existing = checkinTaskId ? meta.checkinTasks.find(task => task.id === checkinTaskId) : null
+    if (action.type !== 'checkin_task.create' && !existing) return fail('常驻打卡不存在或已被删除')
+    const before = existing ? checkinFieldsOf(existing) : null
+    const after = action.type === 'checkin_task.delete' ? null : mergedCheckinFields(action, before)
+    if (before && after && JSON.stringify(before) === JSON.stringify(after)) {
+      return fail('修改内容与原内容相同')
+    }
+    if (after) {
+      const issue = validateCheckinFields(after)
+      if (issue) return fail(issue)
+    }
+    const records = existing ? meta.checkinRecords.filter(record => record.taskId === existing.id) : []
+    return {
+      ok: true,
+      value: {
+        kind: 'checkin_task',
+        candidate: {
+          kind: 'checkin_task',
+          operationId,
+          type: action.type,
+          target: { ...(existing ? { checkinTaskId: existing.id } : {}) },
+          before,
+          after,
+          expectedDocumentFingerprint: documentFingerprint,
+          expectedTargetFingerprint: existing ? fingerprintValue({ task: existing, records }) : null,
+          createdAt: now,
+          expiresAt,
+          requiresSecondConfirm: action.type === 'checkin_task.delete',
+          labels: {
+            ...(existing ? { checkinTaskTitle: existing.title } : {}),
+            ...(existing ? { recordCount: records.length } : {}),
+          },
+        },
+      },
+    }
+  }
+
+  if (action.type === 'project.create') {
+    const after = mergedProjectFields(action, null, today)
+    const issue = validateProjectFields(after)
+    if (issue) return fail(issue)
+    return {
+      ok: true,
+      value: {
+        kind: 'project',
+        candidate: {
+          kind: 'project',
+          operationId,
+          type: action.type,
+          target: {},
+          before: null,
+          after,
+          expectedDocumentFingerprint: documentFingerprint,
+          expectedTargetFingerprint: null,
+          createdAt: now,
+          expiresAt,
+          requiresSecondConfirm: false,
+          labels: {},
+        },
+      },
+    }
+  }
+
+  const projectId = resolved.value.target.projectId
+  const project = projects.find(item => item.id === projectId)
+  if (!project) return fail('项目不存在或已被删除')
+  const before = projectFieldsOf(project)
+  const after = mergedProjectFields(action, before, today)
+  if (JSON.stringify(before) === JSON.stringify(after)) return fail('修改内容与原内容相同')
+  const issue = validateProjectFields(after)
+  if (issue) return fail(issue)
+  const dry = updateProjectInDocument([...projects], project.id, after)
+  if (isProjectWriteFailure(dry)) return fail(dry.error)
+  return {
+    ok: true,
+    value: {
+      kind: 'project',
+      candidate: {
+        kind: 'project',
+        operationId,
+        type: action.type,
+        target: { projectId: project.id },
+        before,
+        after,
+        expectedDocumentFingerprint: documentFingerprint,
+        expectedTargetFingerprint: fingerprintValue(project),
+        createdAt: now,
+        expiresAt,
+        requiresSecondConfirm: false,
+        labels: { projectTitle: project.title },
+      },
+    },
+  }
+}
+
+function validateCommon(
+  candidate: AiActionCandidate,
+  projects: readonly Project[],
+  options: ExecuteActionOptions,
+): AiWriteResult<null> {
+  if (!options.permissions?.has('plan:write')) return fail('缺少 plan:write 权限')
+  const operationId = candidate.kind === 'task' ? candidate.candidate.operationId : candidate.candidate.operationId
+  if (!operationId) return fail('候选操作缺少 operationId')
+  const expiresAt = candidate.kind === 'task' ? candidate.candidate.expiresAt : candidate.candidate.expiresAt
+  if (Date.parse(parsedNow(options.now)) > Date.parse(expiresAt)) return fail('候选已过期，请重新生成')
+  const expected = candidate.kind === 'task'
+    ? candidate.candidate.expectedDocumentFingerprint
+    : candidate.candidate.expectedDocumentFingerprint
+  if (fingerprintProjects(projects) !== expected) return fail('数据已变化，请重新生成候选操作')
+  return { ok: true, value: null }
+}
+
+export function executeAiActionCandidate(
+  candidate: AiActionCandidate,
+  projects: readonly Project[],
+  options: ExecuteActionOptions,
+): AiWriteResult<{ projects: Project[]; resultId: string }> {
+  const validation = validateCommon(candidate, projects, options)
+  if (isAiWriteFailure(validation)) return validation
+  const now = parsedNow(options.now)
+  const today = parsedToday(options.today)
+
+  if (candidate.kind === 'task') {
+    const executed = executeWriteCandidate(candidate.candidate, projects, {
+      permissions: options.permissions,
+      now,
+      today,
+      newTaskId: options.newTaskId,
+    })
+    return isAiWriteFailure(executed)
+      ? executed
+      : { ok: true, value: { projects: executed.value.projects, resultId: executed.value.taskId } }
+  }
+
+  if (candidate.kind === 'checkin_task') {
+    const data = candidate.candidate
+    if (data.type === 'checkin_task.create') {
+      if (!data.after) return fail('创建常驻打卡缺少变更内容')
+      const result = createCheckinTaskInDocument([...projects], data.after, options.newTaskId || `checkin-${Date.now()}`, now)
+      if (isCheckinWriteFailure(result)) return fail(result.error)
+      return { ok: true, value: { projects: result.value.projects, resultId: result.value.task.id } }
+    }
+    if (!data.target.checkinTaskId) return fail('常驻打卡目标无效')
+    const existing = getPlanMeta([...projects]).checkinTasks.find(task => task.id === data.target.checkinTaskId)
+    if (!existing) return fail('常驻打卡不存在或已被删除')
+    const records = getPlanMeta([...projects]).checkinRecords.filter(record => record.taskId === existing.id)
+    if (data.expectedTargetFingerprint && fingerprintValue({ task: existing, records }) !== data.expectedTargetFingerprint) {
+      return fail('常驻打卡已变化，请重新生成候选操作')
+    }
+    if (data.type === 'checkin_task.delete') {
+      const result = deleteCheckinTaskFromDocument([...projects], existing.id, now)
+      if (isCheckinWriteFailure(result)) return fail(result.error)
+      return { ok: true, value: { projects: result.value.projects, resultId: result.value.task.id } }
+    }
+    if (!data.after) return fail('修改常驻打卡缺少变更内容')
+    const result = updateCheckinTaskInDocument([...projects], existing.id, data.after, now)
+    if (isCheckinWriteFailure(result)) return fail(result.error)
+    return { ok: true, value: { projects: result.value.projects, resultId: result.value.task.id } }
+  }
+
+  const data = candidate.candidate
+  if (data.type === 'project.create') {
+    if (!data.after) return fail('创建项目缺少变更内容')
+    const projectId = options.newProjectId || `ai-project-${Date.now()}`
+    const stageId = options.newStageId || `ai-stage-${Date.now()}`
+    const result = createProjectInDocument([...projects], data.after, projectId, stageId, today)
+    if (isProjectWriteFailure(result)) return fail(result.error)
+    return { ok: true, value: { projects: result.value.projects, resultId: result.value.project.id } }
+  }
+  if (!data.target.projectId) return fail('项目目标无效')
+  const existing = projects.find(project => project.id === data.target.projectId)
+  if (!existing) return fail('项目不存在或已被删除')
+  if (data.expectedTargetFingerprint && fingerprintValue(existing) !== data.expectedTargetFingerprint) {
+    return fail('项目已变化，请重新生成候选操作')
+  }
+  if (!data.after) return fail('修改项目缺少变更内容')
+  const result = updateProjectInDocument([...projects], existing.id, data.after)
+  if (isProjectWriteFailure(result)) return fail(result.error)
+  return { ok: true, value: { projects: result.value.projects, resultId: result.value.project.id } }
+}

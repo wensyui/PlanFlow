@@ -4,7 +4,7 @@
  * import it. It intentionally has no provider-specific fields.
  */
 
-export type AiChatFeature = 'query' | 'mutate'
+export type AiChatFeature = 'query' | 'mutate' | 'auto'
 
 export type AiChatStreamEventName =
   | 'meta'

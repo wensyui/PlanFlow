@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import {
-  AlertTriangle, ArrowDown, Copy, Loader2, Lock, Plus, RotateCcw,
+  AlertTriangle, ArrowDown, Copy, Loader2, Lock, MoreHorizontal, Plus, RotateCcw,
   Send, Settings2, Sparkles, Square, Trash2,
 } from 'lucide-react'
 import type { Project } from '../../../types'
@@ -15,15 +15,21 @@ import {
   clearAiConversation, getAiConversation,
   type AiChatMessageView,
 } from '../../../lib/ai/chat/conversationApi'
-import type { AiChatUsageView } from '../../../lib/ai/chat/protocol'
+import type { AiChatFeature, AiChatUsageView } from '../../../lib/ai/chat/protocol'
 import {
   buildWriteCandidate,
   type AiWriteCandidate,
   type AiWriteCandidateStatus,
   type AiWritePermission,
 } from '../../../lib/ai/writeOperations'
+import {
+  buildAiActionCandidate,
+  parseAiActionProposal,
+  type AiActionCandidate,
+} from '../../../lib/ai/actions'
 import { isAiWriteFailure } from '../../../lib/ai/writeProtocol'
 import { AiOperationPreview } from '../aiOperationPreview'
+import { AiActionPreview, type AiActionPreviewStatus } from './aiActionPreview'
 import { AiMarkdown } from './aiMarkdown'
 import { labErrorMessage } from '../../../lib/ai/labSession'
 
@@ -38,6 +44,8 @@ interface AiAssistantPageProps {
   onOpenAiSettings: () => void
   getAccessToken: () => Promise<string | null>
   onApplyWrite: (candidate: AiWriteCandidate) => { ok: boolean; error?: string; cloud?: 'local' | 'pending' }
+  onApplyAction: (candidate: AiActionCandidate) => { ok: boolean; error?: string; cloud?: 'local' | 'pending' }
+  activeProjectId?: string
 }
 
 type MessageStatus = 'streaming' | 'complete' | 'interrupted' | 'cancelled' | 'error'
@@ -48,7 +56,7 @@ interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   status: MessageStatus
-  feature?: 'query' | 'mutate'
+  feature?: AiChatFeature
   operation: { proposalId?: string; operation?: unknown } | null
   usage: (AiChatUsageView & { usageRecorded?: boolean }) | null
   createdAt: string
@@ -60,9 +68,10 @@ interface ChatMessage {
 const MAX_QUESTION_CHARS = 4_000
 const EXAMPLE_QUESTIONS = [
   '今天有哪些任务？',
-  '本周还有哪些未完成任务？',
+  '明天有哪些任务？',
   '帮我看看项目进度',
-  '创建一个明天复习高数的任务',
+  '把「复习高数」的截止日期改到 12/15',
+  '创建一个常驻打卡「洗澡」，没有开始和截止日期',
 ]
 
 function localId(prefix: string): string {
@@ -92,72 +101,128 @@ function fromView(message: AiChatMessageView): ChatMessage {
   }
 }
 
+type BuiltOperation =
+  | { kind: 'action'; candidate: AiActionCandidate }
+  | { kind: 'legacy'; candidate: AiWriteCandidate }
+  | { kind: 'error'; error: string }
+  | { kind: 'none' }
+
+function buildOperation(
+  message: ChatMessage,
+  projects: Project[],
+  today: string,
+  activeProjectId?: string,
+): BuiltOperation {
+  const stored = message.operation
+  if (!stored || !Object.prototype.hasOwnProperty.call(stored, 'operation') || stored.operation == null) {
+    return { kind: 'none' }
+  }
+  const permissions = new Set<AiWritePermission>(['plan:write'])
+  const operationId = typeof stored.proposalId === 'string' ? stored.proposalId : undefined
+  const parsed = parseAiActionProposal(stored.operation, { today })
+  if (parsed.ok) {
+    const result = buildAiActionCandidate(projects, parsed.value, {
+      permissions,
+      activeProjectId,
+      now: message.createdAt,
+      today,
+      ...(operationId ? { operationId } : {}),
+    })
+    if (isAiWriteFailure(result)) return { kind: 'error', error: result.error }
+    return { kind: 'action', candidate: result.value }
+  }
+  // Messages persisted by A3-4 use the old task-only proposal shape.
+  const result = buildWriteCandidate(projects, stored.operation, {
+    permissions,
+    now: message.createdAt,
+    today,
+    ...(operationId ? { operationId } : {}),
+  })
+  if (isAiWriteFailure(result)) return { kind: 'error', error: result.error }
+  return { kind: 'legacy', candidate: result.value }
+}
+
 function AssistantOperation({
   message,
   projects,
   today,
+  activeProjectId,
   writeEnabled,
   onApplyWrite,
+  onApplyAction,
   onNotify,
 }: {
   message: ChatMessage
   projects: Project[]
   today: string
+  activeProjectId?: string
   writeEnabled: boolean
   onApplyWrite: AiAssistantPageProps['onApplyWrite']
+  onApplyAction: AiAssistantPageProps['onApplyAction']
   onNotify: (message: string) => void
 }) {
-  const [status, setStatus] = useState<AiWriteCandidateStatus>('preview')
+  const [status, setStatus] = useState<AiActionPreviewStatus>('preview')
   const [cloud, setCloud] = useState<'local' | 'pending' | undefined>(undefined)
   const [error, setError] = useState('')
   const [dismissed, setDismissed] = useState(false)
+  const builtRef = useRef<{ key: string; value: BuiltOperation } | null>(null)
 
-  const candidate = useMemo(() => {
+  const built = useMemo<BuiltOperation>(() => {
     const stored = message.operation
-    if (!stored || !Object.prototype.hasOwnProperty.call(stored, 'operation') || stored.operation == null) return null
-    const permissions = new Set<AiWritePermission>(['plan:write'])
-    const built = buildWriteCandidate(projects, stored.operation, {
-      permissions,
-      now: message.createdAt,
-      today,
-      ...(typeof stored.proposalId === 'string' ? { operationId: stored.proposalId } : {}),
-    })
-    return built
-  }, [message.operation, message.createdAt, projects, today])
+    const key = `${stored?.proposalId ?? ''}|${message.createdAt}|${today}|${activeProjectId ?? ''}`
+    if (builtRef.current && builtRef.current.key === key && builtRef.current.value.kind !== 'error') {
+      return builtRef.current.value
+    }
+    const value = buildOperation(message, projects, today, activeProjectId)
+    builtRef.current = { key, value }
+    return value
+  }, [message.operation, message.createdAt, projects, today, activeProjectId])
 
-  if (!message.operation) return null
-  if (dismissed) return null
-  if (message.operation.operation == null) {
-    return <div className="ai-op-empty" role="status"><AlertTriangle size={14}/> AI 未生成可执行操作。</div>
-  }
-  if (!candidate) return <div className="ai-op-empty" role="status"><AlertTriangle size={14}/> 无法读取该操作候选。</div>
-  if (isAiWriteFailure(candidate)) {
-    return <div className="ai-op-empty error" role="alert"><AlertTriangle size={14}/> {candidate.error}</div>
+  if (dismissed || built.kind === 'none') return null
+  if (built.kind === 'error') {
+    return <div className="ai-op-empty error" role="alert"><AlertTriangle size={14}/> {built.error}</div>
   }
   if (!writeEnabled) {
     return <div className="ai-op-empty" role="status"><AlertTriangle size={14}/> 当前环境未启用写操作候选。</div>
   }
+
+  function confirm() {
+    if (status === 'applying' || status === 'applied') return
+    setStatus('applying')
+    setError('')
+    let result: { ok: boolean; error?: string; cloud?: 'local' | 'pending' }
+    if (built.kind === 'action') result = onApplyAction(built.candidate)
+    else if (built.kind === 'legacy') result = onApplyWrite(built.candidate)
+    else return
+    if (result.ok) {
+      setStatus('applied')
+      setCloud(result.cloud ?? 'local')
+      onNotify(result.cloud === 'pending'
+        ? '已应用到本地，云端同步状态见顶部同步指示'
+        : '已应用到本地')
+    } else {
+      setStatus('failed')
+      setError(result.error || '写操作应用失败')
+    }
+  }
+
+  if (built.kind === 'action') {
+    return <AiActionPreview
+      candidate={built.candidate}
+      status={status}
+      error={error}
+      cloud={cloud}
+      onConfirm={confirm}
+      onCancel={() => { setStatus('cancelled'); setError('') }}
+      onReset={() => setDismissed(true)}
+    />
+  }
   return <AiOperationPreview
-    candidate={candidate.value}
-    status={status}
+    candidate={built.candidate}
+    status={status as AiWriteCandidateStatus}
     error={error}
     cloud={cloud}
-    onConfirm={() => {
-      if (status === 'applying' || status === 'applied') return
-      setStatus('applying')
-      setError('')
-      const result = onApplyWrite(candidate.value)
-      if (result.ok) {
-        setStatus('applied')
-        setCloud(result.cloud ?? 'local')
-        onNotify(result.cloud === 'pending'
-          ? '已应用到本地，云端同步状态见顶部同步指示'
-          : '已应用到本地')
-      } else {
-        setStatus('failed')
-        setError(result.error || '写操作应用失败')
-      }
-    }}
+    onConfirm={confirm}
     onCancel={() => { setStatus('cancelled'); setError('') }}
     onReset={() => setDismissed(true)}
   />
@@ -174,6 +239,8 @@ export function AiAssistantPage({
   onOpenAiSettings,
   getAccessToken,
   onApplyWrite,
+  onApplyAction,
+  activeProjectId,
 }: AiAssistantPageProps) {
   const [configs, setConfigs] = useState<AiConfigView[]>([])
   const [configsLoading, setConfigsLoading] = useState(false)
@@ -184,7 +251,7 @@ export function AiAssistantPage({
   const [models, setModels] = useState<AiModelOption[]>([])
   const [modelsLoading, setModelsLoading] = useState(false)
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [mode, setMode] = useState<'query' | 'mutate'>('query')
+  const [toolsOpen, setToolsOpen] = useState(false)
   const [conversationLoading, setConversationLoading] = useState(false)
   const [conversationError, setConversationError] = useState('')
   const [input, setInput] = useState('')
@@ -197,13 +264,10 @@ export function AiAssistantPage({
   const [viewportHeight, setViewportHeight] = useState<number | null>(null)
   const threadRef = useRef<HTMLDivElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const activeRequestRef = useRef<AbortController | null>(null)
   const nearBottomRef = useRef(true)
   const composingRef = useRef(false)
-
-  useEffect(() => {
-    if (!writeEnabled && mode === 'mutate') setMode('query')
-  }, [writeEnabled, mode])
 
   useEffect(() => {
     if (cloudSession) return
@@ -317,6 +381,13 @@ export function AiAssistantPage({
     return () => viewport.removeEventListener('resize', update)
   }, [])
 
+  useEffect(() => {
+    const element = composerRef.current
+    if (!element) return
+    element.style.height = 'auto'
+    element.style.height = `${Math.min(element.scrollHeight, 160)}px`
+  }, [input])
+
   const availableModels = useMemo(() => {
     const options = new Map<string, string>()
     if (model.trim()) options.set(model.trim(), model.trim())
@@ -429,7 +500,7 @@ export function AiAssistantPage({
       role: 'assistant',
       content: '',
       status: 'streaming',
-      feature: mode,
+      feature: 'auto',
       operation: null,
       usage: null,
       createdAt: new Date().toISOString(),
@@ -448,7 +519,7 @@ export function AiAssistantPage({
       await streamAiChat(token, question, built.context, {
         providerConfigId: configId,
         ...(model ? { model } : {}),
-        feature: mode,
+        feature: 'auto',
         signal: controller.signal,
         onEvent: event => {
           if (controller.signal.aborted) return
@@ -536,30 +607,36 @@ export function AiAssistantPage({
       <div className="ai-assistant-title">
         <div className="eyebrow">AI ASSISTANT</div>
         <h1>AI 助手</h1>
-        <p>只在你主动发起时工作：回答问题或生成任务操作候选，不自动执行。</p>
+        <p>直接提问或描述操作：普通问题由模型回答，数据查询使用真实任务；业务操作只生成候选，确认后才执行。</p>
       </div>
       <div className="ai-assistant-toolbar">
-        {writeEnabled && <div className="segmented ai-assistant-mode" role="tablist" aria-label="AI 助手模式">
-          <button type="button" role="tab" aria-selected={mode === 'query'} className={mode === 'query' ? 'active' : ''} onClick={() => setMode('query')}>问答</button>
-          <button type="button" role="tab" aria-selected={mode === 'mutate'} className={mode === 'mutate' ? 'active' : ''} onClick={() => setMode('mutate')}>任务操作</button>
-        </div>}
-        <label>Provider
-          <Select value={configId} onChange={event => setConfigId(event.target.value)} disabled={configsLoading || configs.length === 0}>
-            {configs.map(config => <option key={config.id} value={config.id}>{configLabel(config)}</option>)}
-          </Select>
-        </label>
-        <label>Model
-          <Select value={model} onChange={event => setModel(event.target.value)} disabled={!configId || availableModels.length === 0}>
-            {availableModels.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
-          </Select>
-        </label>
-        <span className={`ai-lab-status ${serverChatEnabled === true ? 'ok' : serverChatEnabled === false ? 'off' : 'unknown'}`}>
-          {configsLoading || modelsLoading ? <Loader2 size={12} className="ai-spinner"/> : null}
-          {serverChatEnabled === true ? '服务端已启用' : serverChatEnabled === false ? '服务端未启用' : '服务端状态未知'}
-        </span>
-        <button type="button" className="secondary-btn small" onClick={() => setConfirmClearOpen(true)} disabled={messages.length === 0 && !sending && !conversationError}>
-          <Plus size={14}/> 新建会话
+        <button
+          type="button"
+          className="secondary-btn small ai-assistant-tools-toggle"
+          aria-expanded={toolsOpen}
+          onClick={() => setToolsOpen(value => !value)}
+        >
+          <MoreHorizontal size={14}/> 设置
         </button>
+        <div className={`ai-assistant-tools ${toolsOpen ? 'open' : ''}`}>
+          <label>Provider
+            <Select value={configId} onChange={event => setConfigId(event.target.value)} disabled={configsLoading || configs.length === 0}>
+              {configs.map(config => <option key={config.id} value={config.id}>{configLabel(config)}</option>)}
+            </Select>
+          </label>
+          <label>Model
+            <Select value={model} onChange={event => setModel(event.target.value)} disabled={!configId || availableModels.length === 0}>
+              {availableModels.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+            </Select>
+          </label>
+          <span className={`ai-lab-status ${serverChatEnabled === true ? 'ok' : serverChatEnabled === false ? 'off' : 'unknown'}`}>
+            {configsLoading || modelsLoading ? <Loader2 size={12} className="ai-spinner"/> : null}
+            {serverChatEnabled === true ? '服务端已启用' : serverChatEnabled === false ? '服务端未启用' : '服务端状态未知'}
+          </span>
+          <button type="button" className="secondary-btn small" onClick={() => setConfirmClearOpen(true)} disabled={messages.length === 0 && !sending && !conversationError}>
+            <Plus size={14}/> 新建会话
+          </button>
+        </div>
       </div>
     </header>
 
@@ -593,8 +670,8 @@ export function AiAssistantPage({
                     ? <AiMarkdown content={message.content}/>
                     : message.status === 'streaming'
                       ? <span className="ai-assistant-generating"><Loader2 size={14} className="ai-spinner"/> 正在生成…</span>
-                      : message.feature === 'mutate' && message.operation
-                        ? <span className="muted-paragraph">已生成任务操作候选，请检查下方卡片。</span>
+                      : message.operation?.operation != null
+                        ? <span className="muted-paragraph">已生成操作候选，请检查下方卡片并确认。</span>
                         : <span className="muted-paragraph">没有文本回答。</span>}
                 {message.status === 'streaming' && message.content && <span className="ai-stream-cursor" aria-hidden="true"/>}
               </div>
@@ -602,8 +679,10 @@ export function AiAssistantPage({
                 message={message}
                 projects={projects}
                 today={today}
+                activeProjectId={activeProjectId}
                 writeEnabled={writeEnabled}
                 onApplyWrite={onApplyWrite}
+                onApplyAction={onApplyAction}
                 onNotify={onNotify}
               />}
               {message.role === 'assistant' && <div className="ai-assistant-meta">
@@ -628,6 +707,7 @@ export function AiAssistantPage({
       {sendError && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{sendError}</span></div>}
       <form className="ai-assistant-composer" onSubmit={submit}>
         <textarea
+          ref={composerRef}
           value={input}
           onChange={event => setInput(event.target.value)}
           onCompositionStart={() => { composingRef.current = true }}
@@ -639,12 +719,10 @@ export function AiAssistantPage({
             }
           }}
           maxLength={MAX_QUESTION_CHARS}
-          rows={3}
+          rows={1}
           placeholder={sending
             ? 'AI 正在生成，可点击停止…'
-            : mode === 'mutate'
-              ? '描述要创建、修改或删除的任务，例如：把任务「复习高数」的截止日期改到明天…'
-              : '输入问题，例如：今天有哪些任务？本周还有哪些未完成任务？'}
+            : '输入问题，或直接说：把「复习高数」的截止日期改到明天'}
           disabled={sending}
           aria-label="AI 助手输入框"
         />
@@ -652,7 +730,7 @@ export function AiAssistantPage({
           <small>{input.length}/{MAX_QUESTION_CHARS} · Enter 发送，Shift+Enter 换行</small>
           {sending
             ? <button type="button" className="secondary-btn" onClick={stopGeneration}><Square size={14}/> 停止生成</button>
-            : <button type="submit" className="primary-btn" disabled={!input.trim() || !configId || serverChatEnabled === false}><Send size={15}/> {mode === 'mutate' ? '生成候选' : '发送'}</button>}
+            : <button type="submit" className="primary-btn" disabled={!input.trim() || !configId || serverChatEnabled === false}><Send size={15}/> 发送</button>}
         </div>
       </form>
       <p className="ai-assistant-hint">对话会保存到当前账号；任务操作只生成候选，确认后仍走现有校验和 updateProjects。新建会话不会回滚已执行的操作。</p>

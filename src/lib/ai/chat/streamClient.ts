@@ -10,6 +10,7 @@ export interface StreamAiChatOptions extends AiApiOptions {
   providerConfigId?: string
   model?: string
   feature?: AiChatFeature
+  timeZone?: string
   clientMessageId?: string
   maxOutputTokens?: number
   signal?: AbortSignal
@@ -71,6 +72,7 @@ export async function streamAiChat(
     question: text,
     clientMessageId: options.clientMessageId || newClientMessageId(),
     feature: options.feature ?? 'query',
+    timeZone: options.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   }
   if (context) body.context = context
   if (options.providerConfigId) body.providerConfigId = options.providerConfigId

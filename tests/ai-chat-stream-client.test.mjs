@@ -73,6 +73,23 @@ try {
     assert.equal(seen[5].data.persisted, true)
   })
 
+  test('sends auto mode with the browser time zone and no manual feature switching', async () => {
+    let body = null
+    await streamAiChat('token', '今天有哪些任务', null, {
+      feature: 'auto',
+      timeZone: 'Asia/Shanghai',
+      clientMessageId: 'auto-1',
+      fetcher: async (_url, init) => {
+        body = JSON.parse(init.body)
+        return responseWith([wire])
+      },
+      onEvent: () => {},
+    })
+    assert.equal(body.feature, 'auto')
+    assert.equal(body.timeZone, 'Asia/Shanghai')
+    assert.equal(body.clientMessageId, 'auto-1')
+  })
+
   test('surfaces JSON errors before the stream starts', async () => {
     await assert.rejects(
       () => streamAiChat('token', '问题', null, {

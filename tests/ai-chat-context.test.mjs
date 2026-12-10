@@ -353,7 +353,7 @@ try {
   const tests = []
   const test = (name, fn) => tests.push([name, fn])
 
-  test('six commands are selected by combined intent scoring', () => {
+  test('commands are selected by combined intent scoring', () => {
     const expectations = [
       ['今天有什么安排', 'query_daily_plan'],
       ['提醒我一下有哪些逾期任务', 'query_reminders'],
@@ -371,9 +371,33 @@ try {
       assert.ok(built.context.commands.some(block => block.source === expected))
     }
     assert.deepEqual([...AI_CHAT_CONTEXT_SOURCES].sort(), [
-      'query_calendar', 'query_daily_plan', 'query_projects',
-      'query_reminders', 'query_stats', 'query_tasks',
+      'query_action_targets', 'query_calendar', 'query_checkin', 'query_daily_plan',
+      'query_projects', 'query_reminders', 'query_stats', 'query_tasks',
     ])
+  })
+
+  test('today and tomorrow questions query real due and planned tasks', () => {
+    const today = buildChatContext(projectsA, '今天有哪些任务', { today: TODAY, now: FIXED_NOW })
+    const todayTasks = today.context.commands.find(block => block.source === 'query_tasks')
+    const todayPlan = today.context.commands.find(block => block.source === 'query_daily_plan')
+    assert.deepEqual(todayTasks.data.items.map(item => item.taskId), ['t1'])
+    assert.deepEqual(todayPlan.data.scheduled.map(item => item.taskId), ['t4'])
+    assert.equal(todayPlan.data.unscheduledTotal, 0)
+
+    const tomorrow = buildChatContext(projectsA, '明天有哪些任务', { today: TODAY, now: FIXED_NOW })
+    const tomorrowTasks = tomorrow.context.commands.find(block => block.source === 'query_tasks')
+    assert.deepEqual(tomorrowTasks.data.items.map(item => item.taskId), ['t5'])
+  })
+
+  test('action requests include write target titles and check-in data', () => {
+    const targets = buildChatContext(projectsA, '把「任务-t1」的截止日期改到 12/15', { today: TODAY, now: FIXED_NOW })
+    const block = targets.context.commands.find(item => item.source === 'query_action_targets')
+    assert.ok(block)
+    assert.ok(block.data.tasks.some(task => task.taskId === 't1' && task.title === '任务-t1'))
+    assert.ok(targets.commands.includes('query_action_targets'))
+
+    const checkin = buildChatContext(projectsA, '我有哪些打卡', { today: TODAY, now: FIXED_NOW })
+    assert.ok(checkin.commands.includes('query_checkin'))
   })
 
   test('vague or irrelevant questions inject no business data', () => {
@@ -440,7 +464,7 @@ try {
   })
 
   test('malicious titles and tags cannot escape the data block or rewrite the system prompt', async () => {
-    const question = '帮我看看今天的任务'
+    const question = '任务列表'
     await chatWithContext(question, projectsA, USER, makeDeps('req-evil'))
     const sent = provider.calls.at(-1).request.messages
     const system = sent[0].content

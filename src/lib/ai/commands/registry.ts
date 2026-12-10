@@ -1,6 +1,7 @@
 import type { Priority, ProjectStatus, Status } from '../../../types'
 import { dateToDayNumber, isDateString } from '../../../date'
 import { allTasks, doneCount } from '../../plan'
+import { isCheckinActive } from '../../checkin'
 import { getPlanMeta } from '../../meta'
 import { countOverdueMarks } from '../../overdue'
 import { collectPushReminders } from '../../webPush'
@@ -548,6 +549,138 @@ function runReminderQuery(context: AiCommandContext, params: ReminderQueryParams
 }
 
 // ---------------------------------------------------------------------------
+// query_checkin
+// ---------------------------------------------------------------------------
+
+interface CheckinQueryParams {
+  date?: string
+  includeInactive: boolean
+  limit: number
+}
+
+const CHECKIN_QUERY_KEYS = ['date', 'includeInactive', 'limit'] as const
+const AI_COMMAND_MAX_ACTION_TARGETS = 80
+
+const checkinQueryParameters: readonly AiCommandParameterSchema[] = [
+  { name: 'date', type: 'date', required: false, description: '本地日期，默认今天' },
+  { name: 'includeInactive', type: 'boolean', required: false, description: '是否包含已结束的打卡任务，默认 false' },
+  { name: 'limit', type: 'integer', required: false, description: '返回条数', minimum: 1, maximum: AI_COMMAND_MAX_ITEMS },
+]
+
+function parseCheckinQuery(input: unknown): CheckinQueryParams {
+  const record = asObject(input)
+  assertKeys(record, CHECKIN_QUERY_KEYS)
+  return {
+    date: optionalDate(record, 'date', '日期'),
+    includeInactive: optionalBoolean(record, 'includeInactive', 'includeInactive') ?? false,
+    limit: optionalInteger(record, 'limit', 'limit', AI_COMMAND_DEFAULT_LIMIT, 1, AI_COMMAND_MAX_ITEMS),
+  }
+}
+
+function runCheckinQuery(context: AiCommandContext, params: CheckinQueryParams) {
+  const date = params.date ?? context.today
+  const meta = getPlanMeta([...context.projects])
+  const tasks = meta.checkinTasks.map(task => {
+    const records = meta.checkinRecords.filter(record => record.taskId === task.id)
+    const latest = records.reduce<string>((last, record) => record.date > last ? record.date : last, '')
+    return {
+      checkinTaskId: clipText(task.id, 80),
+      title: clipText(task.title),
+      startDate: taskDate(task.startDate),
+      endDate: taskDate(task.endDate),
+      active: isCheckinActive(task, date),
+      totalRecords: records.length,
+      checkedOnDate: records.some(record => record.date === date),
+      latestDate: latest,
+    }
+  }).filter(task => params.includeInactive || task.active)
+  const page = tasks.slice(0, params.limit)
+  return {
+    date,
+    tasks: page,
+    total: tasks.length,
+    truncated: tasks.length > page.length,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// query_action_targets
+// ---------------------------------------------------------------------------
+
+interface ActionTargetsParams {
+  query?: string
+  limit: number
+}
+
+const ACTION_TARGETS_KEYS = ['query', 'limit'] as const
+
+const actionTargetsParameters: readonly AiCommandParameterSchema[] = [
+  { name: 'query', type: 'string', required: false, description: '用户原始问题，用于优先返回相关任务' },
+  { name: 'limit', type: 'integer', required: false, description: '任务目标数量上限', minimum: 1, maximum: AI_COMMAND_MAX_ACTION_TARGETS },
+]
+
+function parseActionTargets(input: unknown): ActionTargetsParams {
+  const record = asObject(input)
+  assertKeys(record, ACTION_TARGETS_KEYS)
+  return {
+    query: optionalString(record, 'query', '问题', 500),
+    limit: optionalInteger(record, 'limit', 'limit', 60, 1, AI_COMMAND_MAX_ACTION_TARGETS),
+  }
+}
+
+function runActionTargets(context: AiCommandContext, params: ActionTargetsParams) {
+  const projects = readProjects(context, false)
+  const refs = projectTaskRefs(projects)
+  const text = (params.query ?? '').toLowerCase()
+  const focused: ProjectTaskRef[] = []
+  const others: ProjectTaskRef[] = []
+  for (const ref of refs) {
+    const title = ref.task.title.toLowerCase()
+    const haystack = `${ref.task.title} ${ref.project.title} ${ref.stage.title}`.toLowerCase()
+    ;(!text || haystack.includes(text) || (title && text.includes(title)) ? focused : others).push(ref)
+  }
+  const ordered = [...focused, ...others]
+  const taskPage = ordered.slice(0, params.limit)
+  const meta = getPlanMeta([...context.projects])
+  return {
+    today: context.today,
+    projects: projects.slice(0, 30).map(project => ({
+      projectId: clipText(project.id, 80),
+      title: clipText(project.title),
+      status: project.status,
+      priority: project.priority,
+      startDate: taskDate(project.startDate),
+      endDate: taskDate(project.endDate),
+    })),
+    stages: projects.slice(0, 30).flatMap(project => project.stages.slice(0, 30).map(stage => ({
+      stageId: clipText(stage.id, 80),
+      title: clipText(stage.title),
+      projectId: clipText(project.id, 80),
+      projectTitle: clipText(project.title),
+    }))),
+    tasks: taskPage.map(ref => ({
+      taskId: clipText(ref.task.id, 80),
+      title: clipText(ref.task.title),
+      projectId: clipText(ref.project.id, 80),
+      projectTitle: clipText(ref.project.title),
+      stageId: clipText(ref.stage.id, 80),
+      stageTitle: clipText(ref.stage.title),
+      status: ref.task.status,
+      priority: ref.task.priority,
+      dueDate: taskDate(ref.task.dueDate),
+    })),
+    checkins: meta.checkinTasks.slice(0, 30).map(task => ({
+      checkinTaskId: clipText(task.id, 80),
+      title: clipText(task.title),
+      startDate: taskDate(task.startDate),
+      endDate: taskDate(task.endDate),
+    })),
+    totalTasks: refs.length,
+    truncated: refs.length > taskPage.length,
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
 
@@ -603,6 +736,22 @@ register(defineCommand({
   parameters: reminderQueryParameters,
   parse: parseReminderQuery,
   execute: runReminderQuery,
+}))
+
+register(defineCommand({
+  name: 'query_checkin',
+  description: '查询常驻打卡任务及其记录概况，不会把打卡转换为普通任务。',
+  parameters: checkinQueryParameters,
+  parse: parseCheckinQuery,
+  execute: runCheckinQuery,
+}))
+
+register(defineCommand({
+  name: 'query_action_targets',
+  description: '查询项目、阶段、任务和常驻打卡的 ID/标题/关键字段，用于解析写操作目标。',
+  parameters: actionTargetsParameters,
+  parse: parseActionTargets,
+  execute: runActionTargets,
 }))
 
 export function listCommands(): AiCommandMetadata[] {

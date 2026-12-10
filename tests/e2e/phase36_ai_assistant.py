@@ -105,84 +105,78 @@ def install_ai_routes(context, state):
             user_stream_id = f"u-stream-{stream_seq}"
             assistant_stream_id = f"a-stream-{stream_seq}"
             feature = body.get("feature", "query")
-            if feature == "mutate":
-                operation = state.get("operation")
+            operation = state.get("operation")
+            answer = state.get("answer", "这是 **流式回答**。\n\n| 列 | 值 |\n| --- | --- |\n| A | 1 |\n\n```js\nconsole.log(1)\n```")
+            usage_recorded = state.get("usage_recorded", True)
+            meta_feature = "mutate" if feature == "mutate" and operation is not None else "query"
+            meta = sse("meta", {
+                "conversationId": "conv-1", "userMessageId": user_stream_id, "assistantMessageId": assistant_stream_id,
+                "requestId": "req-query", "model": "mock-model", "feature": meta_feature, "replayed": False,
+            })
+            if state.get("error_mode"):
                 body_text = "".join([
-                    sse("meta", {
-                        "conversationId": "conv-1", "userMessageId": user_stream_id, "assistantMessageId": assistant_stream_id,
-                        "requestId": "req-mutate", "model": "mock-model", "feature": "mutate", "replayed": False,
-                    }),
+                    meta,
                     sse("status", {"phase": "generating"}),
-                    sse("operation", {"proposalId": "op-1", "operation": operation}),
+                    sse("error", {
+                        "code": "provider_error", "message": "AI 服务请求失败",
+                        "retryable": True, "partial": False,
+                    }),
+                ])
+            elif state.get("invalid_action"):
+                body_text = "".join([
+                    meta,
+                    sse("status", {"phase": "generating"}),
+                    sse("error", {
+                        "code": "invalid_ai_output", "message": "AI 返回的操作无效：action.type 无效",
+                        "retryable": True, "partial": False,
+                    }),
+                ])
+            elif feature in ("auto", "mutate") and operation is not None:
+                body_text = "".join([
+                    meta,
+                    sse("status", {"phase": "generating"}),
+                    sse("operation", {"proposalId": state.get("proposal_id") or f"op-{stream_seq}", "operation": operation}),
                     sse("usage", {
                         "inputTokens": 100, "cachedInputTokens": 20, "outputTokens": 50,
-                        "reasoningTokens": 0, "totalTokens": 150, "usageRecorded": True,
+                        "reasoningTokens": 0, "totalTokens": 150, "usageRecorded": usage_recorded,
                     }),
-                    sse("done", {"finishReason": "stop", "messageId": assistant_stream_id, "usageRecorded": True, "persisted": True}),
+                    sse("done", {"finishReason": "stop", "messageId": assistant_stream_id, "usageRecorded": usage_recorded, "persisted": True}),
                 ])
-                state["messages"].append({
-                    "id": user_stream_id, "role": "user", "status": "complete", "feature": "mutate",
-                    "content": body.get("question", ""), "operation": None, "usage": None,
-                    "model": "mock-model", "requestId": "req-mutate", "clientMessageId": body.get("clientMessageId"),
-                    "finishReason": None, "errorCode": None, "createdAt": "2026-12-09T10:00:00Z",
-                })
-                state["messages"].append({
-                    "id": assistant_stream_id, "role": "assistant", "status": "complete", "feature": "mutate",
-                    "content": "", "operation": {"proposalId": "op-1", "operation": operation},
-                    "usage": {"inputTokens": 100, "cachedInputTokens": 20, "outputTokens": 50, "reasoningTokens": 0, "totalTokens": 150, "usageRecorded": True},
-                    "model": "mock-model", "requestId": "req-mutate", "clientMessageId": None,
-                    "finishReason": "stop", "errorCode": None, "createdAt": "2026-12-09T10:00:00Z",
-                })
+                answer = ""
             else:
-                answer = state.get("answer", "这是 **流式回答**。\n\n| 列 | 值 |\n| --- | --- |\n| A | 1 |\n\n```js\nconsole.log(1)\n```")
-                usage_recorded = state.get("usage_recorded", True)
-                if state.get("error_mode"):
-                    body_text = "".join([
-                        sse("meta", {
-                            "conversationId": "conv-1", "userMessageId": user_stream_id, "assistantMessageId": assistant_stream_id,
-                            "requestId": "req-error", "model": "mock-model", "feature": "query", "replayed": False,
-                        }),
-                        sse("status", {"phase": "generating"}),
-                        sse("error", {
-                            "code": "provider_error", "message": "AI 服务请求失败",
-                            "retryable": True, "partial": False,
-                        }),
-                    ])
-                else:
-                    body_text = "".join([
-                        sse("meta", {
-                            "conversationId": "conv-1", "userMessageId": user_stream_id, "assistantMessageId": assistant_stream_id,
-                            "requestId": "req-query", "model": "mock-model", "feature": "query", "replayed": False,
-                        }),
-                        sse("status", {"phase": "generating"}),
-                        sse("answer", {"delta": answer[:12]}),
-                        sse("answer", {"delta": answer[12:]}),
-                        sse("usage", {
-                            "inputTokens": 100, "cachedInputTokens": 20, "outputTokens": 50,
-                            "reasoningTokens": 0, "totalTokens": 150, "usageRecorded": usage_recorded,
-                        }),
-                        sse("done", {"finishReason": "stop", "messageId": assistant_stream_id, "usageRecorded": usage_recorded, "persisted": True}),
-                    ])
-                state["messages"].append({
-                    "id": user_stream_id, "role": "user", "status": "complete", "feature": "query",
-                    "content": body.get("question", ""), "operation": None, "usage": None,
-                    "model": "mock-model", "requestId": "req-query", "clientMessageId": body.get("clientMessageId"),
-                    "finishReason": None, "errorCode": None, "createdAt": "2026-12-09T10:00:00Z",
-                })
-                state["messages"].append({
-                    "id": assistant_stream_id, "role": "assistant",
-                    "status": "error" if state.get("error_mode") else "complete", "feature": "query",
-                    "content": "" if state.get("error_mode") else answer,
-                    "operation": None,
-                    "usage": None if state.get("error_mode") else {
+                body_text = "".join([
+                    meta,
+                    sse("status", {"phase": "generating"}),
+                    sse("answer", {"delta": answer[:12]}),
+                    sse("answer", {"delta": answer[12:]}),
+                    sse("usage", {
                         "inputTokens": 100, "cachedInputTokens": 20, "outputTokens": 50,
                         "reasoningTokens": 0, "totalTokens": 150, "usageRecorded": usage_recorded,
-                    },
-                    "model": "mock-model", "requestId": "req-query", "clientMessageId": None,
-                    "finishReason": None if state.get("error_mode") else "stop",
-                    "errorCode": "provider_error" if state.get("error_mode") else None,
-                    "createdAt": "2026-12-09T10:00:00Z",
-                })
+                    }),
+                    sse("done", {"finishReason": "stop", "messageId": assistant_stream_id, "usageRecorded": usage_recorded, "persisted": True}),
+                ])
+            state["messages"].append({
+                "id": user_stream_id, "role": "user", "status": "complete", "feature": meta_feature,
+                "content": body.get("question", ""), "operation": None, "usage": None,
+                "model": "mock-model", "requestId": "req-query", "clientMessageId": body.get("clientMessageId"),
+                "finishReason": None, "errorCode": None, "createdAt": "2026-12-09T10:00:00Z",
+            })
+            error_mode = state.get("error_mode") or state.get("invalid_action")
+            state["messages"].append({
+                "id": assistant_stream_id, "role": "assistant",
+                "status": "error" if error_mode else "complete", "feature": meta_feature,
+                "content": "" if error_mode else answer,
+                "operation": {"proposalId": state.get("proposal_id") or f"op-{stream_seq}", "operation": operation}
+                    if not error_mode and feature in ("auto", "mutate") and operation is not None else None,
+                "usage": None if error_mode else {
+                    "inputTokens": 100, "cachedInputTokens": 20, "outputTokens": 50,
+                    "reasoningTokens": 0, "totalTokens": 150, "usageRecorded": usage_recorded,
+                },
+                "model": "mock-model", "requestId": "req-query", "clientMessageId": None,
+                "finishReason": None if error_mode else "stop",
+                "errorCode": "invalid_ai_output" if state.get("invalid_action") else "provider_error" if state.get("error_mode") else None,
+                "createdAt": "2026-12-09T10:00:00Z",
+            })
             route.fulfill(status=200, content_type="text/event-stream; charset=utf-8", body=body_text)
             return
         json_route(route, {"error": "未知 AI 路由", "code": "not_found"}, 404)
@@ -206,6 +200,15 @@ def wait_cloud(predicate, timeout=10.0):
     return False
 
 
+def wait_chat_requests(state, count, timeout=10.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if len(state["chat_requests"]) >= count:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"chat request did not arrive: {len(state['chat_requests'])} < {count}")
+
+
 def has_task(title):
     return lambda projects: any(
         task.get("title") == title
@@ -213,6 +216,33 @@ def has_task(title):
         for stage in project.get("stages") or []
         for task in stage.get("tasks") or []
     )
+
+
+def task_due_date(title):
+    def find(projects):
+        for project in projects:
+            for stage in project.get("stages") or []:
+                for task in stage.get("tasks") or []:
+                    if task.get("title") == title:
+                        return task.get("dueDate", "")
+        return ""
+    return find
+
+
+def find_checkin(title):
+    def find(projects):
+        for project in projects:
+            if not project.get("isSystem"):
+                continue
+            for task in (project.get("planflowMeta") or {}).get("checkinTasks") or []:
+                if task.get("title") == title:
+                    return task
+        return None
+    return find
+
+
+def has_checkin(title):
+    return lambda projects: find_checkin(title)(projects) is not None
 
 
 def run_desktop(browser, url, state):
@@ -238,21 +268,37 @@ def run_desktop(browser, url, state):
         page.locator(".ai-assistant-composer button[type=submit]").click()
         page.wait_for_selector("text=这是", timeout=15000)
         page.wait_for_selector(".ai-assistant-message.assistant .ai-md-table", timeout=10000)
+        assert page.locator(".ai-op-preview").count() == 0, "normal chat must not render an operation card"
         request = state["chat_requests"][-1]
-        assert request["feature"] == "query", request
+        assert request["feature"] == "auto", request
         assert request["question"] == "查询今天任务", request
+        assert request.get("timeZone"), request
         assert "messages" not in request, "formal assistant must not send client history"
         assert re.match(r"^[0-9a-f-]{36}$", request["clientMessageId"], re.I), request
+        context_sources = [block.get("source") for block in (request.get("context") or {}).get("commands", [])]
+        assert "query_tasks" in context_sources, context_sources
         assert page.locator(".ai-assistant-message.user").last.inner_text().find("查询今天任务") >= 0
+
+        request_count = len(state["chat_requests"])
+        page.locator(".ai-assistant-composer textarea").fill("明天有哪些任务")
+        page.get_by_role("button", name="发送").click()
+        wait_chat_requests(state, request_count + 1)
+        tomorrow_request = state["chat_requests"][-1]
+        tomorrow_blocks = (tomorrow_request.get("context") or {}).get("commands", [])
+        tomorrow_tasks = next(block for block in tomorrow_blocks if block.get("source") == "query_tasks")
+        assert [task.get("taskId") for task in tomorrow_tasks["data"]["items"]] == ["lab-p1-t1"], tomorrow_tasks
+        assert tomorrow_tasks["data"]["items"][0]["dueDate"] == "2026-12-11", tomorrow_tasks
         overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
         assert overflow <= 1, f"desktop horizontal overflow: {overflow}"
+        page_overflow = page.evaluate("() => document.documentElement.scrollHeight - window.innerHeight")
+        assert page_overflow <= 1, f"desktop page should not scroll vertically: {page_overflow}"
 
         page.reload()
         wait_app(page)
         page.wait_for_selector(".ai-assistant-page", timeout=15000)
         page.wait_for_selector("text=这是", timeout=15000)
-        assert page.locator(".ai-assistant-message.user").last.inner_text().find("查询今天任务") >= 0
-        assert page.locator(".ai-assistant-message").count() >= 3, "conversation did not survive reload"
+        assert page.locator(".ai-assistant-message.user").last.inner_text().find("明天有哪些任务") >= 0
+        assert page.locator(".ai-assistant-message").count() >= 5, "conversation did not survive reload"
 
         state["usage_recorded"] = False
         page.locator(".ai-assistant-composer textarea").fill("用量失败测试")
@@ -273,26 +319,90 @@ def run_desktop(browser, url, state):
         assert state.get("cleared") == 1, state
         assert page.locator(".ai-assistant-message").count() == 0
 
-        page.get_by_role("tab", name="任务操作").click()
         state["operation"] = {
-            "type": "create_task", "projectId": "lab-p1", "stageId": "lab-p1-s1",
-            "title": NEW_TITLE, "priority": "high", "status": "todo",
+            "type": "task.update", "target": {"taskTitle": TASK_TITLE},
+            "changes": {"dueDate": "2026-12-15"},
+        }
+        page.locator(".ai-assistant-composer textarea").fill("把今天的测试任务的截止日期改为12/15")
+        page.get_by_role("button", name="发送").click()
+        page.wait_for_selector(".ai-op-preview", timeout=15000)
+        preview_text = page.locator(".ai-op-preview").last.inner_text()
+        assert "修改任务" in preview_text, preview_text
+        assert TASK_TITLE in preview_text, preview_text
+        assert "2026-12-15" in preview_text, preview_text
+        page.locator(".ai-op-preview").last.get_by_role("button", name="取消").click()
+        page.wait_for_selector("text=已取消，不会写入任何数据。", timeout=8000)
+        assert task_due_date(TASK_TITLE)(STATE["data"].get("ai-user") or []) == "2026-12-11"
+
+        state["operation"] = {
+            "type": "task.update", "target": {"taskTitle": TASK_TITLE},
+            "changes": {"dueDate": "2026-12-15"},
+        }
+        page.locator(".ai-assistant-composer textarea").fill("确认把截止日期改到12/15")
+        page.get_by_role("button", name="发送").click()
+        page.wait_for_selector(".ai-op-preview", timeout=15000)
+        page.locator(".ai-op-preview").last.get_by_role("button", name="确认应用").click()
+        page.locator(".ai-op-preview").last.get_by_text("已应用到本地").wait_for(timeout=10000)
+        assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == "2026-12-15"), "confirmed due date did not persist"
+
+        state["operation"] = {
+            "type": "task.create", "target": {"projectTitle": "测试项目"},
+            "changes": {"title": NEW_TITLE, "priority": "high", "status": "todo"},
         }
         page.locator(".ai-assistant-composer textarea").fill("创建一个高优先级任务")
-        page.get_by_role("button", name="生成候选").click()
+        page.get_by_role("button", name="发送").click()
         page.wait_for_selector(".ai-op-preview", timeout=15000)
-        assert page.locator(".ai-op-preview").inner_text().find(NEW_TITLE) >= 0
-        page.locator(".ai-op-preview").get_by_role("button", name="取消").click()
-        page.wait_for_selector("text=已取消，不会写入任何数据。", timeout=8000)
-        assert has_task(NEW_TITLE)(STATE["data"].get("ai-user") or []) is False
-
-        page.get_by_role("tab", name="任务操作").click()
-        page.locator(".ai-assistant-composer textarea").fill("再次创建任务")
-        page.get_by_role("button", name="生成候选").click()
-        page.wait_for_selector(".ai-op-preview", timeout=15000)
-        page.locator(".ai-op-preview").get_by_role("button", name="确认应用").click()
-        page.wait_for_selector("text=已应用到本地", timeout=10000)
+        assert page.locator(".ai-op-preview").last.inner_text().find(NEW_TITLE) >= 0
+        page.locator(".ai-op-preview").last.get_by_role("button", name="确认应用").click()
+        page.locator(".ai-op-preview").last.get_by_text("已应用到本地").wait_for(timeout=10000)
         assert wait_cloud(has_task(NEW_TITLE)), "confirmed task did not reach updateProjects"
+
+        state["operation"] = {
+            "type": "checkin_task.create",
+            "changes": {"title": "洗澡"},
+        }
+        page.locator(".ai-assistant-composer textarea").fill("帮我创建一个常驻打卡，名为洗澡，没有开始和截止日期")
+        page.get_by_role("button", name="发送").click()
+        page.wait_for_selector(".ai-op-preview", timeout=15000)
+        checkin_preview = page.locator(".ai-op-preview").last.inner_text()
+        assert "创建常驻打卡" in checkin_preview, checkin_preview
+        assert "洗澡" in checkin_preview, checkin_preview
+        assert "未设置" in checkin_preview, checkin_preview
+        page.locator(".ai-op-preview").last.get_by_role("button", name="确认应用").click()
+        page.locator(".ai-op-preview").last.get_by_text("已应用到本地").wait_for(timeout=10000)
+        assert wait_cloud(has_checkin("洗澡")), "confirmed check-in did not reach updateProjects"
+        checkin = find_checkin("洗澡")(STATE["data"].get("ai-user") or [])
+        assert checkin and checkin.get("startDate") == "" and checkin.get("endDate") == "", checkin
+        assert has_task("洗澡")(STATE["data"].get("ai-user") or []) is False
+
+        state["operation"] = {
+            "type": "checkin_task.delete",
+            "target": {"checkinTaskTitle": "洗澡"},
+        }
+        page.locator(".ai-assistant-composer textarea").fill("删除常驻打卡洗澡")
+        page.get_by_role("button", name="发送").click()
+        page.wait_for_selector(".ai-op-preview", timeout=15000)
+        delete_preview = page.locator(".ai-op-preview").last.inner_text()
+        assert "删除常驻打卡" in delete_preview, delete_preview
+        assert "0 条" in delete_preview, delete_preview
+        page.locator(".ai-op-preview").last.get_by_role("button", name="取消").click()
+        page.wait_for_selector("text=已取消，不会写入任何数据。", timeout=8000)
+        assert has_checkin("洗澡")(STATE["data"].get("ai-user") or []), "cancelled delete must keep the check-in"
+
+        state["operation"] = None
+        state["invalid_action"] = True
+        page.locator(".ai-assistant-composer textarea").fill("执行一个无效操作")
+        page.get_by_role("button", name="发送").click()
+        page.wait_for_selector("text=AI 返回的操作无效", timeout=15000)
+        assert page.locator(".ai-assistant-message.assistant").last.locator(".ai-op-preview").count() == 0, "invalid action must not render a candidate"
+        state["invalid_action"] = False
+
+        page.reload()
+        wait_app(page)
+        page.wait_for_selector(".ai-assistant-page", timeout=15000)
+        page.wait_for_selector("text=已生成操作候选", timeout=15000)
+        assert wait_cloud(has_task(NEW_TITLE)), "reload must keep executed operations"
+        assert page.locator(".ai-assistant-mode").count() == 0, "manual mode switch must be removed"
 
         page.get_by_role("button", name="新建会话").click()
         page.wait_for_selector("text=确认清除并新建", timeout=8000)
@@ -303,7 +413,7 @@ def run_desktop(browser, url, state):
         assert not errors, errors
         relevant_console = [item for item in console_errors if "realtime/v1/websocket" not in item and "[PlanFlow sync]" not in item]
         assert not relevant_console, relevant_console
-        print("PASS desktop streaming, markdown sanitization, clear and task candidate")
+        print("PASS desktop streaming, markdown sanitization, clear and task/check-in candidates")
     finally:
         context.close()
 
@@ -322,6 +432,8 @@ def run_mobile(browser, url, state):
         assert page.get_by_role("button", name=re.compile("AI 助手")).count() == 1
         page.get_by_role("button", name=re.compile("AI 助手")).click()
         page.wait_for_selector(".ai-assistant-page", timeout=15000)
+        assert not page.locator(".ai-assistant-tools").is_visible(), "mobile low-frequency settings should be collapsed"
+        page.get_by_role("button", name="设置").click()
         page.wait_for_selector("text=服务端已启用", timeout=10000)
 
         overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
@@ -330,6 +442,10 @@ def run_mobile(browser, url, state):
             "element => getComputedStyle(element).fontSize"
         )
         assert font_size == "16px", font_size
+        composer_height = page.locator(".ai-assistant-composer textarea").evaluate("element => element.getBoundingClientRect().height")
+        assert composer_height <= 60, f"composer should start as a single line: {composer_height}"
+        mobile_page_overflow = page.evaluate("() => document.documentElement.scrollHeight - window.innerHeight")
+        assert mobile_page_overflow <= 1, f"mobile page should not scroll vertically: {mobile_page_overflow}"
 
         page.locator(".ai-assistant-composer textarea").fill("手机流式问题")
         page.get_by_role("button", name="发送").click()
@@ -367,7 +483,9 @@ def main():
     proc = None
     try:
         reset_state()
-        STATE["data"]["ai-user"] = [valid_project("lab-p1", "测试项目", TASK_TITLE)]
+        fixture = valid_project("lab-p1", "测试项目", TASK_TITLE)
+        fixture["stages"][0]["tasks"][0]["dueDate"] = "2026-12-11"
+        STATE["data"]["ai-user"] = [fixture]
         proc = start_vite(port, {
             "VITE_SUPABASE_URL": f"http://127.0.0.1:{mock_port}",
             "VITE_SUPABASE_ANON_KEY": "test-anon-key",
