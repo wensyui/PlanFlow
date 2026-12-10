@@ -110,7 +110,7 @@ git push -u origin main
 - `functions/api/push/subscriptions.ts`、`status.ts`、`dispatch.ts` 由 Cloudflare Pages Functions 自动构建；`workers/push-cron.ts` 是独立 Cron Trigger Worker 入口。Preview 已部署并完成桌面端订阅/通知验证；Production 未部署、未验收。
 - Pages Functions 没有原生 `scheduled` 入口；Cron 需要单独配置 Cloudflare Cron Trigger Worker、外部定时任务或 GitHub Actions，携带 `x-planflow-cron-secret` 调用 `/api/push/dispatch`。Cron/Secret 尚无完整、可复核的真实定时推送验收；此前出现过 `invalid_cron_secret`，不能写成已通过。
 - Secrets：`SUPABASE_SERVICE_ROLE_KEY`、`VAPID_PRIVATE_KEY_JWK`、`PUSH_CRON_SECRET` 只能放 Pages/Worker Secret；`VAPID_SUBJECT`、`PUSH_REMINDER_HOUR` 可按环境配置；前端只使用 `VITE_VAPID_PUBLIC_KEY`。
-- `supabase/migrations/20261207_p1_web_push.sql` 已在当前 Supabase 项目执行并验证，保留回滚脚本；不要重复执行。Production Functions/Cron 未验收。
+- `supabase/migrations/20261207_p1_web_push.sql` 已在当前 Supabase 项目执行并验证，回滚脚本保留在 `supabase/rollbacks/20261207_p1_web_push_rollback.sql`；不要重复执行。Production Functions/Cron 未验收。
 - Functions 的 Supabase 配置接受 `SUPABASE_URL` / `SUPABASE_ANON_KEY`，也兼容 `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY`；dispatch 额外必须有 `SUPABASE_SERVICE_ROLE_KEY`。仅配置四个 Web Push 变量时，订阅鉴权可能缺少 URL/anon，dispatch 一定会因缺少 service role 返回 503。
 - `/api/push/dispatch` 只接受 Cron Secret；不要把它暴露给浏览器，也不要使用 anon key 调用发送端。
 - Preview-only 的测试通知 UI、`/api/push/test`、`PUSH_TEST_ENABLED`/`CF_PAGES_BRANCH` 专用类型、`getOwnSubscriptionByEndpoint` 和测试路由用例已移除，不进入 P1-2；已部署 Preview 的旧测试路由需下次部署才会消失。

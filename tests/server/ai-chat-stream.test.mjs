@@ -1,0 +1,517 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+const outDir = mkdtempSync(path.join(root, 'node_modules', '.tmp', 'planflow-ai-chat-stream-'))
+
+try {
+  const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc')
+  execFileSync(process.execPath, [
+    tsc,
+    path.join(root, 'src', 'date.ts'),
+    path.join(root, 'src', 'lib', 'ai', 'types.ts'),
+    path.join(root, 'src', 'lib', 'ai', 'cost.ts'),
+    path.join(root, 'src', 'lib', 'ai', 'chatContextProtocol.ts'),
+    path.join(root, 'src', 'lib', 'ai', 'chat', 'protocol.ts'),
+    path.join(root, 'src', 'lib', 'ai', 'writeProtocol.ts'),
+    path.join(root, 'functions', '_lib', 'http.ts'),
+    path.join(root, 'functions', '_lib', 'config.ts'),
+    path.join(root, 'functions', '_lib', 'types.ts'),
+    path.join(root, 'functions', '_lib', 'auth.ts'),
+    path.join(root, 'functions', '_lib', 'rateLimit.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'crypto.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'ssrf.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'types.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'store.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'providers', 'types.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'providers', 'openai-compatible.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'providers', 'registry.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'configService.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'runtime.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'chatService.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'chatStreamService.ts'),
+    path.join(root, 'functions', '_lib', 'ai', 'routeDeps.ts'),
+    path.join(root, 'functions', 'api', 'ai', 'chat', 'stream.ts'),
+    '--outDir', outDir,
+    '--rootDir', root,
+    '--module', 'commonjs',
+    '--moduleResolution', 'node',
+    '--target', 'es2022',
+    '--lib', 'ES2022,DOM,DOM.Iterable',
+    '--skipLibCheck',
+    '--esModuleInterop',
+  ], { cwd: root, stdio: 'inherit' })
+
+  const require = createRequire(import.meta.url)
+  const { AIProviderError } = require(path.join(outDir, 'functions', '_lib', 'ai', 'providers', 'types.js'))
+  const { parseAiKeyring, encryptAiApiKey } = require(path.join(outDir, 'functions', '_lib', 'ai', 'crypto.js'))
+  const { runAiChatStream } = require(path.join(outDir, 'functions', '_lib', 'ai', 'chatStreamService.js'))
+  const { handleChatStream } = require(path.join(outDir, 'functions', 'api', 'ai', 'chat', 'stream.js'))
+  const { openAiCompatibleProvider } = require(path.join(outDir, 'functions', '_lib', 'ai', 'providers', 'openai-compatible.js'))
+  const { AiChatSseParser, formatAiChatSseEvent } = require(path.join(outDir, 'src', 'lib', 'ai', 'chat', 'protocol.js'))
+
+  const keyring = parseAiKeyring(JSON.stringify({ v1: Buffer.alloc(32, 7).toString('base64') }), 'v1')
+  const userId = '11111111-1111-4111-8111-111111111111'
+  const API_KEY = 'sk-stream-must-not-leak-000000000000'
+
+  const makeConfig = async () => {
+    const encrypted = await encryptAiApiKey(API_KEY, { userId, configId: 'cfg-1', keyring })
+    return {
+      id: 'cfg-1', user_id: userId, name: 'Mock 服务', protocol: 'openai_compatible',
+      base_url: 'https://api.example.com/v1', default_model_id: 'mock-model',
+      is_default: true, enabled: true, last_test_status: 'ok', last_test_at: null,
+      last_test_error: null, last_test_latency_ms: null,
+      api_key_ciphertext: encrypted.ciphertext, api_key_iv: encrypted.iv,
+      api_key_version: encrypted.keyVersion, api_key_last4: encrypted.last4,
+      key_updated_at: '2026-12-09T00:00:00.000Z', created_at: '2026-12-09T00:00:00.000Z',
+      updated_at: '2026-12-09T00:00:00.000Z',
+    }
+  }
+
+  class MockStore {
+    constructor(config) {
+      this.config = config
+      this.events = []
+      this.failUsage = false
+    }
+    async getProviderConfig(owner, id) { return owner === userId && id === 'cfg-1' ? structuredClone(this.config) : null }
+    async getDefaultProviderConfig(owner) { return owner === userId ? structuredClone(this.config) : null }
+    async getActivePricing() { return null }
+    async insertUsageEvent(input) {
+      if (this.failUsage) throw new Error('usage unavailable')
+      if (this.events.some(item => item.request_id === input.request_id)) return null
+      const row = { id: `event-${this.events.length + 1}`, ...input }
+      this.events.push(row)
+      return row
+    }
+  }
+
+  class MockProvider {
+    constructor(chunks = [], error = null) {
+      this.protocol = 'openai_compatible'
+      this.chunks = chunks
+      this.error = error
+      this.calls = []
+    }
+    async listModels() { return [] }
+    async complete() { throw new Error('complete must not be used') }
+    async *stream(request, connection) {
+      this.calls.push({ request, connection })
+      if (this.error) throw this.error
+      for (const chunk of this.chunks) yield chunk
+    }
+  }
+
+  class MockConversationStore {
+    constructor() {
+      this.conversation = {
+        id: 'conv-1', user_id: userId, generation: 1,
+        created_at: '2026-12-09T09:00:00.000Z', updated_at: '2026-12-09T09:00:00.000Z',
+      }
+      this.messages = []
+      this.nextSeq = 1
+      this.forceStale = false
+    }
+
+    async getOrCreateConversation() { return structuredClone(this.conversation) }
+
+    async listRecentChatMessages() { return structuredClone(this.messages) }
+
+    async findChatAssistantReply(owner, conversationId, userMessageId) {
+      return structuredClone(this.messages.find(item => item.reply_to_message_id === userMessageId) || null)
+    }
+
+    async insertChatUserMessage(input) {
+      const existing = this.messages.find(item => item.client_message_id === input.client_message_id)
+      if (existing) return { message: structuredClone(existing), duplicate: true }
+      const row = {
+        id: `msg-${this.nextSeq}`, conversation_id: input.conversation_id, user_id: input.user_id,
+        seq: this.nextSeq, generation: input.generation, role: 'user', status: 'complete',
+        feature: input.feature, content: input.content, operation: null, usage: null,
+        model: input.model, request_id: input.request_id, client_message_id: input.client_message_id,
+        reply_to_message_id: null, finish_reason: null, error_code: null,
+        created_at: '2026-12-09T10:00:00.000Z', updated_at: '2026-12-09T10:00:00.000Z',
+      }
+      this.nextSeq += 1
+      this.messages.push(row)
+      return { message: structuredClone(row), duplicate: false }
+    }
+
+    async insertChatAssistantMessage(input) {
+      const existing = this.messages.find(item => item.reply_to_message_id === input.reply_to_message_id)
+      if (existing) return structuredClone(existing)
+      const row = {
+        id: `msg-${this.nextSeq}`, conversation_id: input.conversation_id, user_id: input.user_id,
+        seq: this.nextSeq, generation: input.generation, role: 'assistant', status: 'streaming',
+        feature: input.feature, content: '', operation: null, usage: null,
+        model: input.model, request_id: input.request_id, client_message_id: null,
+        reply_to_message_id: input.reply_to_message_id, finish_reason: null, error_code: null,
+        created_at: '2026-12-09T10:00:00.000Z', updated_at: '2026-12-09T10:00:00.000Z',
+      }
+      this.nextSeq += 1
+      this.messages.push(row)
+      return structuredClone(row)
+    }
+
+    async updateChatAssistantMessage(owner, messageId, generation, patch) {
+      if (this.forceStale) return false
+      const row = this.messages.find(item => item.id === messageId && item.generation === generation)
+      if (!row) return false
+      Object.assign(row, structuredClone(patch), { updated_at: '2026-12-09T10:00:00.000Z' })
+      return true
+    }
+  }
+
+  const makeDeps = (store, provider, overrides = {}) => ({
+    store, keyring, ssrf: { allowedPorts: [443] }, timeoutMs: 1_000,
+    providerResolver: protocol => protocol === 'openai_compatible' ? provider : null,
+    chatEnabled: true, writeEnabled: true, now: () => new Date('2026-12-09T10:00:00.000Z'),
+    requestId: 'e1111111-1111-4111-8111-111111111111',
+    ...overrides,
+  })
+
+  const collect = async (userIdValue, input, deps) => {
+    const events = []
+    for await (const event of runAiChatStream(userIdValue, input, deps)) events.push(event)
+    return events
+  }
+
+  const tests = []
+  const test = (name, fn) => tests.push([name, fn])
+
+  test('streams answer deltas, separates metadata and usage, and never forwards reasoning', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'reasoning', delta: '内部推理不应暴露' },
+      { type: 'text', delta: '第一段' },
+      { type: 'text', delta: '第二段' },
+      { type: 'usage', usage: { inputTokens: 100, cachedInputTokens: 20, outputTokens: 50, reasoningTokens: 30, totalTokens: 150, source: 'provider' } },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, { question: '今天做什么', clientMessageId: 'c1' }, makeDeps(store, provider))
+    assert.deepEqual(events.map(item => item.event), ['meta', 'status', 'answer', 'answer', 'usage', 'done'])
+    assert.equal(events[0].data.requestId, 'e1111111-1111-4111-8111-111111111111')
+    assert.equal(events[2].data.delta, '第一段')
+    assert.equal(events[3].data.delta, '第二段')
+    assert.equal(events[4].data.reasoningTokens, 30)
+    assert.equal(events[4].data.usageRecorded, true)
+    assert.equal(events[5].data.finishReason, 'stop')
+    assert.equal(JSON.stringify(events).includes('内部推理'), false)
+    assert.equal(store.events.length, 1)
+    assert.equal(store.events[0].status, 'success')
+    assert.equal(store.events[0].output_tokens, 50)
+    assert.equal(provider.calls.length, 1)
+    assert.match(provider.calls[0].request.messages.at(-1).content, /今天做什么/)
+    assert.doesNotMatch(provider.calls[0].request.messages[0].content, /内部推理/)
+  })
+
+  test('provider failure emits an error event and records provider_error usage', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([], new AIProviderError('upstream', 'upstream down', 500, true))
+    const events = await collect(userId, { question: '查询项目' }, makeDeps(store, provider))
+    assert.deepEqual(events.map(item => item.event), ['meta', 'status', 'error'])
+    assert.equal(events[2].data.code, 'provider_error')
+    assert.equal(events[2].data.retryable, true)
+    assert.equal(store.events.length, 1)
+    assert.equal(store.events[0].status, 'provider_error')
+    assert.equal(store.events[0].input_tokens, null)
+  })
+
+  test('timeout is mapped to provider_timeout', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([], new AIProviderError('timeout', 'slow', null, true))
+    const events = await collect(userId, { question: '查询项目' }, makeDeps(store, provider))
+    assert.equal(events.at(-1).event, 'error')
+    assert.equal(events.at(-1).data.code, 'provider_timeout')
+    assert.equal(store.events[0].status, 'timeout')
+  })
+
+  test('usage write failure does not block the completed answer', async () => {
+    const store = new MockStore(await makeConfig())
+    store.failUsage = true
+    const provider = new MockProvider([
+      { type: 'text', delta: '回答仍应返回' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, { question: '查询项目' }, makeDeps(store, provider))
+    assert.equal(events.at(-1).event, 'done')
+    assert.equal(events.at(-1).data.usageRecorded, false)
+    assert.equal(events.find(item => item.event === 'usage').data.usageRecorded, false)
+    assert.equal(events.some(item => item.event === 'answer' && item.data.delta === '回答仍应返回'), true)
+  })
+
+  test('mutate mode buffers JSON and emits one operation event without answer deltas', async () => {
+    const store = new MockStore(await makeConfig())
+    const proposal = { type: 'create_task', projectId: 'p1', stageId: 's1', title: 'AI 任务' }
+    const provider = new MockProvider([
+      { type: 'text', delta: JSON.stringify({ operation: proposal }) },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, { question: '创建任务', feature: 'mutate' }, makeDeps(store, provider))
+    assert.equal(events.some(item => item.event === 'answer'), false)
+    const operation = events.find(item => item.event === 'operation')
+    assert.ok(operation)
+    assert.equal(operation.data.operation.type, 'create_task')
+    assert.equal(operation.data.operation.projectId, 'p1')
+    assert.equal(operation.data.operation.stageId, 's1')
+    assert.equal(operation.data.operation.title, 'AI 任务')
+    assert.match(operation.data.proposalId, /^[0-9a-f-]{36}$/i)
+    assert.equal(events.at(-1).event, 'done')
+  })
+
+  test('invalid mutate output is recorded as invalid_output and not emitted as operation', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'text', delta: 'not json' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, { question: '创建任务', feature: 'mutate' }, makeDeps(store, provider))
+    assert.equal(events.some(item => item.event === 'operation'), false)
+    assert.equal(events.at(-1).event, 'error')
+    assert.equal(events.at(-1).data.code, 'invalid_ai_output')
+    assert.equal(store.events.length, 1)
+    assert.equal(store.events[0].status, 'invalid_output')
+  })
+
+  test('cancel is reported as provider_aborted and partial output is flagged', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'text', delta: '部分回答' },
+    ])
+    const original = provider.stream.bind(provider)
+    provider.stream = async function* (request, connection) {
+      for await (const chunk of original(request, connection)) yield chunk
+      throw new AIProviderError('aborted', 'cancelled', null, false)
+    }
+    const events = await collect(userId, { question: '查询项目' }, makeDeps(store, provider))
+    assert.equal(events.at(-1).event, 'error')
+    assert.equal(events.at(-1).data.code, 'provider_aborted')
+    assert.equal(events.at(-1).data.partial, true)
+  })
+
+  test('cancel persists the partial assistant message as cancelled', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    const provider = new MockProvider([{ type: 'text', delta: '半截回答' }])
+    const original = provider.stream.bind(provider)
+    provider.stream = async function* (request, connection) {
+      for await (const chunk of original(request, connection)) yield chunk
+      throw new AIProviderError('aborted', 'cancelled', null, false)
+    }
+    const events = await collect(
+      userId,
+      { question: '取消的问题', clientMessageId: 'cancel-c1' },
+      makeDeps(store, provider, { conversationStore }),
+    )
+    assert.equal(events.at(-1).event, 'error')
+    assert.equal(events.at(-1).data.code, 'provider_aborted')
+    const assistant = conversationStore.messages.find(item => item.role === 'assistant')
+    assert.equal(assistant.status, 'cancelled')
+    assert.equal(assistant.content, '半截回答')
+    assert.equal(assistant.error_code, 'provider_aborted')
+  })
+
+  test('persists user and assistant messages and uses stored history, not client history', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    conversationStore.messages.push(
+      {
+        id: 'old-user', conversation_id: 'conv-1', user_id: userId, seq: 1, generation: 1,
+        role: 'user', status: 'complete', feature: 'query', content: '上一轮问题', operation: null,
+        usage: null, model: 'mock-model', request_id: 'old-1', client_message_id: 'old-c1',
+        reply_to_message_id: null, finish_reason: null, error_code: null,
+        created_at: '2026-12-09T09:00:00.000Z', updated_at: '2026-12-09T09:00:00.000Z',
+      },
+      {
+        id: 'old-assistant', conversation_id: 'conv-1', user_id: userId, seq: 2, generation: 1,
+        role: 'assistant', status: 'complete', feature: 'query', content: '上一轮回答', operation: null,
+        usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 2, reasoningTokens: 0, totalTokens: 3, usageRecorded: true },
+        model: 'mock-model', request_id: 'old-1', client_message_id: null,
+        reply_to_message_id: 'old-user', finish_reason: 'stop', error_code: null,
+        created_at: '2026-12-09T09:00:00.000Z', updated_at: '2026-12-09T09:00:00.000Z',
+      },
+    )
+    const provider = new MockProvider([
+      { type: 'text', delta: '新的回答' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(
+      userId,
+      { question: '新的问题', clientMessageId: 'new-c1' },
+      makeDeps(store, provider, { conversationStore }),
+    )
+    assert.equal(events[0].event, 'meta')
+    assert.equal(events[0].data.conversationId, 'conv-1')
+    assert.match(events[0].data.userMessageId, /^msg-/)
+    assert.match(events[0].data.assistantMessageId, /^msg-/)
+    assert.notEqual(events[0].data.userMessageId, events[0].data.assistantMessageId)
+    assert.equal(events.at(-1).event, 'done')
+    assert.equal(events.at(-1).data.persisted, true)
+    assert.equal(conversationStore.messages.length, 4)
+    const user = conversationStore.messages.find(item => item.client_message_id === 'new-c1')
+    assert.equal(user.content, '新的问题')
+    const assistant = conversationStore.messages.find(item => item.reply_to_message_id === user.id)
+    assert.equal(assistant.status, 'complete')
+    assert.equal(assistant.content, '新的回答')
+    assert.equal(assistant.finish_reason, 'stop')
+    assert.equal(assistant.usage.usageRecorded, true)
+    const sent = provider.calls[0].request.messages.map(item => item.content)
+    assert.equal(sent.includes('上一轮问题'), true)
+    assert.equal(sent.includes('上一轮回答'), true)
+    assert.equal(sent.some(item => item === ''), false)
+    assert.equal(sent.at(-1), '新的问题')
+  })
+
+  test('duplicate clientMessageId replays the stored reply without calling the provider', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    conversationStore.messages.push(
+      {
+        id: 'dup-user', conversation_id: 'conv-1', user_id: userId, seq: 1, generation: 1,
+        role: 'user', status: 'complete', feature: 'query', content: '重复问题', operation: null,
+        usage: null, model: 'mock-model', request_id: 'dup-request', client_message_id: 'dup-c1',
+        reply_to_message_id: null, finish_reason: null, error_code: null,
+        created_at: '2026-12-09T09:00:00.000Z', updated_at: '2026-12-09T09:00:00.000Z',
+      },
+      {
+        id: 'dup-assistant', conversation_id: 'conv-1', user_id: userId, seq: 2, generation: 1,
+        role: 'assistant', status: 'complete', feature: 'query', content: '已存回答',
+        operation: null,
+        usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 2, reasoningTokens: 0, totalTokens: 3, usageRecorded: true },
+        model: 'mock-model', request_id: 'dup-request', client_message_id: null,
+        reply_to_message_id: 'dup-user', finish_reason: 'stop', error_code: null,
+        created_at: '2026-12-09T09:00:00.000Z', updated_at: '2026-12-09T09:00:00.000Z',
+      },
+    )
+    const provider = new MockProvider([{ type: 'text', delta: '不应生成' }])
+    const events = await collect(
+      userId,
+      { question: '重复问题', clientMessageId: 'dup-c1' },
+      makeDeps(store, provider, { conversationStore }),
+    )
+    assert.equal(provider.calls.length, 0)
+    assert.equal(events[0].data.replayed, true)
+    assert.equal(events.some(item => item.event === 'answer' && item.data.delta === '已存回答'), true)
+    assert.equal(events.at(-1).event, 'done')
+  })
+
+  test('a clear during streaming makes the final update stale and never revives the conversation', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    conversationStore.forceStale = true
+    const provider = new MockProvider([
+      { type: 'text', delta: '流式内容' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(
+      userId,
+      { question: '清除中的问题', clientMessageId: 'stale-c1' },
+      makeDeps(store, provider, { conversationStore }),
+    )
+    assert.equal(events.some(item => item.event === 'done'), false)
+    assert.equal(events.at(-1).event, 'error')
+    assert.equal(events.at(-1).data.code, 'conversation_cleared')
+    assert.equal(events.at(-1).data.partial, true)
+  })
+
+  test('the OpenAI-compatible adapter parses reasoning, text, final usage and finish', async () => {
+    const wire = [
+      'data: {"choices":[{"delta":{"reasoning_content":"思考中"}}]}',
+      'data: {"choices":[{"delta":{"content":"回答"}}]}',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"completion_tokens_details":{"reasoning_tokens":3}}}',
+      'data: [DONE]',
+      '',
+    ].join('\n\n')
+    const encoded = new TextEncoder().encode(wire)
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoded.slice(0, 17))
+        controller.enqueue(encoded.slice(17, 49))
+        controller.enqueue(encoded.slice(49))
+        controller.close()
+      },
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    const connection = {
+      protocol: 'openai_compatible', baseUrl: 'https://api.example.com/v1',
+      apiKey: 'sk-test', model: 'mock-model', timeoutMs: 1_000,
+      ssrf: { allowedPorts: [443] },
+      resolver: async () => ['1.1.1.1'],
+      fetcher: async () => response,
+    }
+    const chunks = []
+    for await (const chunk of openAiCompatibleProvider.stream({
+      messages: [{ role: 'user', content: '问题' }],
+      responseFormat: 'text', maxOutputTokens: 20, temperature: 0,
+    }, connection)) chunks.push(chunk)
+    assert.equal(chunks.filter(item => item.type === 'reasoning').map(item => item.delta).join(''), '思考中')
+    assert.equal(chunks.filter(item => item.type === 'text').map(item => item.delta).join(''), '回答')
+    const usage = chunks.find(item => item.type === 'usage')
+    assert.equal(usage.usage.totalTokens, 15)
+    assert.equal(usage.usage.reasoningTokens, 3)
+    assert.equal(chunks.find(item => item.type === 'finish').reason, 'stop')
+  })
+
+  test('the route returns text/event-stream and writes the generator to the wire', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'text', delta: '线路回答' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async url => {
+      if (String(url).includes('/auth/v1/user')) return new Response(JSON.stringify({ id: userId }), { status: 200 })
+      throw new Error(`unexpected fetch: ${url}`)
+    }
+    try {
+      const request = new Request('https://planflow.test/api/ai/chat/stream', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer good-token' },
+        body: JSON.stringify({ question: '线路问题', clientMessageId: 'wire-c1' }),
+      })
+      const response = await handleChatStream({ request, env: { SUPABASE_URL: 'https://supabase.test', SUPABASE_ANON_KEY: 'anon-test' }, params: {} }, makeDeps(store, provider))
+      assert.equal(response.status, 200)
+      assert.match(response.headers.get('content-type') || '', /text\/event-stream/)
+      const wire = await response.text()
+      assert.match(wire, /event: meta/)
+      assert.match(wire, /event: answer/)
+      assert.match(wire, /event: done/)
+      assert.match(wire, /线路回答/)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  test('SSE encoder and incremental parser preserve event boundaries and split chunks', () => {
+    const wire = formatAiChatSseEvent('answer', { delta: '你好' })
+      + formatAiChatSseEvent('done', { finishReason: 'stop', messageId: null, usageRecorded: true, persisted: false })
+    const parser = new AiChatSseParser()
+    const events = []
+    for (const part of [wire.slice(0, 7), wire.slice(7, 19), wire.slice(19)]) {
+      events.push(...parser.push(part))
+    }
+    events.push(...parser.flush())
+    assert.deepEqual(events.map(item => item.event), ['answer', 'done'])
+    assert.equal(events[0].data.delta, '你好')
+    assert.equal(events[1].data.usageRecorded, true)
+  })
+
+  let failed = 0
+  for (const [name, fn] of tests) {
+    try {
+      await fn()
+      console.log(`PASS ${name}`)
+    } catch (error) {
+      failed += 1
+      console.error(`FAIL ${name}`)
+      console.error(error)
+    }
+  }
+  if (failed) process.exitCode = 1
+  else console.log(`ALL ${tests.length} AI STREAM TESTS PASSED`)
+} finally {
+  rmSync(outDir, { recursive: true, force: true })
+}

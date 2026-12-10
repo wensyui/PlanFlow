@@ -424,7 +424,7 @@ try {
 
   test('A2 migration adds manual provenance and keeps rollback explicit', () => {
     const migration = readFileSync(path.join(root, 'supabase', 'migrations', '20261209_p1_ai_usage.sql'), 'utf8')
-    const rollback = readFileSync(path.join(root, 'supabase', 'migrations', '20261209_p1_ai_usage_rollback.sql'), 'utf8')
+    const rollback = readFileSync(path.join(root, 'supabase', 'rollbacks', '20261209_p1_ai_usage_rollback.sql'), 'utf8')
     assert.match(migration, /manual/)
     assert.match(migration, /manual_usage_requests/)
     assert.match(rollback, /usage_source = 'estimated'/)

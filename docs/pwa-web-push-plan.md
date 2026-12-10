@@ -18,7 +18,7 @@
 - `tests/unit.test.mjs`：订阅校验、深链、提醒候选、API 合约 Mock。
 - `tests/e2e/phase30_web_push.py`：本地深链、设置页和订阅/退订 API Mock。
 - `functions/_lib/`、`functions/api/push/`：JWT 验证、订阅/状态、Cron dispatch、Web Crypto 加密/VAPID、去重与失败处理；`workers/push-cron.ts`：独立 Cron Trigger Worker 入口。
-- `supabase/migrations/20261207_p1_web_push.sql` 和回滚脚本：已在当前 Supabase 项目执行并验证权限，不要重复执行。
+- `supabase/migrations/20261207_p1_web_push.sql` 和回滚脚本 `supabase/rollbacks/20261207_p1_web_push_rollback.sql`：已在当前 Supabase 项目执行并验证权限，不要重复执行。
 - `tests/server/push.test.mjs`：收尾后 18 项服务端 Mock 测试。
 - Preview-only 的测试通知 UI、`/api/push/test` 路由和专用 Store 方法已移除，不进入 P1-2 基线。
 
@@ -219,7 +219,7 @@ RLS：`auth.uid() = user_id` 的 select/insert/update/delete 策略。客户端�
 已完成：
 
 1. 生成 VAPID 公私钥；私钥只写入 Cloudflare Secret，公钥写入 Preview 前端变量。
-2. 执行 `push_subscriptions`/`push_deliveries` SQL、索引和 RLS，并验证权限；保留回滚脚本。
+2. 执行 `push_subscriptions`/`push_deliveries` SQL、索引和 RLS，并验证权限；回滚脚本保留在 `supabase/rollbacks/`。
 3. 实现并 Mock Cloudflare Pages Functions：JWT 校验、订阅 upsert/delete/status、Cron 发送、410 清理、去重。
 4. 本地 Mock 通过后部署 Preview，未直接推送 Production。
 5. 配置 Preview 环境变量和 Supabase 相关地址；完成桌面端订阅/通知验证。

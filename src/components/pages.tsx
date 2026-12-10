@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity, Archive, ArrowLeft, ArrowRight, BookOpen, CalendarCheck, CalendarDays, Check, CheckCircle2,
+  Activity, Archive, ArrowLeft, ArrowRight, BookOpen, Bot, CalendarCheck, CalendarDays, Check, CheckCircle2,
   ChevronRight, Clock3, Cloud, Code2, Database, Download, Eye, FlaskConical, FolderKanban, GraduationCap, HardDrive, Layers, LogIn, LogOut, MoreHorizontal, Pencil, Plane, Plus, RefreshCw, Search, Settings, Sparkles, Trash2,
 } from 'lucide-react'
 import type { FocusSession, OverdueMark, Project, Review, Stage, Status, Task, TimeEntry } from '../types'
@@ -89,8 +89,8 @@ export function TodayPage({today,todayTasks,upcoming,onOpen,onDone}:{today:strin
   </>
 }
 
-export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout,aiLabEnabled=false}:{userEmail:string|null;onNavigate:(page:'today'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'ai-lab'|'settings')=>void;onLogin:()=>void;onLogout:()=>void;aiLabEnabled?:boolean}) {
-  type MoreLink = ['today'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'ai-lab'|'settings',ReactNode,string,string]
+export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout,aiLabEnabled=false}:{userEmail:string|null;onNavigate:(page:'today'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'assistant'|'ai-lab'|'settings')=>void;onLogin:()=>void;onLogout:()=>void;aiLabEnabled?:boolean}) {
+  type MoreLink = ['today'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'assistant'|'ai-lab'|'settings',ReactNode,string,string]
   const links: MoreLink[] = [
     ['today',<CalendarCheck size={18}/>,'今日任务','今天到期与逾期'],
     ['schedule',<Clock3 size={18}/>,'每日计划','按小时安排一天'],
@@ -100,7 +100,8 @@ export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout,aiLabEnabl
     ['ai',<Sparkles size={18}/>,'AI 管理','服务、价格与用量'],
     ['settings',<Settings size={18}/>,'设置与数据','账号、同步与备份'],
   ]
-  if (aiLabEnabled) links.splice(6, 0, ['ai-lab',<FlaskConical size={18}/>,'AI 测试','只读上下文工作台'])
+  if (aiLabEnabled) links.splice(6, 0, ['assistant',<Bot size={18}/>,'AI 助手','流式问答与任务操作'])
+  if (aiLabEnabled) links.splice(7, 0, ['ai-lab',<FlaskConical size={18}/>,'AI 测试','只读上下文工作台'])
   return <>
     <div className="page-heading mobile-my-heading"><div><h1>我的</h1></div></div>
     <section className="panel mobile-account-panel"><div className="mobile-account-avatar">{(userEmail?.[0] || 'P').toUpperCase()}</div><div><b>{userEmail || '本地体验模式'}</b><small>{userEmail ? '云端同步已开启' : '数据保存在当前浏览器'}</small></div>{userEmail ? <button type="button" className="secondary-btn small" onClick={onLogout}><LogOut size={14}/> 退出登录</button> : <button type="button" className="primary-btn small" onClick={onLogin}><LogIn size={14}/> 登录</button>}</section>

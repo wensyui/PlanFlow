@@ -21,6 +21,7 @@ import type {
   AIMessage,
   AIProvider,
   AIProviderConnection,
+  AIProviderUsage,
 } from './providers/types'
 import type { AiSsrfOptions } from './ssrf'
 import type {
@@ -72,13 +73,21 @@ export function buildAiWriteSystemPrompt(boundary?: ChatContextBoundary): string
   return [buildAiChatSystemPrompt(boundary), AI_WRITE_SYSTEM_PROMPT].join('\n\n')
 }
 
+/** Builds the correct server-owned prompt for a request without exposing the boundary type. */
+export function buildAiChatSystemPromptFor(feature: 'query' | 'mutate', nonce?: string): string {
+  const boundary = nonce ? contextBoundary(nonce) : undefined
+  return feature === 'mutate'
+    ? buildAiWriteSystemPrompt(boundary)
+    : buildAiChatSystemPrompt(boundary)
+}
+
 function stripJsonFence(text: string): string {
   const trimmed = text.trim()
   const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed)
   return fenced ? fenced[1].trim() : trimmed
 }
 
-function parseMutationOutput(text: string): { ok: true; operation: unknown | null } | { ok: false } {
+export function parseMutationOutput(text: string): { ok: true; operation: unknown | null } | { ok: false } {
   let value: unknown
   try {
     value = JSON.parse(stripJsonFence(text))
@@ -173,7 +182,7 @@ export interface AiChatMutateReply {
 
 export type AiChatResult = AiChatReply | AiChatMutateReply
 
-interface ParsedChatContext {
+export interface ParsedChatContext {
   json: string
   truncated: boolean
 }
@@ -224,7 +233,7 @@ function optionalTemperature(value: unknown): number {
   return number
 }
 
-function parseMessages(value: unknown): AIMessage[] {
+export function parseMessages(value: unknown): AIMessage[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new HttpError(400, 'invalid_request', 'messages 不能为空')
   }
@@ -316,7 +325,7 @@ function assertSafeContextValue(value: unknown, depth: number, budget: { nodes: 
  * validation only guarantees shape, size and that no forbidden fields are
  * present. It never proves the data belongs to the authenticated user.
  */
-function parseChatContext(value: unknown): ParsedChatContext | null {
+export function parseChatContext(value: unknown): ParsedChatContext | null {
   if (value === undefined || value === null) return null
   if (!isPlainObject(value)) throw invalidRequest('context 格式无效')
   for (const key of Object.keys(value)) {
@@ -405,7 +414,7 @@ function parseChatInput(input: AiChatInput): ChatValues {
   }
 }
 
-async function resolveConfig(
+export async function resolveConfig(
   userId: string,
   providerConfigId: string | null,
   store: AiChatStore,
@@ -420,7 +429,7 @@ async function resolveConfig(
   return row
 }
 
-async function decryptKey(row: AiProviderConfigRow, keyring: AiKeyring): Promise<string> {
+export async function decryptKey(row: AiProviderConfigRow, keyring: AiKeyring): Promise<string> {
   try {
     return await decryptAiApiKey({
       ciphertext: row.api_key_ciphertext,
@@ -441,7 +450,7 @@ async function decryptKey(row: AiProviderConfigRow, keyring: AiKeyring): Promise
 }
 
 /** Maps provider failures to safe client errors; upstream messages are never echoed. */
-function providerFailure(error: unknown): HttpError {
+export function providerFailure(error: unknown): HttpError {
   if (error instanceof HttpError) return error
   if (error instanceof AIProviderError) {
     if (error.code === 'timeout') return new HttpError(504, 'provider_timeout', 'AI 服务请求超时')
@@ -454,17 +463,17 @@ function providerFailure(error: unknown): HttpError {
   return new HttpError(502, 'provider_error', 'AI 服务请求失败')
 }
 
-function failureStatus(failure: HttpError): AiUsageStatus {
+export function failureStatus(failure: HttpError): AiUsageStatus {
   return failure.code === 'provider_timeout' ? 'timeout' : 'provider_error'
 }
 
-function usageSourceOf(result: AICompletionResult): AiUsageEventInsert['usage_source'] {
+export function usageSourceOf(result: { usage: AIProviderUsage }): AiUsageEventInsert['usage_source'] {
   if (result.usage.source === 'provider') return 'provider'
   if (result.usage.source === 'estimated') return 'estimated'
   return 'unknown'
 }
 
-function logUsageWriteFailure(requestId: string, error: unknown): void {
+export function logUsageWriteFailure(requestId: string, error: unknown): void {
   // Never log provider keys, prompts or request bodies.
   console.error('ai_chat_usage_write_failed', {
     requestId,

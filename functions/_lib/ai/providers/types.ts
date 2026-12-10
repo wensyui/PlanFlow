@@ -14,11 +14,19 @@ export interface AICompletionRequest {
   signal?: AbortSignal
 }
 
+export type AIStreamChunk =
+  | { type: 'reasoning'; delta: string }
+  | { type: 'text'; delta: string }
+  | { type: 'usage'; usage: AIProviderUsage }
+  | { type: 'finish'; reason: AICompletionResult['finishReason'] }
+
 export interface AIProviderUsage {
   inputTokens: number | null
   cachedInputTokens: number | null
   outputTokens: number | null
   totalTokens: number | null
+  /** Thinking tokens are included in outputTokens by OpenAI-compatible APIs. */
+  reasoningTokens?: number | null
   source: 'provider' | 'estimated' | 'unknown'
 }
 
@@ -84,4 +92,5 @@ export interface AIProvider {
   readonly protocol: AiProtocol
   listModels(connection: AIProviderConnection, signal?: AbortSignal): Promise<AIModelInfo[]>
   complete(request: AICompletionRequest, connection: AIProviderConnection): Promise<AICompletionResult>
+  stream(request: AICompletionRequest, connection: AIProviderConnection): AsyncIterable<AIStreamChunk>
 }

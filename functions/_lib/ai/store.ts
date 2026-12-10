@@ -15,6 +15,15 @@ import type {
   AiUsageRollupDayRow,
   AiUsageRollupDayUpsert,
 } from './types'
+import type {
+  AiChatAssistantMessageInsert,
+  AiChatAssistantMessagePatch,
+  AiChatConversationRow,
+  AiChatMessageRow,
+  AiChatTrimRow,
+  AiChatUserMessageInsert,
+} from './conversationTypes'
+import { chatTrimCutoff } from './chatTrim'
 
 const SAFE_CONFIG_COLUMNS = [
   'id', 'user_id', 'name', 'protocol', 'base_url', 'default_model_id',
@@ -88,8 +97,10 @@ function tableOf(path: string): string {
 }
 
 /**
- * Service-role access is deliberately limited to the five AI tables.
- * Every query includes a user_id filter derived from the verified JWT.
+ * Service-role access is deliberately limited to the AI configuration,
+ * pricing, usage and chat tables. Every query includes a user_id filter
+ * derived from the verified JWT (service-only rollup queries are the explicit
+ * exception and are never exposed to the browser).
  */
 export class AiAdminStore {
   private base: string
@@ -478,5 +489,219 @@ export class AiAdminStore {
     const rows = await response.json() as AiUsageRollupDayRow[]
     if (!rows[0]) throw new HttpError(500, 'ai_rollup_write_failed', 'AI 聚合状态写入返回为空')
     return rows[0]
+  }
+
+  // -------------------------------------------------------------------------
+  // Single AI chat conversation. Chat history is deliberately separate from
+  // user_projects and only written through this service-role store.
+  // -------------------------------------------------------------------------
+
+  private async findConversation(userId: string): Promise<AiChatConversationRow | null> {
+    const rows = await this.requestJson<AiChatConversationRow[]>(
+      `ai_chat_conversations?user_id=eq.${encodeURIComponent(userId)}&select=*&limit=1`,
+    )
+    return rows[0] ?? null
+  }
+
+  async getOrCreateConversation(userId: string): Promise<AiChatConversationRow> {
+    const existing = await this.findConversation(userId)
+    if (existing) return existing
+    const response = await this.request('ai_chat_conversations', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify([{ user_id: userId }]),
+    })
+    if (response.status === 409) {
+      const raced = await this.findConversation(userId)
+      if (raced) return raced
+      throw new HttpError(409, 'ai_chat_conversation_conflict', 'AI 会话创建冲突，请重试')
+    }
+    if (!response.ok) throw new HttpError(response.status, 'ai_chat_conversation_failed', 'AI 会话创建失败')
+    const rows = await response.json() as AiChatConversationRow[]
+    if (!rows[0]) throw new HttpError(500, 'ai_chat_conversation_failed', 'AI 会话创建返回为空')
+    return rows[0]
+  }
+
+  async listRecentChatMessages(
+    userId: string,
+    conversationId: string,
+    generation: number,
+    limit = 20,
+  ): Promise<AiChatMessageRow[]> {
+    const safeLimit = Math.max(1, Math.min(300, Math.trunc(limit)))
+    const rows = await this.requestJson<AiChatMessageRow[]>(
+      `ai_chat_messages?user_id=eq.${encodeURIComponent(userId)}`
+      + `&conversation_id=eq.${encodeURIComponent(conversationId)}`
+      + `&generation=eq.${encodeURIComponent(String(generation))}`
+      + `&select=*&order=seq.desc&limit=${safeLimit}`,
+    )
+    return rows.reverse()
+  }
+
+  async findChatUserMessage(
+    userId: string,
+    conversationId: string,
+    clientMessageId: string,
+  ): Promise<AiChatMessageRow | null> {
+    const rows = await this.requestJson<AiChatMessageRow[]>(
+      `ai_chat_messages?user_id=eq.${encodeURIComponent(userId)}`
+      + `&conversation_id=eq.${encodeURIComponent(conversationId)}`
+      + `&client_message_id=eq.${encodeURIComponent(clientMessageId)}`
+      + '&select=*&limit=1',
+    )
+    return rows[0] ?? null
+  }
+
+  async findChatAssistantReply(
+    userId: string,
+    conversationId: string,
+    userMessageId: string,
+  ): Promise<AiChatMessageRow | null> {
+    const rows = await this.requestJson<AiChatMessageRow[]>(
+      `ai_chat_messages?user_id=eq.${encodeURIComponent(userId)}`
+      + `&conversation_id=eq.${encodeURIComponent(conversationId)}`
+      + `&reply_to_message_id=eq.${encodeURIComponent(userMessageId)}`
+      + '&select=*&limit=1',
+    )
+    return rows[0] ?? null
+  }
+
+  async insertChatUserMessage(
+    input: AiChatUserMessageInsert,
+  ): Promise<{ message: AiChatMessageRow; duplicate: boolean }> {
+    const response = await this.request('ai_chat_messages', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify([{
+        conversation_id: input.conversation_id,
+        user_id: input.user_id,
+        generation: input.generation,
+        role: 'user',
+        status: 'complete',
+        feature: input.feature,
+        content: input.content,
+        client_message_id: input.client_message_id,
+        request_id: input.request_id,
+        model: input.model,
+      }]),
+    })
+    if (response.status === 409) {
+      const existing = await this.findChatUserMessage(input.user_id, input.conversation_id, input.client_message_id)
+      if (!existing) throw new HttpError(409, 'ai_chat_message_conflict', 'AI 消息写入冲突，请重试')
+      return { message: existing, duplicate: true }
+    }
+    if (!response.ok) {
+      const detail = await readHttpErrorDetail(response)
+      if (detail.code === '40001' || detail.message.includes('generation is stale')) {
+        throw new HttpError(409, 'ai_chat_generation_stale', '会话已清除，请重新发送')
+      }
+      throw new HttpError(response.status, 'ai_chat_message_failed', 'AI 消息写入失败')
+    }
+    const rows = await response.json() as AiChatMessageRow[]
+    if (!rows[0]) throw new HttpError(500, 'ai_chat_message_failed', 'AI 消息写入返回为空')
+    return { message: rows[0], duplicate: false }
+  }
+
+  async insertChatAssistantMessage(input: AiChatAssistantMessageInsert): Promise<AiChatMessageRow> {
+    const response = await this.request('ai_chat_messages', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify([{
+        conversation_id: input.conversation_id,
+        user_id: input.user_id,
+        generation: input.generation,
+        role: 'assistant',
+        status: 'streaming',
+        feature: input.feature,
+        content: '',
+        reply_to_message_id: input.reply_to_message_id,
+        request_id: input.request_id,
+        model: input.model,
+      }]),
+    })
+    if (response.status === 409) {
+      const existing = await this.findChatAssistantReply(input.user_id, input.conversation_id, input.reply_to_message_id)
+      if (!existing) throw new HttpError(409, 'ai_chat_message_conflict', 'AI 回复写入冲突，请重试')
+      return existing
+    }
+    if (!response.ok) {
+      const detail = await readHttpErrorDetail(response)
+      if (detail.code === '40001' || detail.message.includes('generation is stale')) {
+        throw new HttpError(409, 'ai_chat_generation_stale', '会话已清除，请重新发送')
+      }
+      throw new HttpError(response.status, 'ai_chat_message_failed', 'AI 回复写入失败')
+    }
+    const rows = await response.json() as AiChatMessageRow[]
+    if (!rows[0]) throw new HttpError(500, 'ai_chat_message_failed', 'AI 回复写入返回为空')
+    return rows[0]
+  }
+
+  async updateChatAssistantMessage(
+    userId: string,
+    messageId: string,
+    generation: number,
+    patch: AiChatAssistantMessagePatch,
+  ): Promise<boolean> {
+    const response = await this.request(
+      `ai_chat_messages?user_id=eq.${encodeURIComponent(userId)}`
+      + `&id=eq.${encodeURIComponent(messageId)}`
+      + `&generation=eq.${encodeURIComponent(String(generation))}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ ...patch, updated_at: new Date().toISOString() }),
+      },
+    )
+    if (!response.ok) {
+      const detail = await readHttpErrorDetail(response)
+      // The generation guard uses 40001. A clear during streaming must be
+      // reported as stale, not as a generic database failure.
+      if (detail.code === '40001' || detail.message.includes('generation is stale')) return false
+      throw new HttpError(response.status, 'ai_chat_message_failed', 'AI 回复更新失败')
+    }
+    const rows = await response.json() as AiChatMessageRow[]
+    return rows.length > 0
+  }
+
+  /**
+   * Keeps the newest whole turns within 300 messages / 512 KiB. It queries a
+   * bounded newest window, then deletes everything older than the first kept
+   * user message. A failure is logged by the caller and never blocks an answer.
+   */
+  async trimChatMessages(
+    userId: string,
+    conversationId: string,
+    generation: number,
+    maxMessages = 300,
+    maxBytes = 512 * 1024,
+  ): Promise<number> {
+    const rows = await this.requestJson<AiChatTrimRow[]>(
+      `ai_chat_messages?user_id=eq.${encodeURIComponent(userId)}`
+      + `&conversation_id=eq.${encodeURIComponent(conversationId)}`
+      + `&generation=eq.${encodeURIComponent(String(generation))}`
+      + '&select=id,seq,role,content&order=seq.desc&limit=500',
+    )
+    const cutoff = chatTrimCutoff(rows, maxMessages, maxBytes)
+    if (cutoff === null) return 0
+    const response = await this.request(
+      `ai_chat_messages?user_id=eq.${encodeURIComponent(userId)}`
+      + `&conversation_id=eq.${encodeURIComponent(conversationId)}`
+      + `&generation=eq.${encodeURIComponent(String(generation))}`
+      + `&seq=lt.${encodeURIComponent(String(cutoff))}`,
+      { method: 'DELETE' },
+    )
+    if (!response.ok) throw new HttpError(response.status, 'ai_chat_trim_failed', 'AI 会话裁剪失败')
+    return cutoff
+  }
+
+  /** Bumps generation and deletes history atomically in one service-role RPC. */
+  async clearChatConversation(userId: string): Promise<number | null> {
+    const response = await this.request('rpc/clear_ai_chat_conversation', {
+      method: 'POST',
+      body: JSON.stringify({ p_user_id: userId }),
+    })
+    if (!response.ok) throw new HttpError(response.status, 'ai_chat_clear_failed', 'AI 会话清除失败')
+    const value = await response.json() as unknown
+    return typeof value === 'number' && Number.isFinite(value) ? value : null
   }
 }

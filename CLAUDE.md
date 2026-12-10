@@ -65,7 +65,7 @@ python tests/e2e/real_supabase_guard_test.py
 - `functions/_lib/` —— Cloudflare Pages Functions 共享逻辑：Supabase Auth 验证、REST 存储、Web Crypto 推送加密/VAPID、时区、Cron 去重和发送；`functions/api/push/` —— 订阅、状态、Cron dispatch 路由；`workers/push-cron.ts` —— 独立 Cron Trigger Worker 入口，调用 dispatch。
 - `tsconfig.functions.json` —— Functions 类型检查；`tests/server/push.test.mjs` —— 服务端 Mock/加密/路由/Cron 测试。
 - `supabase/schema.sql` —— 新库建表、RLS、`save_user_projects` RPC、Realtime publication；`supabase/migrations/20261202_phase2_sync.sql` —— 旧库升级。
-- `supabase/migrations/20261207_p1_web_push.sql` / `..._rollback.sql` —— P1-1 订阅表、RLS 与回滚；migration 已在当前 Supabase 项目执行并验证，生产 Functions/Cron 尚未验收，不要重复执行。
+- `supabase/migrations/20261207_p1_web_push.sql` / `supabase/rollbacks/20261207_p1_web_push_rollback.sql` —— P1-1 订阅表、RLS 与回滚；migration 已在当前 Supabase 项目执行并验证，生产 Functions/Cron 尚未验收，不要重复执行。`supabase/migrations/` 只放正向 Migration，rollback 统一放 `supabase/rollbacks/`；新 Migration 使用 Supabase CLI 的 14 位时间戳格式，已有 8 位文件不重命名，避免改变已执行 Migration 身份。
 - `supabase/p2_sidecar_draft.sql` —— **PAUSED 草案，不执行、不提交**，且不在 migrations 目录，不会被自动迁移。
 - `tests/unit.test.mjs` —— 单元测试；`tests/e2e/*` —— Playwright Mock/真实验收脚本；`tests/README.md` —— 测试说明与真实测试边界。
 

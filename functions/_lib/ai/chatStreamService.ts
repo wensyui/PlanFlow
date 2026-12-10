@@ -1,0 +1,752 @@
+import type { AiUsageStatus } from '../../../src/lib/ai/types'
+import { computeAiCost } from '../../../src/lib/ai/cost'
+import {
+  AI_CHAT_DEFAULT_OUTPUT_TOKENS,
+  AI_CHAT_DEFAULT_TEMPERATURE,
+  AI_CHAT_MAX_OUTPUT_TOKENS,
+  AI_CHAT_MAX_MESSAGE_CHARS,
+  AI_CHAT_MAX_MESSAGES,
+  AI_CHAT_MAX_TOTAL_CHARS,
+  buildAiChatSystemPromptFor,
+  buildUntrustedContextMessage,
+  decryptKey,
+  failureStatus,
+  logUsageWriteFailure,
+  parseChatContext,
+  parseMessages,
+  parseMutationOutput,
+  providerFailure,
+  resolveConfig,
+  type AiChatStore,
+} from './chatService'
+import { HttpError } from '../http'
+import { AiCryptoError, type AiKeyring } from './crypto'
+import { resolveAiProvider } from './providers/registry'
+import type {
+  AIMessage,
+  AIProvider,
+  AIProviderConnection,
+  AIProviderUsage,
+} from './providers/types'
+import type { AiSsrfOptions } from './ssrf'
+import type {
+  AiModelPricingRow,
+  AiProviderConfigRow,
+  AiUsageEventInsert,
+} from './types'
+import type {
+  AiChatAssistantMessageInsert,
+  AiChatAssistantMessagePatch,
+  AiChatConversationRow,
+  AiChatMessageRow,
+  AiChatUserMessageInsert,
+} from './conversationTypes'
+import type { AiChatStreamEvent } from '../../../src/lib/ai/chat/protocol'
+
+export const AI_CHAT_STREAM_MAX_BODY_BYTES = 192 * 1024
+const MAX_PROVIDER_CONFIG_ID = 80
+const MAX_MODEL_ID = 200
+const MAX_CLIENT_MESSAGE_ID = 80
+const MAX_MUTATE_OUTPUT_TOKENS = 4_096
+
+export interface AiChatStreamInput {
+  question?: unknown
+  clientMessageId?: unknown
+  messages?: unknown
+  feature?: unknown
+  context?: unknown
+  providerConfigId?: unknown
+  model?: unknown
+  maxOutputTokens?: unknown
+  temperature?: unknown
+}
+
+export interface AiChatConversationStore {
+  getOrCreateConversation(userId: string): Promise<AiChatConversationRow>
+  listRecentChatMessages(
+    userId: string,
+    conversationId: string,
+    generation: number,
+    limit?: number,
+  ): Promise<AiChatMessageRow[]>
+  findChatAssistantReply(
+    userId: string,
+    conversationId: string,
+    userMessageId: string,
+  ): Promise<AiChatMessageRow | null>
+  insertChatUserMessage(
+    input: AiChatUserMessageInsert,
+  ): Promise<{ message: AiChatMessageRow; duplicate: boolean }>
+  insertChatAssistantMessage(input: AiChatAssistantMessageInsert): Promise<AiChatMessageRow>
+  updateChatAssistantMessage(
+    userId: string,
+    messageId: string,
+    generation: number,
+    patch: AiChatAssistantMessagePatch,
+  ): Promise<boolean>
+  trimChatMessages?(
+    userId: string,
+    conversationId: string,
+    generation: number,
+  ): Promise<number>
+}
+
+export interface AiChatStreamDependencies {
+  store: AiChatStore
+  keyring: AiKeyring
+  ssrf?: AiSsrfOptions
+  timeoutMs?: number
+  now?: () => Date
+  providerResolver?: (protocol: AiProviderConfigRow['protocol']) => AIProvider | null
+  chatEnabled?: boolean
+  writeEnabled?: boolean
+  requestId?: string
+  /** Client disconnect signal; forwarded to the provider stream. */
+  signal?: AbortSignal
+  /** Present for the formal assistant; absent for the legacy lab stream. */
+  conversationStore?: AiChatConversationStore
+}
+
+interface ParsedStreamInput {
+  question: string
+  clientMessageId: string
+  messages: AIMessage[]
+  feature: 'query' | 'mutate'
+  context: ReturnType<typeof parseChatContext>
+  providerConfigId: string | null
+  model: string
+  maxOutputTokens: number
+  temperature: number
+}
+
+const STREAM_INPUT_KEYS = [
+  'question', 'clientMessageId', 'messages', 'feature', 'context',
+  'providerConfigId', 'model', 'maxOutputTokens', 'temperature',
+] as const
+
+function invalidRequest(message: string): HttpError {
+  return new HttpError(400, 'invalid_request', message)
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function optionalText(value: unknown, label: string, max: number): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') throw invalidRequest(`${label}格式无效`)
+  const text = value.trim()
+  if (!text) return null
+  if (text.length > max) throw invalidRequest(`${label}过长`)
+  return text
+}
+
+function optionalInteger(value: unknown, label: string, fallback: number, min: number, max: number): number {
+  if (value === undefined || value === null) return fallback
+  const number = typeof value === 'number' ? value : Number(value)
+  if (!Number.isInteger(number) || number < min || number > max) {
+    throw invalidRequest(`${label}必须在 ${min}-${max} 之间`)
+  }
+  return number
+}
+
+function optionalTemperature(value: unknown): number {
+  if (value === undefined || value === null) return AI_CHAT_DEFAULT_TEMPERATURE
+  const number = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(number) || number < 0 || number > 2) {
+    throw invalidRequest('temperature 必须在 0-2 之间')
+  }
+  return number
+}
+
+function parseFeature(value: unknown): 'query' | 'mutate' {
+  if (value === undefined || value === null) return 'query'
+  if (value !== 'query' && value !== 'mutate') throw invalidRequest('feature 无效')
+  return value
+}
+
+function parseClientMessageId(value: unknown): string {
+  if (value === undefined || value === null) return crypto.randomUUID()
+  if (typeof value !== 'string') throw invalidRequest('clientMessageId 格式无效')
+  const text = value.trim()
+  if (!text || text.length > MAX_CLIENT_MESSAGE_ID) throw invalidRequest('clientMessageId 无效')
+  return text
+}
+
+function parseStreamInput(input: AiChatStreamInput): ParsedStreamInput {
+  if (!isPlainObject(input)) throw invalidRequest('请求体必须是对象')
+  for (const key of Object.keys(input)) {
+    if (!(STREAM_INPUT_KEYS as readonly string[]).includes(key)) {
+      throw invalidRequest('请求体包含不支持的字段')
+    }
+  }
+  const question = typeof input.question === 'string' ? input.question.trim() : ''
+  if (!question) throw invalidRequest('question 不能为空')
+  if (question.length > AI_CHAT_MAX_MESSAGE_CHARS) {
+    throw invalidRequest(`问题不能超过 ${AI_CHAT_MAX_MESSAGE_CHARS} 字符`)
+  }
+  const messages = input.messages === undefined || input.messages === null
+    ? []
+    : parseMessages(input.messages)
+  if (messages.length > AI_CHAT_MAX_MESSAGES) {
+    throw invalidRequest(`消息数量不能超过 ${AI_CHAT_MAX_MESSAGES} 条`)
+  }
+  const totalChars = messages.reduce((sum, item) => sum + item.content.length, 0) + question.length
+  if (totalChars > AI_CHAT_MAX_TOTAL_CHARS) {
+    throw invalidRequest(`消息总长度不能超过 ${AI_CHAT_MAX_TOTAL_CHARS} 字符`)
+  }
+  return {
+    question,
+    clientMessageId: parseClientMessageId(input.clientMessageId),
+    messages,
+    feature: parseFeature(input.feature),
+    context: parseChatContext(input.context),
+    providerConfigId: optionalText(input.providerConfigId, 'Provider 配置', MAX_PROVIDER_CONFIG_ID),
+    model: optionalText(input.model, '模型', MAX_MODEL_ID) ?? '',
+    maxOutputTokens: optionalInteger(
+      input.maxOutputTokens,
+      '输出 Token 上限',
+      AI_CHAT_DEFAULT_OUTPUT_TOKENS,
+      1,
+      Math.min(AI_CHAT_MAX_OUTPUT_TOKENS, MAX_MUTATE_OUTPUT_TOKENS),
+    ),
+    temperature: optionalTemperature(input.temperature),
+  }
+}
+
+function emptyUsage(): AIProviderUsage {
+  return {
+    inputTokens: null,
+    cachedInputTokens: null,
+    outputTokens: null,
+    totalTokens: null,
+    reasoningTokens: null,
+    source: 'unknown',
+  }
+}
+
+function usageView(usage: AIProviderUsage) {
+  return {
+    inputTokens: usage.inputTokens,
+    cachedInputTokens: usage.cachedInputTokens,
+    outputTokens: usage.outputTokens,
+    reasoningTokens: usage.reasoningTokens ?? null,
+    totalTokens: usage.totalTokens,
+  }
+}
+
+function errorEvent(failure: HttpError, partial: boolean): AiChatStreamEvent {
+  const retryable = [
+    'provider_timeout', 'provider_busy', 'provider_error', 'invalid_ai_output', 'provider_aborted',
+  ].includes(failure.code)
+  return {
+    event: 'error',
+    data: { code: failure.code, message: failure.message, retryable, partial },
+  }
+}
+
+interface UsageBaseInput {
+  store: AiChatStore
+  userId: string
+  requestId: string
+  config: AiProviderConfigRow
+  model: string
+  occurredAt: string
+  latencyMs: number
+  feature: 'query' | 'mutate'
+}
+
+function usageBase(input: UsageBaseInput): Pick<
+  AiUsageEventInsert,
+  | 'user_id' | 'request_id' | 'provider_config_id' | 'provider_key' | 'provider_name'
+  | 'protocol' | 'model' | 'feature' | 'latency_ms' | 'occurred_at'
+> {
+  return {
+    user_id: input.userId,
+    request_id: input.requestId,
+    provider_config_id: input.config.id,
+    provider_key: input.config.protocol,
+    provider_name: input.config.name,
+    protocol: input.config.protocol,
+    model: input.model,
+    feature: input.feature,
+    latency_ms: input.latencyMs,
+    occurred_at: input.occurredAt,
+  }
+}
+
+async function recordFailureUsage(input: UsageBaseInput, failure: HttpError): Promise<void> {
+  const event: AiUsageEventInsert = {
+    ...usageBase(input),
+    status: failureStatus(failure),
+    input_tokens: null,
+    cached_input_tokens: null,
+    output_tokens: null,
+    total_tokens: null,
+    usage_source: 'unknown',
+    pricing_id: null,
+    pricing_version: null,
+    price_currency: null,
+    input_price_per_million: null,
+    cached_input_price_per_million: null,
+    output_price_per_million: null,
+    fx_rate_to_cny: null,
+    input_cost_cny: null,
+    cached_input_cost_cny: null,
+    output_cost_cny: null,
+    total_cost_cny: null,
+    cost_status: 'unknown',
+    error_code: failure.code,
+  }
+  try {
+    await input.store.insertUsageEvent(event)
+  } catch (error) {
+    logUsageWriteFailure(input.requestId, error)
+  }
+}
+
+async function recordSuccessUsage(
+  input: UsageBaseInput,
+  usage: AIProviderUsage,
+  pricing: AiModelPricingRow | null,
+  invalidOutput: boolean,
+): Promise<boolean> {
+  const price = pricing
+    ? {
+        inputPricePerMillion: pricing.input_price_per_million,
+        cachedInputPricePerMillion: pricing.cached_input_price_per_million,
+        outputPricePerMillion: pricing.output_price_per_million,
+      }
+    : null
+  const cost = computeAiCost({
+    inputTokens: usage.inputTokens,
+    cachedInputTokens: usage.cachedInputTokens,
+    outputTokens: usage.outputTokens,
+    totalTokens: usage.totalTokens,
+  }, price)
+  const event: AiUsageEventInsert = {
+    ...usageBase(input),
+    status: invalidOutput ? 'invalid_output' : 'success',
+    input_tokens: usage.inputTokens,
+    cached_input_tokens: usage.cachedInputTokens,
+    output_tokens: usage.outputTokens,
+    total_tokens: usage.totalTokens,
+    usage_source: usage.source === 'provider' ? 'provider' : usage.source === 'estimated' ? 'estimated' : 'unknown',
+    pricing_id: pricing?.id ?? null,
+    pricing_version: pricing?.pricing_version ?? null,
+    price_currency: pricing?.currency ?? null,
+    input_price_per_million: pricing?.input_price_per_million ?? null,
+    cached_input_price_per_million: pricing?.cached_input_price_per_million ?? null,
+    output_price_per_million: pricing?.output_price_per_million ?? null,
+    fx_rate_to_cny: pricing?.fx_rate_to_cny ?? null,
+    input_cost_cny: cost.inputCostCny,
+    cached_input_cost_cny: cost.cachedInputCostCny,
+    output_cost_cny: cost.outputCostCny,
+    total_cost_cny: cost.totalCostCny,
+    cost_status: cost.costStatus,
+    error_code: invalidOutput ? 'invalid_ai_output' : null,
+  }
+  try {
+    await input.store.insertUsageEvent(event)
+    return true
+  } catch (error) {
+    logUsageWriteFailure(input.requestId, error)
+    return false
+  }
+}
+
+type PersistOutcome = 'ok' | 'stale' | 'error' | 'skipped'
+
+async function persistAssistant(
+  deps: AiChatStreamDependencies,
+  userId: string,
+  assistantMessageId: string | null,
+  generation: number,
+  patch: AiChatAssistantMessagePatch,
+): Promise<PersistOutcome> {
+  if (!deps.conversationStore || !assistantMessageId) return 'skipped'
+  try {
+    const updated = await deps.conversationStore.updateChatAssistantMessage(
+      userId,
+      assistantMessageId,
+      generation,
+      patch,
+    )
+    return updated ? 'ok' : 'stale'
+  } catch (error) {
+    console.error('ai_chat_message_persist_failed', {
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+      status: error instanceof HttpError ? error.status : null,
+    })
+    return 'error'
+  }
+}
+
+async function trimConversation(
+  deps: AiChatStreamDependencies,
+  userId: string,
+  conversation: AiChatConversationRow | null,
+  generation: number,
+): Promise<void> {
+  if (!conversation || !deps.conversationStore?.trimChatMessages) return
+  try {
+    await deps.conversationStore.trimChatMessages(userId, conversation.id, generation)
+  } catch (error) {
+    console.error('ai_chat_trim_failed', {
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+      status: error instanceof HttpError ? error.status : null,
+    })
+  }
+}
+
+function clipHistoryContent(content: string): string {
+  return content.length > AI_CHAT_MAX_MESSAGE_CHARS
+    ? content.slice(0, AI_CHAT_MAX_MESSAGE_CHARS)
+    : content
+}
+
+/** Keeps the newest whole turns within the server's existing message limits. */
+function trimStoredHistory(rows: AiChatMessageRow[], excludedIds: Set<string>): AIMessage[] {
+  const candidates = rows
+    .filter(row => !excludedIds.has(row.id))
+    .filter(row => (row.role === 'user' || row.role === 'assistant') && row.content.trim())
+    .slice(-(AI_CHAT_MAX_MESSAGES - 1))
+  const kept: AIMessage[] = []
+  let chars = 0
+  const maxChars = Math.max(0, AI_CHAT_MAX_TOTAL_CHARS - AI_CHAT_MAX_MESSAGE_CHARS)
+  for (let index = candidates.length - 1; index >= 0; index -= 1) {
+    const row = candidates[index]
+    const content = clipHistoryContent(row.content)
+    if (kept.length > 0 && chars + content.length > maxChars) break
+    kept.unshift({ role: row.role, content })
+    chars += content.length
+  }
+  return kept
+}
+
+function replayAssistantEvents(
+  reply: AiChatMessageRow,
+  meta: {
+    conversationId: string
+    userMessageId: string
+    assistantMessageId: string
+    requestId: string
+    model: string
+    feature: 'query' | 'mutate'
+  },
+): AiChatStreamEvent[] {
+  const events: AiChatStreamEvent[] = [
+    { event: 'meta', data: { ...meta, replayed: true } },
+    { event: 'status', data: { phase: 'finalizing' } },
+  ]
+  const usage = reply.usage
+  const usageEvent: AiChatStreamEvent = {
+    event: 'usage',
+    data: {
+      inputTokens: usage?.inputTokens ?? null,
+      cachedInputTokens: usage?.cachedInputTokens ?? null,
+      outputTokens: usage?.outputTokens ?? null,
+      reasoningTokens: usage?.reasoningTokens ?? null,
+      totalTokens: usage?.totalTokens ?? null,
+      usageRecorded: usage?.usageRecorded === true,
+    },
+  }
+  if (reply.status === 'streaming') {
+    events.push({
+      event: 'error',
+      data: { code: 'message_in_progress', message: '该消息仍在生成中', retryable: true, partial: false },
+    })
+    return events
+  }
+  if (reply.content) events.push({ event: 'answer', data: { delta: reply.content } })
+  const stored = reply.operation
+  if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+    const record = stored as Record<string, unknown>
+    if (typeof record.proposalId === 'string' && Object.prototype.hasOwnProperty.call(record, 'operation')) {
+      events.push({
+        event: 'operation',
+        data: { proposalId: record.proposalId, operation: record.operation ?? null },
+      })
+    }
+  }
+  if (usage) events.push(usageEvent)
+  if (reply.status === 'complete') {
+    events.push({
+      event: 'done',
+      data: {
+        finishReason: reply.finish_reason ?? 'unknown',
+        messageId: reply.id,
+        usageRecorded: usage?.usageRecorded === true,
+        persisted: true,
+      },
+    })
+    return events
+  }
+  const code = reply.status === 'cancelled'
+    ? 'request_cancelled'
+    : reply.status === 'interrupted'
+      ? 'request_interrupted'
+      : reply.error_code || 'previous_request_failed'
+  events.push({
+    event: 'error',
+    data: {
+      code,
+      message: code === 'request_cancelled' ? '该回答已停止' : '该回答未完整结束',
+      retryable: true,
+      partial: Boolean(reply.content),
+    },
+  })
+  return events
+}
+
+/**
+ * Streams a single chat turn. It never executes a business write: mutate mode
+ * only returns a validated-shape operation for the client to preview.
+ *
+ * The async generator owns provider, usage and persistence so a closed client
+ * stream cannot skip ledger cleanup.
+ */
+export async function* runAiChatStream(
+  userId: string,
+  input: AiChatStreamInput,
+  deps: AiChatStreamDependencies,
+): AsyncGenerator<AiChatStreamEvent> {
+  if (deps.chatEnabled === false) throw new HttpError(503, 'ai_chat_disabled', 'AI 聊天暂未启用')
+  const values = parseStreamInput(input)
+  if (values.feature === 'mutate' && deps.writeEnabled !== true) {
+    throw new HttpError(503, 'ai_write_disabled', 'AI 写操作暂未启用')
+  }
+  const config = await resolveConfig(userId, values.providerConfigId, deps.store)
+  if (!config.enabled) throw new HttpError(409, 'ai_config_disabled', 'AI 服务已停用')
+  const model = values.model || config.default_model_id.trim()
+  if (!model) throw new HttpError(400, 'model_required', '请先为 AI 服务配置模型 ID')
+  const provider = (deps.providerResolver ?? resolveAiProvider)(config.protocol)
+  if (!provider) throw new HttpError(400, 'unsupported_protocol', '当前协议暂未开放')
+
+  let apiKey: string
+  try {
+    apiKey = await decryptKey(config, deps.keyring)
+  } catch (error) {
+    if (error instanceof AiCryptoError) throw new HttpError(500, 'ai_key_unavailable', 'AI 配置密钥暂不可用')
+    throw error
+  }
+
+  const requestId = deps.requestId?.trim() || crypto.randomUUID()
+  const occurredAt = (deps.now?.() ?? new Date()).toISOString()
+  const connection: AIProviderConnection = {
+    protocol: config.protocol,
+    baseUrl: config.base_url,
+    apiKey,
+    model,
+    timeoutMs: deps.timeoutMs ?? 15_000,
+    ssrf: deps.ssrf,
+  }
+
+  let conversation: AiChatConversationRow | null = null
+  let userMessage: AiChatMessageRow | null = null
+  let assistantMessage: AiChatMessageRow | null = null
+  let generation = 0
+  let history: AIMessage[] = values.messages
+  const conversationStore = deps.conversationStore
+
+  if (conversationStore) {
+    conversation = await conversationStore.getOrCreateConversation(userId)
+    generation = Number(conversation.generation)
+    const inserted = await conversationStore.insertChatUserMessage({
+      conversation_id: conversation.id,
+      user_id: userId,
+      generation,
+      content: values.question,
+      client_message_id: values.clientMessageId,
+      request_id: requestId,
+      model,
+      feature: values.feature,
+    })
+    userMessage = inserted.message
+    if (inserted.duplicate) {
+      const existingReply = await conversationStore.findChatAssistantReply(userId, conversation.id, userMessage.id)
+      if (existingReply) {
+        for (const event of replayAssistantEvents(existingReply, {
+          conversationId: conversation.id,
+          userMessageId: userMessage.id,
+          assistantMessageId: existingReply.id,
+          requestId: existingReply.request_id || requestId,
+          model: existingReply.model || model,
+          feature: existingReply.feature,
+        })) yield event
+        return
+      }
+    }
+    assistantMessage = await conversationStore.insertChatAssistantMessage({
+      conversation_id: conversation.id,
+      user_id: userId,
+      generation,
+      reply_to_message_id: userMessage.id,
+      request_id: requestId,
+      model,
+      feature: values.feature,
+    })
+    if (assistantMessage.status !== 'streaming') {
+      for (const event of replayAssistantEvents(assistantMessage, {
+        conversationId: conversation.id,
+        userMessageId: userMessage.id,
+        assistantMessageId: assistantMessage.id,
+        requestId: assistantMessage.request_id || requestId,
+        model: assistantMessage.model || model,
+        feature: assistantMessage.feature,
+      })) yield event
+      return
+    }
+    const rows = await conversationStore.listRecentChatMessages(userId, conversation.id, generation, 40)
+    history = trimStoredHistory(rows, new Set([userMessage.id, assistantMessage.id]))
+  }
+
+  const contextNonce = values.context ? crypto.randomUUID().replace(/-/g, '') : null
+  const messages: AIMessage[] = [{
+    role: 'system',
+    content: buildAiChatSystemPromptFor(values.feature, contextNonce ?? undefined),
+  }]
+  if (values.context && contextNonce) {
+    messages.push({
+      role: 'user',
+      content: buildUntrustedContextMessage(values.context.json, contextNonce, values.context.truncated),
+    })
+  }
+  messages.push(...history)
+  messages.push({ role: 'user', content: values.question })
+
+  yield {
+    event: 'meta',
+    data: {
+      conversationId: conversation?.id ?? null,
+      userMessageId: userMessage?.id ?? null,
+      assistantMessageId: assistantMessage?.id ?? null,
+      requestId,
+      model,
+      feature: values.feature,
+      replayed: false,
+    },
+  }
+  yield { event: 'status', data: { phase: 'generating' } }
+
+  const startedAt = Date.now()
+  let answer = ''
+  let finishReason: 'stop' | 'length' | 'content_filter' | 'unknown' = 'unknown'
+  let usage = emptyUsage()
+
+  try {
+    const request = {
+      messages,
+      responseFormat: values.feature === 'mutate' ? 'json' as const : 'text' as const,
+      maxOutputTokens: values.maxOutputTokens,
+      temperature: values.temperature,
+      signal: deps.signal,
+    }
+    for await (const chunk of provider.stream(request, connection)) {
+      if (chunk.type === 'text') {
+        answer += chunk.delta
+        if (values.feature === 'query' && chunk.delta) {
+          yield { event: 'answer', data: { delta: chunk.delta } }
+        }
+      } else if (chunk.type === 'usage') {
+        usage = chunk.usage
+      } else if (chunk.type === 'finish') {
+        finishReason = chunk.reason
+      }
+      // reasoning chunks are intentionally not forwarded: PlanFlow does not
+      // expose raw model reasoning to the client.
+    }
+  } catch (error) {
+    const failure = providerFailure(error)
+    await recordFailureUsage({
+      store: deps.store,
+      userId,
+      requestId,
+      config,
+      model,
+      occurredAt,
+      latencyMs: Math.max(0, Date.now() - startedAt),
+      feature: values.feature,
+    }, failure)
+    await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
+      status: failure.code === 'provider_aborted' ? 'cancelled' : 'error',
+      content: values.feature === 'query' ? answer : '',
+      operation: null,
+      usage: null,
+      finish_reason: null,
+      error_code: failure.code,
+    })
+    await trimConversation(deps, userId, conversation, generation)
+    yield errorEvent(failure, Boolean(answer))
+    return
+  }
+
+  const latencyMs = Math.max(0, Date.now() - startedAt)
+  const mutation = values.feature === 'mutate' ? parseMutationOutput(answer) : null
+  const invalidOutput = mutation !== null && !mutation.ok
+  let pricing: AiModelPricingRow | null = null
+  try {
+    pricing = await deps.store.getActivePricing(userId, config.id, model, occurredAt)
+  } catch {
+    pricing = null
+  }
+  const usageRecorded = await recordSuccessUsage({
+    store: deps.store,
+    userId,
+    requestId,
+    config,
+    model,
+    occurredAt,
+    latencyMs,
+    feature: values.feature,
+  }, usage, pricing, invalidOutput)
+
+  const proposal = values.feature === 'mutate' && !invalidOutput
+    ? {
+        proposalId: crypto.randomUUID(),
+        operation: mutation && mutation.ok ? mutation.operation : null,
+      }
+    : null
+  if (proposal) {
+    yield { event: 'operation', data: proposal }
+  }
+  yield { event: 'usage', data: { ...usageView(usage), usageRecorded } }
+
+  const persisted = await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
+    status: invalidOutput ? 'error' : 'complete',
+    content: values.feature === 'query' ? answer : '',
+    operation: proposal,
+    usage: { ...usageView(usage), usageRecorded },
+    finish_reason: finishReason,
+    error_code: invalidOutput ? 'invalid_ai_output' : null,
+  })
+
+  if (persisted === 'ok') {
+    await trimConversation(deps, userId, conversation, generation)
+  }
+  if (invalidOutput) {
+    yield errorEvent(new HttpError(502, 'invalid_ai_output', 'AI 未返回有效的结构化操作'), false)
+    return
+  }
+  if (persisted === 'stale') {
+    yield {
+      event: 'error',
+      data: {
+        code: 'conversation_cleared',
+        message: '当前会话已被清除，本次回答未保存',
+        retryable: false,
+        partial: Boolean(answer),
+      },
+    }
+    return
+  }
+  yield {
+    event: 'done',
+    data: {
+      finishReason,
+      messageId: assistantMessage?.id ?? null,
+      usageRecorded,
+      persisted: persisted === 'ok',
+    },
+  }
+}

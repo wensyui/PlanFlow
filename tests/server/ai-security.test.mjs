@@ -362,7 +362,7 @@ try {
 
   test('migration and rollback contain the five AI tables and required RLS boundaries', () => {
     const migration = readFileSync(path.join(root, 'supabase', 'migrations', '20261208_p1_ai_security.sql'), 'utf8')
-    const rollback = readFileSync(path.join(root, 'supabase', 'migrations', '20261208_p1_ai_security_rollback.sql'), 'utf8')
+    const rollback = readFileSync(path.join(root, 'supabase', 'rollbacks', '20261208_p1_ai_security_rollback.sql'), 'utf8')
     for (const table of ['ai_provider_configs', 'ai_model_pricing', 'ai_usage_events', 'ai_usage_daily', 'ai_usage_rollup_days']) {
       assert.match(migration, new RegExp(`create table if not exists public\\.${table}`))
       assert.match(rollback, new RegExp(`drop table if exists public\\.${table}`))

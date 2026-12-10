@@ -7,6 +7,7 @@ import {
   type AIProvider,
   type AIProviderConnection,
   type AIProviderUsage,
+  type AIStreamChunk,
 } from './types'
 
 const MAX_MODELS = 500
@@ -74,11 +75,20 @@ function parseContent(value: unknown): string {
 
 function parseUsage(value: unknown): AIProviderUsage {
   if (!value || typeof value !== 'object') {
-    return { inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: null, source: 'unknown' }
+    return {
+      inputTokens: null,
+      cachedInputTokens: null,
+      outputTokens: null,
+      totalTokens: null,
+      source: 'unknown',
+    }
   }
   const usage = value as Record<string, unknown>
   const details = usage.prompt_tokens_details && typeof usage.prompt_tokens_details === 'object'
     ? usage.prompt_tokens_details as Record<string, unknown>
+    : null
+  const completionDetails = usage.completion_tokens_details && typeof usage.completion_tokens_details === 'object'
+    ? usage.completion_tokens_details as Record<string, unknown>
     : null
   const inputTokens = numberOrNull(usage.prompt_tokens ?? usage.input_tokens)
   const outputTokens = numberOrNull(usage.completion_tokens ?? usage.output_tokens)
@@ -89,12 +99,15 @@ function parseUsage(value: unknown): AIProviderUsage {
       ?? details?.cached_tokens,
   )
   const cachedInputTokens = rawCached === null ? null : inputTokens === null ? rawCached : Math.min(rawCached, inputTokens)
+  const reasoningTokens = numberOrNull(completionDetails?.reasoning_tokens ?? usage.reasoning_tokens)
   const providerTotal = numberOrNull(usage.total_tokens)
   const totalTokens = providerTotal ?? (inputTokens !== null && outputTokens !== null ? inputTokens + outputTokens : null)
   const source: AIProviderUsage['source'] = [inputTokens, outputTokens, cachedInputTokens, totalTokens].some(item => item !== null)
     ? 'provider'
     : 'unknown'
-  return { inputTokens, cachedInputTokens, outputTokens, totalTokens, source }
+  const result: AIProviderUsage = { inputTokens, cachedInputTokens, outputTokens, totalTokens, source }
+  if (reasoningTokens !== null) result.reasoningTokens = reasoningTokens
+  return result
 }
 
 function finishReason(value: unknown): AICompletionResult['finishReason'] {
@@ -160,6 +173,169 @@ async function requestJson(
   }
 }
 
+function streamFailure(error: unknown, timedOut: boolean, externalSignal?: AbortSignal): AIProviderError {
+  if (error instanceof AIProviderError) return error
+  if (error instanceof AiSsrfError) return new AIProviderError('ssrf_blocked', 'AI 服务地址未通过安全校验', 400)
+  if (timedOut) return new AIProviderError('timeout', 'AI 服务请求超时', null, true)
+  if (externalSignal?.aborted) return new AIProviderError('aborted', 'AI 服务请求已取消', null, false)
+  if (error instanceof Error && error.name === 'AbortError') {
+    return new AIProviderError('timeout', 'AI 服务请求超时', null, true)
+  }
+  return new AIProviderError('upstream', 'AI 服务请求失败', null, true)
+}
+
+function parseStreamData(block: string): string | null {
+  const data: string[] = []
+  for (const rawLine of block.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    if (!line.startsWith('data:')) continue
+    let value = line.slice(5)
+    if (value.startsWith(' ')) value = value.slice(1)
+    data.push(value)
+  }
+  return data.length > 0 ? data.join('\n') : null
+}
+
+async function* streamCompletion(
+  request: AICompletionRequest,
+  connection: AIProviderConnection,
+): AsyncGenerator<AIStreamChunk> {
+  const base = baseUrlOf(connection)
+  if (!connection.model.trim()) throw new AIProviderError('invalid_response', 'AI 服务未配置模型 ID')
+  const body: Record<string, unknown> = {
+    model: connection.model,
+    messages: request.messages,
+    temperature: request.temperature,
+    max_tokens: request.maxOutputTokens,
+    stream: true,
+    stream_options: { include_usage: true },
+  }
+  if (request.responseFormat === 'json') body.response_format = { type: 'json_object' }
+
+  const controller = new AbortController()
+  let timedOut = false
+  const externalSignal = request.signal
+  const onAbort = () => controller.abort()
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort()
+    else externalSignal.addEventListener('abort', onAbort, { once: true })
+  }
+  const headerTimeout = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, Math.max(1_000, connection.timeoutMs || DEFAULT_TIMEOUT_MS))
+
+  let response: Response
+  try {
+    response = await safeAiFetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Accept: 'text/event-stream',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${connection.apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    }, {
+      ...connection.ssrf,
+      fetcher: connection.fetcher,
+      dnsFetcher: connection.dnsFetcher,
+      resolver: connection.resolver,
+      signal: controller.signal,
+    })
+  } catch (error) {
+    clearTimeout(headerTimeout)
+    externalSignal?.removeEventListener('abort', onAbort)
+    throw streamFailure(error, timedOut, externalSignal)
+  }
+  clearTimeout(headerTimeout)
+  if (!response.ok) {
+    externalSignal?.removeEventListener('abort', onAbort)
+    throw httpError(response.status, false)
+  }
+  if (!response.body) {
+    externalSignal?.removeEventListener('abort', onAbort)
+    throw new AIProviderError('invalid_response', 'AI 服务未返回流式响应')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let sawFinish = false
+  let idleTimer: ReturnType<typeof setTimeout> | null = null
+  const resetIdle = () => {
+    if (idleTimer !== null) clearTimeout(idleTimer)
+    idleTimer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, Math.max(30_000, connection.timeoutMs || DEFAULT_TIMEOUT_MS))
+  }
+  resetIdle()
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      resetIdle()
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+      let boundary = buffer.indexOf('\n\n')
+      while (boundary >= 0) {
+        const block = buffer.slice(0, boundary)
+        buffer = buffer.slice(boundary + 2)
+        boundary = buffer.indexOf('\n\n')
+        const raw = parseStreamData(block)
+        if (!raw) continue
+        if (raw.trim() === '[DONE]') {
+          if (!sawFinish) {
+            sawFinish = true
+            yield { type: 'finish', reason: 'unknown' }
+          }
+          return
+        }
+        let payload: unknown
+        try {
+          payload = JSON.parse(raw)
+        } catch {
+          continue
+        }
+        if (!payload || typeof payload !== 'object') continue
+        const record = payload as Record<string, unknown>
+        const usage = record.usage
+        if (usage && typeof usage === 'object') {
+          const parsed = parseUsage(usage)
+          if (parsed.source === 'provider') yield { type: 'usage', usage: parsed }
+        }
+        const choices = Array.isArray(record.choices) ? record.choices : []
+        const first = choices[0] && typeof choices[0] === 'object'
+          ? choices[0] as Record<string, unknown>
+          : null
+        const delta = first?.delta && typeof first.delta === 'object'
+          ? first.delta as Record<string, unknown>
+          : null
+        const reasoning = typeof delta?.reasoning_content === 'string'
+          ? delta.reasoning_content
+          : typeof delta?.reasoning === 'string'
+            ? delta.reasoning
+            : ''
+        if (reasoning) yield { type: 'reasoning', delta: reasoning }
+        const text = parseContent(delta?.content)
+        if (text) yield { type: 'text', delta: text }
+        if (!sawFinish && typeof first?.finish_reason === 'string') {
+          sawFinish = true
+          yield { type: 'finish', reason: finishReason(first.finish_reason) }
+        }
+      }
+    }
+    if (!sawFinish) yield { type: 'finish', reason: 'unknown' }
+  } catch (error) {
+    throw streamFailure(error, timedOut, externalSignal)
+  } finally {
+    if (idleTimer !== null) clearTimeout(idleTimer)
+    externalSignal?.removeEventListener('abort', onAbort)
+    try { await reader.cancel() } catch { /* stream already closed */ }
+  }
+}
+
+
 export const openAiCompatibleProvider: AIProvider = {
   protocol: 'openai_compatible',
 
@@ -222,5 +398,9 @@ export const openAiCompatibleProvider: AIProvider = {
       providerRequestId: stringOrNull(record.id),
       usage: parseUsage(record.usage),
     }
+  },
+
+  stream(request: AICompletionRequest, connection: AIProviderConnection): AsyncIterable<AIStreamChunk> {
+    return streamCompletion(request, connection)
   },
 }

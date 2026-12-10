@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js'
 import {
   Activity, Bell, CalendarCheck, CalendarDays, Check, CheckCircle2, Clock3,
-  ChevronLeft, ChevronRight, Cloud,
+  ChevronLeft, ChevronRight, Cloud, Bot,
   FolderKanban, LayoutDashboard, ListTodo, LogIn, LogOut,
   Settings, Target,
   PanelLeftClose, PanelLeftOpen,
@@ -70,6 +70,7 @@ import { BACKUP_REMINDER_DAYS, backupDaysSince, dismissBackupReminder, markBacku
 import { WebPushSettings } from './components/webPushSettings'
 import { AiManagementPage } from './components/ai/aiManagement'
 import { AiLabPage } from './components/ai/aiLab'
+import { AiAssistantPage } from './components/ai/assistant/aiAssistantPage'
 import { AI_LAB_UI_ENABLED, AI_WRITE_LAB_ENABLED } from './lib/ai/labConfig'
 import { AiWriteSession } from './lib/ai/writeSession'
 import { isAiWriteFailure } from './lib/ai/writeProtocol'
@@ -3994,6 +3995,7 @@ function App() {
         <NavButton icon={<Activity size={18}/>} label="复盘统计" active={page === 'stats'} collapsed={collapsed} onClick={() => {setPage('stats')}}/>
         <NavButton icon={<BookOpen size={18}/>} label="复盘历史" active={page === 'reviews'} collapsed={collapsed} onClick={() => {setPage('reviews')}} count={reviews.length}/>
         <NavButton icon={<Sparkles size={18}/>} label="AI 管理" active={page === 'ai'} collapsed={collapsed} onClick={() => {setPage('ai')}}/>
+        {AI_LAB_UI_ENABLED && <NavButton icon={<Bot size={18}/>} label="AI 助手" active={page === 'assistant'} collapsed={collapsed} onClick={() => {setPage('assistant')}}/>}
         {AI_LAB_UI_ENABLED && <NavButton icon={<FlaskConical size={18}/>} label="AI 测试" active={page === 'ai-lab'} collapsed={collapsed} onClick={() => {setPage('ai-lab')}}/>}
       </nav>
       <div className="sidebar-bottom">
@@ -4018,6 +4020,9 @@ function App() {
         {page === 'stats' && <StatsPage projects={liveProjects} trendProjects={workProjects} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} overdueMarks={planMeta.overdueMarks ?? []} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
         {page === 'ai' && <AiManagementPage userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>}
+        {page === 'assistant' && (AI_LAB_UI_ENABLED
+          ? <AiAssistantPage projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_LAB_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onApplyWrite={applyAiOperation}/>
+          : <section className="panel"><h3>AI 助手未启用</h3><p className="muted-paragraph">当前构建未开启 AI 助手入口。</p></section>)}
         {page === 'ai-lab' && (AI_LAB_UI_ENABLED
           ? <AiLabPage projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_LAB_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken} onApplyWrite={applyAiOperation}/>
           : <section className="panel"><p className="muted-paragraph">AI 测试工作台未在当前环境启用。</p></section>)}
