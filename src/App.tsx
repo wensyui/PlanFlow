@@ -6,7 +6,7 @@ import {
   FolderKanban, LayoutDashboard, ListTodo, LogIn, LogOut,
   Settings, Target,
   PanelLeftClose, PanelLeftOpen,
-  Search, Layers, BellRing, Timer, Plus, BookOpen, UserRound, X, Sparkles
+  Search, Layers, BellRing, Timer, Plus, BookOpen, UserRound, X
 } from 'lucide-react'
 import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSession, PlanMeta, PomodoroMode, PomodoroSettings, Priority, Project, ProjectStatus, QuadrantLevel, Review, Stage, Status, Task, TimeEntry } from './types'
 import { PLAN_META_PROJECT_ID } from './types'
@@ -70,6 +70,7 @@ import { BACKUP_REMINDER_DAYS, backupDaysSince, dismissBackupReminder, markBacku
 import { WebPushSettings } from './components/webPushSettings'
 import { AiManagementPage } from './components/ai/aiManagement'
 import { AiAssistantMark } from './components/ai/aiAssistantMark'
+import { AiManagementMark } from './components/ai/aiManagementMark'
 import { AiAssistantPage } from './components/ai/assistant/aiAssistantPage'
 import { AI_ASSISTANT_UI_ENABLED, AI_WRITE_UI_ENABLED } from './lib/ai/aiAssistantConfig'
 import { AiWriteSession } from './lib/ai/writeSession'
@@ -4013,7 +4014,7 @@ function App() {
         <NavButton icon={<CalendarCheck size={18}/>} label="常驻打卡" active={page === 'checkin'} collapsed={collapsed} onClick={() => {setPage('checkin')}} count={planMeta.checkinTasks.length}/>
         <NavButton icon={<Activity size={18}/>} label="复盘统计" active={page === 'stats'} collapsed={collapsed} onClick={() => {setPage('stats')}}/>
         <NavButton icon={<BookOpen size={18}/>} label="复盘历史" active={page === 'reviews'} collapsed={collapsed} onClick={() => {setPage('reviews')}} count={reviews.length}/>
-        <NavButton icon={<Sparkles size={18}/>} label="AI 管理" active={page === 'ai'} collapsed={collapsed} onClick={() => {setPage('ai')}}/>
+        <NavButton icon={<AiManagementMark size={18}/>} label="AI 管理" active={page === 'ai'} collapsed={collapsed} onClick={() => {setPage('ai')}}/>
         {AI_ASSISTANT_UI_ENABLED && <NavButton icon={<AiAssistantMark size={18}/>} label="AI 助手" active={page === 'assistant'} collapsed={collapsed} onClick={() => {setPage('assistant')}}/>}
       </nav>
       <div className="sidebar-bottom">

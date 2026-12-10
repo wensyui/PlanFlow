@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import {
   AlertTriangle, ArrowDown, ChevronLeft, Copy, Loader2, Lock, MoreHorizontal, Plus, RotateCcw,
-  Send, Settings2, Square, Trash2,
+  Send, Square, Trash2,
 } from 'lucide-react'
 import type { Project } from '../../../types'
 import { EmptyState, Modal, Select } from '../../common'
 import { AiAssistantMark } from '../aiAssistantMark'
+import { AiManagementMark } from '../aiManagementMark'
 import {
   getAiConfigStatus, listAiConfigs, listAiModels,
   type AiConfigView, type AiModelOption,
@@ -759,7 +760,7 @@ export function AiAssistantPage({
 
     {configsError && <div className="ai-list-error" role="alert">
       <AlertTriangle size={14}/><span>{configsError}</span>
-      <button type="button" className="text-btn" onClick={onOpenAiSettings}><Settings2 size={13}/> 去 AI 管理</button>
+      <button type="button" className="text-btn" onClick={onOpenAiSettings}><AiManagementMark size={13}/> 去 AI 管理</button>
     </div>}
     {serverChatEnabled === false && <div className="ai-list-error" role="alert">
       <AlertTriangle size={14}/><span>服务端未启用 AI 聊天；Preview 需设置 AI_CHAT_ENABLED=true，生产必须保持关闭。</span>

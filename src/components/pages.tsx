@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Activity, Archive, ArrowLeft, ArrowRight, BookOpen, CalendarCheck, CalendarDays, Check, CheckCircle2,
-  ChevronRight, Clock3, Cloud, Code2, Database, Download, Eye, FlaskConical, FolderKanban, GraduationCap, HardDrive, Layers, LogIn, LogOut, MoreHorizontal, Pencil, Plane, Plus, RefreshCw, Search, Settings, Sparkles, Trash2,
+  ChevronRight, Clock3, Cloud, Code2, Database, Download, Eye, FlaskConical, FolderKanban, GraduationCap, HardDrive, Layers, LogIn, LogOut, MoreHorizontal, Pencil, Plane, Plus, RefreshCw, Search, Settings, Trash2,
 } from 'lucide-react'
 import type { FocusSession, OverdueMark, Project, Review, Stage, Status, Task, TimeEntry } from '../types'
 import { AiAssistantMark } from './ai/aiAssistantMark'
+import { AiManagementMark } from './ai/aiManagementMark'
 import { localDateString } from '../date'
 import { demoProjects } from '../data'
 import {
@@ -98,7 +99,7 @@ export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout,aiAssistan
     ['templates',<Layers size={18}/>,'项目模板','从模板快速创建'],
     ['stats',<Activity size={18}/>,'复盘统计','完成率与耗时'],
     ['reviews',<BookOpen size={18}/>,'复盘历史','查看历史复盘'],
-    ['ai',<Sparkles size={18}/>,'AI 管理','服务、价格与用量'],
+    ['ai',<AiManagementMark size={18}/>,'AI 管理','服务、价格与用量'],
     ['settings',<Settings size={18}/>,'设置与数据','账号、同步与备份'],
   ]
   if (aiAssistantEnabled) links.splice(6, 0, ['assistant',<AiAssistantMark size={18}/>,'AI 助手','流式问答与任务操作'])

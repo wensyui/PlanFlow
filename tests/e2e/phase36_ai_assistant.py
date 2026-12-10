@@ -491,6 +491,7 @@ def run_mobile(browser, url, state):
         page.wait_for_selector(".mobile-more-grid", timeout=10000)
         assert page.get_by_role("button", name=re.compile("AI 助手")).count() == 1
         assert page.get_by_role("button", name=re.compile("AI 测试")).count() == 0
+        assert page.locator(".mobile-more-grid [data-ai-management-mark]").count() == 1
         assert page.locator(".mobile-more-grid [data-ai-assistant-mark]").count() == 1
         page.get_by_role("button", name=re.compile("AI 助手")).click()
         page.wait_for_selector(".ai-assistant-page", timeout=15000)

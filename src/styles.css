@@ -2928,3 +2928,6 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
   margin-top: 2px;
 }
 .ai-assistant-login-page .ai-login-icon { margin-top: 1px; }
+
+.ai-page-heading h1 { display: flex; align-items: center; gap: 7px; }
+.ai-page-title-mark { display: inline-grid; color: #6d75df; flex: none; }

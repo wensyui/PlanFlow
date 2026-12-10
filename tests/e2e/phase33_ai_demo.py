@@ -136,6 +136,7 @@ def test_filter_control_style_and_mobile_tabs(browser, url):
     try:
         goto_ai(page, url)
         page.locator(".ai-demo-badge").first.wait_for(timeout=10000)
+        assert page.locator('.ai-page-title-mark [data-ai-management-mark]').count() == 1
         page.locator('[data-ai-tab="usage"]').click()
         page.locator("[data-ai-usage-event]").first.wait_for(timeout=5000)
         page.locator(".ai-usage-filters .select-trigger").last.click()
@@ -156,6 +157,7 @@ def test_filter_control_style_and_mobile_tabs(browser, url):
         page.set_viewport_size({"width": 390, "height": 844})
         goto_ai(page, url)
         page.locator(".ai-demo-badge").first.wait_for(timeout=10000)
+        assert page.locator('.ai-page-title-mark [data-ai-management-mark]').count() == 1
         assert_tabs(page, 390)
         page.locator('[data-ai-tab="usage"]').click()
         page.locator(".ai-mobile-filter-toggle").click()

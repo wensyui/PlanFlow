@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Loader2, Plus, RefreshCw,
-  Settings2, Sparkles, Wallet,
+  Settings2, Wallet,
 } from 'lucide-react'
 import { EmptyState, Modal, Select } from '../common'
 import {
@@ -20,6 +20,7 @@ import { resolvedTimeZone } from '../../lib/ai/usagePeriods'
 import { demoConfigs, demoEvents, demoOverview, demoPrices } from '../../lib/ai/demo'
 import { AiSettings } from './aiSettings'
 import { AiTrendChart } from './aiTrendChart'
+import { AiManagementMark } from './aiManagementMark'
 
 const USAGE_FEATURE_LABELS: Record<string, string> = { query: '问答 / 查询', mutate: '操作候选' }
 const usageFeatureOptions = AI_USAGE_FEATURES.map(value => <option key={value} value={value}>{USAGE_FEATURE_LABELS[value]}</option>)
@@ -131,7 +132,7 @@ export function AiManagementPage(props: AiAuthProps) {
   const refresh = () => { setRefreshKey(value => value + 1); void loadConfigs() }
 
   return <div className="ai-page" data-ai-page>
-    <div className="page-heading ai-page-heading"><div><div className="eyebrow">AI WORKSPACE</div><h1>AI 管理</h1><p>服务配置、价格版本与用量费用。</p></div><div className="page-actions">{(!cloudSession || authExpired) && <button type="button" className="secondary-btn small" onClick={onLogin}>登录账号</button>}<button type="button" className="secondary-btn small" onClick={refresh} disabled={configsLoading}><RefreshCw size={14} className={configsLoading ? 'ai-spinner' : ''}/> 刷新</button></div></div>
+    <div className="page-heading ai-page-heading"><div><div className="eyebrow">AI WORKSPACE</div><h1><span className="ai-page-title-mark"><AiManagementMark size={22}/></span>AI 管理</h1><p>服务配置、价格版本与用量费用。</p></div><div className="page-actions">{(!cloudSession || authExpired) && <button type="button" className="secondary-btn small" onClick={onLogin}>登录账号</button>}<button type="button" className="secondary-btn small" onClick={refresh} disabled={configsLoading}><RefreshCw size={14} className={configsLoading ? 'ai-spinner' : ''}/> 刷新</button></div></div>
     <div className="segmented ai-tabs" role="tablist" aria-label="AI 管理分区">
       {TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)} data-ai-tab={item.id}>{item.icon} {item.label}</button>)}
     </div>
