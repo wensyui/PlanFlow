@@ -367,6 +367,46 @@ def open_cold_page(context, url, route):
     return page
 
 
+def test_review_history_mobile_spacing(browser, url):
+    for width in (320, 360, 390, 430):
+        context, seed_page, errors = mobile_context(browser, width=width, height=780)
+        try:
+            seed_local_projects(seed_page, url, review_fixture())
+            page = open_cold_page(context, url, "reviews")
+            page.wait_for_selector(".review-history-list article", timeout=8000)
+            head = page.locator(".review-history-head").bounding_box()
+            first = page.locator(".review-history-list article").first.bounding_box()
+            assert head and first
+            gap = first["y"] - (head["y"] + head["height"])
+            assert gap >= 10, (width, gap)
+            overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            assert overflow <= 1, (width, overflow)
+            assert not errors
+        finally:
+            context.close()
+    print("PASS mobile review history keeps a clear gap above the first review card")
+
+
+def test_review_history_desktop_spacing_unchanged(browser, url):
+    errors = []
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        seed_local_projects(page, url, review_fixture())
+        page.goto(f"{url}/#reviews", wait_until="domcontentloaded")
+        wait_app(page)
+        page.wait_for_selector(".review-history-list article", timeout=8000)
+        margin = page.locator(".review-history-list").evaluate("element => getComputedStyle(element).marginTop")
+        assert margin == "0px", margin
+        overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        assert overflow <= 1, overflow
+        assert not errors
+        print("PASS desktop review history spacing remains unchanged")
+    finally:
+        context.close()
+
+
 def test_android_pwa_review_edit_back(browser, url):
     context, seed_page, errors = mobile_context(browser, android=True, standalone=True)
     try:
@@ -639,6 +679,8 @@ def main():
             test_in_app_navigation_chain(browser, local_url)
             test_android_chrome_subpage_history(browser, local_url)
             test_android_chrome_native_back(browser, local_url)
+            test_review_history_mobile_spacing(browser, local_url)
+            test_review_history_desktop_spacing_unchanged(browser, local_url)
             test_android_pwa_review_edit_back(browser, local_url)
             test_android_pwa_review_edit_focus_back(browser, local_url)
             test_android_chrome_review_edit_back(browser, local_url)

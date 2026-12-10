@@ -3079,3 +3079,8 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
     line-height: 1.4;
   }
 }
+
+/* Mobile review history: separate the filter bar from the first review card. */
+@media (max-width: 767px) {
+  .review-history-head + .review-history-list { margin-top: 12px; }
+}
