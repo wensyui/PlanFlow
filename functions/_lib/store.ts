@@ -64,6 +64,7 @@ function logFetchFailure(
 
 export interface PushStore {
   findSubscriptionByEndpoint(endpoint: string): Promise<Pick<PushSubscriptionRow, 'id' | 'user_id' | 'enabled'> | null>
+  findUserSubscriptionByEndpoint(endpoint: string, userId: string): Promise<Pick<PushSubscriptionRow, 'id' | 'enabled' | 'failure_count'> | null>
   insertSubscription(input: SubscriptionInsert): Promise<PushSubscriptionRow>
   updateSubscriptionByEndpoint(endpoint: string, userId: string, patch: Partial<PushSubscriptionRow>): Promise<void>
   deleteSubscriptionByEndpoint(endpoint: string, userId: string): Promise<void>
@@ -124,6 +125,13 @@ export class SupabaseStore implements PushStore {
   async findSubscriptionByEndpoint(endpoint: string) {
     const rows = await this.requestJson<Array<Pick<PushSubscriptionRow, 'id' | 'user_id' | 'enabled'>>>(
       `push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}&select=id,user_id,enabled`,
+    )
+    return rows[0] ?? null
+  }
+
+  async findUserSubscriptionByEndpoint(endpoint: string, userId: string) {
+    const rows = await this.requestJson<Array<Pick<PushSubscriptionRow, 'id' | 'enabled' | 'failure_count'>>>(
+      `push_subscriptions?user_id=eq.${encodeURIComponent(userId)}&endpoint=eq.${encodeURIComponent(endpoint)}&select=id,enabled,failure_count&limit=1`,
     )
     return rows[0] ?? null
   }

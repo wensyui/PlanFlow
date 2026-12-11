@@ -51,12 +51,12 @@ async function readError(response: Response): Promise<PushApiError> {
   return new PushApiError(message, response.status, code)
 }
 
-async function requestJson(
+async function request(
   url: string,
   accessToken: string,
   options: PushApiOptions,
   init: RequestInit,
-): Promise<void> {
+): Promise<Response> {
   if (!accessToken.trim()) throw new PushApiError('需要登录云端账号后才能管理系统通知', 401, 'missing_token')
   const fetcher = options.fetcher ?? fetch
   const headers = new Headers(init.headers)
@@ -74,6 +74,45 @@ async function requestJson(
     throw new PushApiError(error instanceof Error ? error.message : '网络请求失败', 0, 'network_error')
   }
   if (!response.ok) throw await readError(response)
+  return response
+}
+
+async function requestVoid(
+  url: string,
+  accessToken: string,
+  options: PushApiOptions,
+  init: RequestInit,
+): Promise<void> {
+  await request(url, accessToken, options, init)
+}
+
+async function requestJson<T>(
+  url: string,
+  accessToken: string,
+  options: PushApiOptions,
+  init: RequestInit,
+): Promise<T> {
+  const response = await request(url, accessToken, options, init)
+  try {
+    return await response.json() as T
+  } catch {
+    throw new PushApiError('推送接口返回格式异常', response.status, 'invalid_response')
+  }
+}
+
+export interface PushSubscriptionStatus {
+  configured: boolean
+  current: { present: boolean; enabled: boolean } | null
+}
+
+export async function getPushSubscriptionStatus(
+  endpoint: string,
+  accessToken: string,
+  options: PushApiOptions = {},
+): Promise<PushSubscriptionStatus> {
+  if (!endpoint.trim()) throw new PushApiError('缺少 Push 订阅地址', 400, 'missing_endpoint')
+  const url = `${apiUrl(options.apiBase, '/status')}?endpoint=${encodeURIComponent(endpoint)}`
+  return requestJson<PushSubscriptionStatus>(url, accessToken, options, { method: 'GET' })
 }
 
 export async function submitPushSubscription(
@@ -81,7 +120,7 @@ export async function submitPushSubscription(
   accessToken: string,
   options: PushApiOptions = {},
 ): Promise<void> {
-  await requestJson(apiUrl(options.apiBase, '/subscriptions'), accessToken, options, {
+  await requestVoid(apiUrl(options.apiBase, '/subscriptions'), accessToken, options, {
     method: 'POST',
     body: JSON.stringify(request),
   })
@@ -93,7 +132,7 @@ export async function removePushSubscription(
   options: PushApiOptions = {},
 ): Promise<void> {
   if (!endpoint.trim()) throw new PushApiError('缺少 Push 订阅地址', 400, 'missing_endpoint')
-  await requestJson(apiUrl(options.apiBase, '/subscriptions'), accessToken, options, {
+  await requestVoid(apiUrl(options.apiBase, '/subscriptions'), accessToken, options, {
     method: 'DELETE',
     body: JSON.stringify({ endpoint }),
   })

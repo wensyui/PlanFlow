@@ -63,7 +63,8 @@ export function urlBase64ToUint8Array(value: string): Uint8Array {
 
 export function isValidVapidPublicKey(value: string): boolean {
   try {
-    return urlBase64ToUint8Array(value).byteLength === 65
+    const bytes = urlBase64ToUint8Array(value)
+    return bytes.byteLength === 65 && bytes[0] === 0x04
   } catch {
     return false
   }
@@ -118,6 +119,51 @@ export function serializePushSubscription(subscription: PushSubscription): PushS
   }
 }
 
+function applicationServerKeyBytes(
+  value: ArrayBuffer | ArrayBufferView | null | undefined,
+): Uint8Array | null {
+  if (!value) return null
+  if (value instanceof ArrayBuffer) return new Uint8Array(value)
+  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  return null
+}
+
+/** Compare the key a browser subscription was created with to the current VAPID key. */
+export function pushSubscriptionMatchesVapidPublicKey(
+  subscription: { options?: { applicationServerKey?: ArrayBuffer | ArrayBufferView | null } } | null | undefined,
+  vapidPublicKey: string,
+): boolean {
+  let expected: Uint8Array
+  try {
+    expected = urlBase64ToUint8Array(vapidPublicKey)
+  } catch {
+    return false
+  }
+  if (expected.byteLength !== 65 || expected[0] !== 0x04) return false
+  const actual = applicationServerKeyBytes(subscription?.options?.applicationServerKey)
+  if (!actual || actual.byteLength !== expected.byteLength) return false
+  for (let index = 0; index < expected.byteLength; index += 1) {
+    if (actual[index] !== expected[index]) return false
+  }
+  return true
+}
+
+export interface BrowserPushSubscriptionState {
+  subscription: PushSubscriptionPayload | null
+  matchesVapidKey: boolean
+}
+
+/** Read the current subscription without changing it, including VAPID key compatibility. */
+export async function getBrowserPushSubscriptionState(vapidPublicKey: string): Promise<BrowserPushSubscriptionState> {
+  if (!isPushSupported()) return { subscription: null, matchesVapidKey: false }
+  const registration = await withTimeout(navigator.serviceWorker.ready)
+  const subscription = await registration.pushManager.getSubscription()
+  return {
+    subscription: subscription ? serializePushSubscription(subscription) : null,
+    matchesVapidKey: pushSubscriptionMatchesVapidPublicKey(subscription, vapidPublicKey),
+  }
+}
+
 function withTimeout<T>(promise: Promise<T>, timeoutMs = SERVICE_WORKER_TIMEOUT_MS): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Service Worker 未在预期时间内就绪')), timeoutMs)
@@ -154,14 +200,24 @@ export async function subscribeBrowserPush(vapidPublicKey: string): Promise<Push
   const existing = await registration.pushManager.getSubscription()
   if (existing) {
     const payload = serializePushSubscription(existing)
-    if (payload) return payload
+    if (payload && pushSubscriptionMatchesVapidPublicKey(existing, vapidPublicKey)) return payload
+    try {
+      const removed = await existing.unsubscribe()
+      if (!removed) throw new Error('浏览器未确认旧订阅已取消')
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new Error(`旧 Push 订阅无法取消：${detail}`)
+    }
   }
   const subscription = await registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
   })
   const payload = serializePushSubscription(subscription)
-  if (!payload) throw new Error('浏览器返回的 Push 订阅格式无效')
+  if (!payload || !pushSubscriptionMatchesVapidPublicKey(subscription, vapidPublicKey)) {
+    await subscription.unsubscribe().catch(() => undefined)
+    throw new Error('浏览器返回的 Push 订阅公钥无效')
+  }
   return payload
 }
 

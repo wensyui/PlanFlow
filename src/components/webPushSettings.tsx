@@ -3,6 +3,7 @@ import { AlertTriangle, Bell, BellOff, CheckCircle2, Loader2 } from 'lucide-reac
 import {
   PUSH_CONSENT_VERSION,
   getBrowserPushSubscription,
+  getBrowserPushSubscriptionState,
   getPushPermission,
   isPushSupported,
   readPushOwner,
@@ -11,7 +12,7 @@ import {
   subscribeBrowserPush,
   type PushPermission,
 } from '../lib/webPush'
-import { removePushSubscription, submitPushSubscription } from '../lib/pushApi'
+import { removePushSubscription, getPushSubscriptionStatus, submitPushSubscription } from '../lib/pushApi'
 
 type WebPushPhase = 'checking' | 'login' | 'unconfigured' | 'unsupported' | 'denied' | 'ready' | 'subscribed' | 'saving' | 'error'
 
@@ -81,9 +82,9 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
     setMessage('')
     void (async () => {
       try {
-        const existing = await getBrowserPushSubscription()
+        const state = await getBrowserPushSubscriptionState(publicKey)
         if (cancelled) return
-        if (!existing) {
+        if (!state.subscription) {
           setPhase('ready')
           return
         }
@@ -92,6 +93,36 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
           const released = await releaseBrowserPush(owner)
           if (!cancelled) setPhase(released.error ? 'error' : 'ready')
           if (released.error && !cancelled) setMessage(released.error)
+          return
+        }
+        if (!state.matchesVapidKey) {
+          setPhase('ready')
+          setMessage('通知密钥已更新，请重新开启系统通知')
+          return
+        }
+        const token = await getAccessToken()
+        if (!token) {
+          setPhase('login')
+          setMessage('登录状态已失效，请重新登录')
+          return
+        }
+        try {
+          const serverStatus = await getPushSubscriptionStatus(state.subscription.endpoint, token)
+          if (cancelled) return
+          if (!serverStatus.configured) {
+            setPhase('error')
+            setMessage('服务端通知配置不可用，请稍后重试')
+            return
+          }
+          if (!serverStatus.current?.present || !serverStatus.current.enabled) {
+            setPhase('ready')
+            setMessage('服务端订阅不存在或已停用，请重新开启系统通知')
+            return
+          }
+        } catch {
+          if (cancelled) return
+          setPhase('error')
+          setMessage('无法确认服务端订阅状态，请重试或重新开启系统通知')
           return
         }
         rememberPushOwner(userId)
@@ -170,6 +201,10 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
           consentVersion: PUSH_CONSENT_VERSION,
         }, token)
       } catch (error) {
+        // Remove this browser's endpoint from the server if the write partially
+        // succeeded, then drop the local subscription so the UI cannot show
+        // "enabled" after a failed sync.
+        await removePushSubscription(subscription.endpoint, token).catch(() => undefined)
         await releaseBrowserPush(userId || '')
         throw error
       }

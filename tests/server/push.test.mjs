@@ -374,6 +374,56 @@ try {
     }
   }
 
+  test('status endpoint lookup is scoped to the current user and endpoint', async () => {
+    const backend = new FakeSupabase()
+    const endpoint = 'https://push.example/status-scope'
+    const subscription = {
+      endpoint,
+      expirationTime: null,
+      keys: { p256dh: PUSH_P256, auth: PUSH_AUTH },
+    }
+    const subscribe = token => new Request('https://planflow.test/api/push/subscriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription, vapidPublicKey: vapidPublic, userAgent: 'Android', timezone: 'Asia/Shanghai', consentVersion: 'v1' }),
+    })
+    const status = token => new Request(
+      `https://planflow.test/api/push/status?endpoint=${encodeURIComponent(endpoint)}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    )
+    assert.equal((await handleSubscriptions({ request: subscribe('token-a'), env }, backend.fetch.bind(backend))).status, 201)
+
+    const own = await handleStatus({ request: status('token-a'), env }, backend.fetch.bind(backend))
+    assert.equal(own.status, 200)
+    const ownBody = await own.json()
+    assert.equal(ownBody.current.present, true)
+    assert.equal(ownBody.current.enabled, true)
+    assert.equal(JSON.stringify(ownBody).includes(endpoint), false)
+
+    const otherUser = await handleStatus({ request: status('token-b'), env }, backend.fetch.bind(backend))
+    assert.equal(otherUser.status, 200)
+    assert.deepEqual(await otherUser.json(), { configured: true, current: { present: false, enabled: false } })
+
+    backend.subs[0].enabled = false
+    const disabled = await handleStatus({ request: status('token-a'), env }, backend.fetch.bind(backend))
+    assert.deepEqual(await disabled.json(), { configured: true, current: { present: true, enabled: false } })
+
+    backend.subs = []
+    const missing = await handleStatus({ request: status('token-a'), env }, backend.fetch.bind(backend))
+    assert.deepEqual(await missing.json(), { configured: true, current: { present: false, enabled: false } })
+
+    const failingFetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname === '/auth/v1/user') return backend.fetch(input, init)
+      return new Response('database down', { status: 503 })
+    }
+    const failed = assert.rejects(
+      () => handleStatus({ request: status('token-a'), env }, failingFetch),
+      error => error instanceof HttpError && error.status === 503,
+    )
+    await failed
+  })
+
   test('subscription routes isolate accounts, prevent endpoint transfer and list devices', async () => {
     const backend = new FakeSupabase()
     const subscription = {
@@ -390,8 +440,12 @@ try {
     assert.equal(missing.status, 401)
     const created = await handleSubscriptions({ request: post('token-a'), env }, backend.fetch.bind(backend))
     assert.equal(created.status, 201)
+    backend.subs[0].failure_count = 4
+    backend.subs[0].last_error = 'HTTP 401'
     const repeated = await handleSubscriptions({ request: post('token-a'), env }, backend.fetch.bind(backend))
     assert.equal(repeated.status, 200)
+    assert.equal(backend.subs[0].failure_count, 0)
+    assert.equal(backend.subs[0].last_error, null)
     const transferred = await subscriptionsOnRequest({ request: post('token-b'), env }, backend.fetch.bind(backend))
     assert.equal(transferred.status, 409)
     const mismatched = await subscriptionsOnRequest({
