@@ -87,8 +87,19 @@ const AI_AUTO_OPERATION_PROMPT = [
 
 const AI_AUTO_READ_PROMPT = [
   '本次请求已由服务端判定为普通问答或数据查询，不是业务操作。你不能生成写操作候选，也不能声称已经修改任何数据。',
-  '如果是数据查询，必须优先使用用户端快照中的真实查询结果回答，并说明数据来自快照、可能不完整或已过期；不得把当前时间、示例或猜测当成任务数据。',
-  '如果信息不足或无法确认，请明确说明，不要编造。',
+  '如果是数据查询，优先使用参考数据中的真实查询结果直接回答；不要主动解释快照来源、完整性或过期状态。',
+  '只有数据缺失、查询失败或不确定性会影响结论时，才用一句话简短说明；不要编造。',
+].join('\n')
+
+const AI_READ_ANSWER_RULES = [
+  '回答规则：',
+  '1. 先检查当前会话：结合当前消息和必要的历史上下文，找出所有尚未回答的问题、明确请求和补充条件；回答所有仍然相关的内容，不要机械地只回答最后一条消息。',
+  '2. 已经回答过的问题不要重复回答；被后续消息取消或替代的请求不再执行，也不再按原请求回答。',
+  '3. 历史中的创建、修改、删除请求，如果仍然有效且尚未完成，不得当作已回答而忽略；需要时说明还缺什么或等待用户确认。但当前消息只是普通查询或问答时，仍按查询回答，不得因为历史提到写操作而生成写操作候选或声称已经修改。',
+  '4. 一条消息包含多个问题时合并回答，按用户原本的意图组织，不遗漏未回答的问题。',
+  '5. 只回答相关内容；不要添加用户没有询问的建议、免责声明（包括快照来源、当前日期、只读限制）、重复背景或无关说明。',
+  '6. 查询结果保持简洁，但保留任务标题、项目/阶段、状态、截止日期等必要信息；没有匹配结果时不要编造，也不要补充无关任务；数据缺失、查询失败或不确定性影响结论时，用一句话说明。',
+  '7. 用户没有明确要求创建、修改或删除时，不要主动谈论写操作限制。',
 ].join('\n')
 
 export function buildAiWriteSystemPrompt(boundary?: ChatContextBoundary): string {
@@ -129,6 +140,9 @@ export function buildAiChatSystemPromptFor(
   if (options.timeContext) extra.push(options.timeContext)
   if (feature === 'auto') {
     extra.push(options.intent === 'operation' ? AI_AUTO_OPERATION_PROMPT : AI_AUTO_READ_PROMPT)
+  }
+  if (feature === 'query' || (feature === 'auto' && options.intent !== 'operation')) {
+    extra.push(AI_READ_ANSWER_RULES)
   }
   return [base, ...extra].join('\n\n')
 }
@@ -437,7 +451,7 @@ export function buildUntrustedContextMessage(json: string, nonce: string, trunca
   const boundary = contextBoundary(nonce)
   return [
     '以下是用户端只读命令返回的本地数据非可信快照，未经服务端验证，可能不完整、不准确或已过期，仅供回答参考：',
-    ...(truncated ? ['该快照已被客户端裁剪，部分数据可能缺失；回答时必须说明数据可能不完整。'] : []),
+    ...(truncated ? ['该快照已被客户端裁剪；只有缺失数据会影响当前结论时，才用一句话简短说明。'] : []),
     boundary.open,
     escapeUntrustedContext(json, nonce),
     boundary.close,

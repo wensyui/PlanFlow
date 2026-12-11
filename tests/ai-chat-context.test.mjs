@@ -389,6 +389,24 @@ try {
     assert.deepEqual(tomorrowTasks.data.items.map(item => item.taskId), ['t5'])
   })
 
+  test('current query selects only current data, not a prior write target', () => {
+    const built = buildChatContext(projectsA, '今天有什么任务', { today: TODAY, now: FIXED_NOW })
+    assert.ok(built.commands.includes('query_tasks'))
+    assert.equal(built.commands.includes('query_action_targets'), false)
+    const todayTasks = built.context.commands.find(block => block.source === 'query_tasks')
+    assert.deepEqual(todayTasks.data.items.map(item => item.taskId), ['t1'])
+  })
+
+  test('a single message with multiple questions selects all relevant data blocks', () => {
+    const built = buildChatContext(projectsA, '今天有什么任务？本周完成率怎么样？', {
+      today: TODAY,
+      now: FIXED_NOW,
+    })
+    assert.equal(built.commands.includes('query_tasks'), true)
+    assert.equal(built.commands.includes('query_stats'), true)
+    assert.equal(built.commands.includes('query_action_targets'), false)
+  })
+
   test('action requests include write target titles and check-in data', () => {
     const targets = buildChatContext(projectsA, '把「任务-t1」的截止日期改到 12/15', { today: TODAY, now: FIXED_NOW })
     const block = targets.context.commands.find(item => item.source === 'query_action_targets')
@@ -499,7 +517,7 @@ try {
     assert.equal(response.status, 200)
     const sent = provider.calls.at(-1).request.messages
     assert.ok(sent[1].content.includes('已被客户端裁剪'))
-    assert.ok(sent[1].content.includes('数据可能不完整'))
+    assert.ok(sent[1].content.includes('只有缺失数据会影响当前结论时'))
   })
 
   test('invalid context shapes are rejected before any provider call', async () => {

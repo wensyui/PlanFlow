@@ -180,6 +180,18 @@ try {
     return events
   }
 
+  const historyMessage = ({
+    id, seq, role, content, feature = 'query', requestId = 'old-1',
+    clientMessageId = null, replyToMessageId = null,
+  }) => ({
+    id, conversation_id: 'conv-1', user_id: userId, seq, generation: 1,
+    role, status: 'complete', feature, content, operation: null, usage: null,
+    model: 'mock-model', request_id: requestId, client_message_id: clientMessageId,
+    reply_to_message_id: replyToMessageId,
+    finish_reason: role === 'assistant' ? 'stop' : null, error_code: null,
+    created_at: '2026-12-09T09:00:00.000Z', updated_at: '2026-12-09T09:00:00.000Z',
+  })
+
   const tests = []
   const test = (name, fn) => tests.push([name, fn])
 
@@ -282,6 +294,268 @@ try {
     assert.doesNotMatch(provider.calls[0].request.messages[0].content, /PLANFLOW_ACTION_/)
     assert.doesNotMatch(provider.calls[0].request.messages[0].content, /当前为只读模式/)
     assert.equal(events[0].data.intent, 'query')
+  })
+
+  test('query prompt covers all unresolved questions and omits repeated disclaimers', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'text', delta: '- 任务-t1（项目-甲 / 阶段-1，todo，截止 2026-12-09）' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const context = {
+      version: 1,
+      generatedAt: '2026-12-09T10:00:00.000Z',
+      truncated: false,
+      commands: [{
+        source: 'query_tasks',
+        data: {
+          items: [{
+            taskId: 't1', title: '任务-t1', projectTitle: '项目-甲',
+            stageTitle: '阶段-1', status: 'todo', dueDate: '2026-12-09',
+          }],
+          total: 1,
+          truncated: false,
+        },
+      }],
+    }
+    const events = await collect(userId, {
+      question: '今天有什么任务',
+      feature: 'auto',
+      context,
+    }, makeDeps(store, provider))
+    const system = provider.calls[0].request.messages[0].content
+    assert.match(system, /找出所有尚未回答的问题、明确请求和补充条件/)
+    assert.match(system, /回答所有仍然相关的内容，不要机械地只回答最后一条消息/)
+    assert.match(system, /已经回答过的问题不要重复回答/)
+    assert.match(system, /被后续消息取消或替代的请求不再执行/)
+    assert.match(system, /历史中的创建、修改、删除请求，如果仍然有效且尚未完成，不得当作已回答而忽略/)
+    assert.match(system, /不得因为历史提到写操作而生成写操作候选/)
+    assert.match(system, /只回答相关内容/)
+    assert.match(system, /免责声明（包括快照来源、当前日期、只读限制）/)
+    assert.doesNotMatch(system, /必须说明数据来自快照/)
+    assert.doesNotMatch(system, /必须说明数据可能不完整/)
+    assert.match(provider.calls[0].request.messages[1].content, /任务-t1/)
+    assert.equal(events[0].data.intent, 'query')
+    assert.equal(events.some(item => item.event === 'operation'), false)
+  })
+
+  test('an empty task query result stays empty and does not invite invented tasks', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'text', delta: '今天没有任务。' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, {
+      question: '今天有什么任务',
+      feature: 'auto',
+      context: {
+        version: 1,
+        generatedAt: '2026-12-09T10:00:00.000Z',
+        commands: [{
+          source: 'query_tasks',
+          data: { items: [], total: 0, truncated: false },
+        }],
+      },
+    }, makeDeps(store, provider))
+    assert.equal(provider.calls[0].request.messages[1].content.includes('"items":[]'), true)
+    assert.match(provider.calls[0].request.messages[0].content, /没有匹配结果时不要编造，也不要补充无关任务/)
+    assert.equal(events.find(item => item.event === 'answer').data.delta, '今天没有任务。')
+    assert.equal(events.some(item => item.event === 'operation'), false)
+  })
+
+  test('a new query stays a query while a prior create request remains visible in history', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    conversationStore.messages.push(
+      {
+        id: 'old-user', conversation_id: 'conv-1', user_id: userId, seq: 1, generation: 1,
+        role: 'user', status: 'complete', feature: 'mutate', content: '帮我创建一个任务',
+        operation: null, usage: null, model: 'mock-model', request_id: 'old-1',
+        client_message_id: 'old-c1', reply_to_message_id: null,
+        finish_reason: null, error_code: null,
+        created_at: '2026-12-09T09:00:00.000Z', updated_at: '2026-12-09T09:00:00.000Z',
+      },
+      {
+        id: 'old-assistant', conversation_id: 'conv-1', user_id: userId, seq: 2, generation: 1,
+        role: 'assistant', status: 'complete', feature: 'mutate', content: '{"action":null}',
+        operation: null, usage: null, model: 'mock-model', request_id: 'old-1',
+        client_message_id: null, reply_to_message_id: 'old-user',
+        finish_reason: 'stop', error_code: null,
+        created_at: '2026-12-09T09:00:00.000Z', updated_at: '2026-12-09T09:00:00.000Z',
+      },
+    )
+    const provider = new MockProvider([
+      { type: 'text', delta: '今天没有任务。' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(
+      userId,
+      { question: '今天有什么任务', feature: 'auto', clientMessageId: 'new-c1' },
+      makeDeps(store, provider, { conversationStore }),
+    )
+    const sent = provider.calls[0].request.messages
+    assert.equal(events[0].data.intent, 'query')
+    assert.equal(events.some(item => item.event === 'operation'), false)
+    assert.match(sent[0].content, /历史中的创建、修改、删除请求，如果仍然有效且尚未完成，不得当作已回答而忽略/)
+    assert.match(sent[0].content, /不得因为历史提到写操作而生成写操作候选/)
+    assert.equal(sent.some(item => item.content === '帮我创建一个任务'), true)
+    assert.equal(sent.at(-1).content, '今天有什么任务')
+    assert.equal(sent.filter(item => item.content === '今天有什么任务').length, 1)
+  })
+
+  test('consecutive unanswered questions are answered together, not just the last one', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    conversationStore.messages.push(historyMessage({
+      id: 'q1', seq: 1, role: 'user', content: '今天有什么任务', clientMessageId: 'c-q1',
+    }))
+    const provider = new MockProvider([
+      { type: 'text', delta: '今天有 1 个任务；本周完成率 50%。' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(
+      userId,
+      { question: '本周完成率怎么样', feature: 'auto', clientMessageId: 'c-q2' },
+      makeDeps(store, provider, { conversationStore }),
+    )
+    const sent = provider.calls[0].request.messages.map(item => item.content)
+    assert.match(provider.calls[0].request.messages[0].content, /不要机械地只回答最后一条消息/)
+    assert.equal(sent.includes('今天有什么任务'), true)
+    assert.equal(sent.at(-1), '本周完成率怎么样')
+    assert.match(events.find(item => item.event === 'answer').data.delta, /今天有 1 个任务/)
+    assert.match(events.find(item => item.event === 'answer').data.delta, /本周完成率 50%/)
+    assert.equal(events.some(item => item.event === 'operation'), false)
+  })
+
+  test('a pending create request plus a later supplement still reaches write confirmation', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    conversationStore.messages.push(
+      historyMessage({ id: 'q1', seq: 1, role: 'user', content: '帮我创建一个任务，标题叫测试', feature: 'mutate', clientMessageId: 'c-q1' }),
+      historyMessage({ id: 'a1', seq: 2, role: 'assistant', content: '请告诉我要放在哪个项目。', feature: 'mutate', replyToMessageId: 'q1' }),
+    )
+    const provider = new MockProvider([
+      {
+        type: 'text',
+        delta: JSON.stringify({
+          action: {
+            type: 'task.create',
+            target: { projectTitle: '项目-甲', stageTitle: '阶段-1' },
+            changes: { title: '测试', dueDate: '2026-12-10' },
+          },
+          clarification: '',
+        }),
+      },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(
+      userId,
+      { question: '补充：把截止日期改为明天，放在项目-甲', feature: 'auto', clientMessageId: 'c-q2' },
+      makeDeps(store, provider, { conversationStore }),
+    )
+    const sent = provider.calls[0].request.messages.map(item => item.content)
+    assert.equal(events[0].data.intent, 'operation')
+    assert.equal(sent.includes('帮我创建一个任务，标题叫测试'), true)
+    assert.equal(sent.at(-1), '补充：把截止日期改为明天，放在项目-甲')
+    assert.match(provider.calls[0].request.messages[0].content, /本次请求已由服务端判定为业务操作/)
+    const operation = events.find(item => item.event === 'operation')
+    assert.ok(operation)
+    assert.equal(operation.data.operation.type, 'task.create')
+    assert.equal(operation.data.operation.changes.dueDate, '2026-12-10')
+  })
+
+  test('answered or cancelled history is not re-processed by a later query', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    conversationStore.messages.push(
+      historyMessage({ id: 'q1', seq: 1, role: 'user', content: '帮我创建一个任务，标题叫测试', feature: 'mutate', clientMessageId: 'c-q1' }),
+      historyMessage({ id: 'a1', seq: 2, role: 'assistant', content: '已创建任务「测试」。', feature: 'mutate', replyToMessageId: 'q1' }),
+      historyMessage({ id: 'q2', seq: 3, role: 'user', content: '算了，不创建了', clientMessageId: 'c-q2' }),
+      historyMessage({ id: 'a2', seq: 4, role: 'assistant', content: '好的，不再处理。', replyToMessageId: 'q2' }),
+    )
+    const provider = new MockProvider([
+      { type: 'text', delta: '今天没有任务。' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(
+      userId,
+      { question: '今天有什么任务', feature: 'auto', clientMessageId: 'c-q3' },
+      makeDeps(store, provider, { conversationStore }),
+    )
+    const sent = provider.calls[0].request.messages.map(item => item.content)
+    const system = provider.calls[0].request.messages[0].content
+    assert.match(system, /已经回答过的问题不要重复回答/)
+    assert.match(system, /被后续消息取消或替代的请求不再执行/)
+    assert.equal(sent.includes('已创建任务「测试」。'), true)
+    assert.equal(sent.includes('算了，不创建了'), true)
+    assert.equal(events[0].data.intent, 'query')
+    assert.equal(events.some(item => item.event === 'operation'), false)
+    assert.equal(events.find(item => item.event === 'answer').data.delta, '今天没有任务。')
+  })
+
+  test('one message with multiple questions gets one combined answer', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'text', delta: '今天有 1 个任务；本周完成率 50%。' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const context = {
+      version: 1,
+      generatedAt: '2026-12-09T10:00:00.000Z',
+      commands: [
+        {
+          source: 'query_tasks',
+          data: {
+            items: [{ taskId: 't1', title: '任务-t1', projectTitle: '项目-甲', stageTitle: '阶段-1', status: 'todo', dueDate: '2026-12-09' }],
+            total: 1,
+            truncated: false,
+          },
+        },
+        {
+          source: 'query_stats',
+          data: { period: { kind: 'week', start: '2026-12-07', end: '2026-12-13' }, completionRate: 50 },
+        },
+      ],
+    }
+    const events = await collect(userId, {
+      question: '今天有什么任务？本周完成率怎么样？',
+      feature: 'auto',
+      context,
+    }, makeDeps(store, provider))
+    const system = provider.calls[0].request.messages[0].content
+    assert.match(system, /一条消息包含多个问题时合并回答/)
+    assert.match(provider.calls[0].request.messages[1].content, /任务-t1/)
+    assert.match(provider.calls[0].request.messages[1].content, /"completionRate":50/)
+    const answer = events.find(item => item.event === 'answer').data.delta
+    assert.match(answer, /今天有 1 个任务/)
+    assert.match(answer, /本周完成率 50%/)
+  })
+
+  test('a real create request still uses the operation prompt and emits a candidate', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      {
+        type: 'text',
+        delta: JSON.stringify({
+          action: {
+            type: 'task.create',
+            target: { projectTitle: '项目-甲', stageTitle: '阶段-1' },
+            changes: { title: '新任务' },
+          },
+          clarification: '',
+        }),
+      },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, { question: '帮我创建一个任务', feature: 'auto' }, makeDeps(store, provider))
+    const system = provider.calls[0].request.messages[0].content
+    assert.equal(events[0].data.intent, 'operation')
+    assert.match(system, /本次请求已由服务端判定为业务操作/)
+    assert.doesNotMatch(system, /回答所有仍然相关的内容/)
+    assert.doesNotMatch(system, /已经回答过的问题不要重复回答/)
+    const operation = events.find(item => item.event === 'operation')
+    assert.ok(operation)
+    assert.equal(operation.data.operation.type, 'task.create')
   })
 
   test('query intent never turns a model write-like reply into an operation', async () => {
