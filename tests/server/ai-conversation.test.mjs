@@ -169,6 +169,12 @@ try {
     assert.equal((await response.json()).code, 'ai_chat_disabled')
   })
 
+  test('production main allows conversation when AI_CHAT_ENABLED is true', async () => {
+    const response = await call('GET', { ...env, CF_PAGES_BRANCH: 'main', AI_CHAT_ALLOWED_BRANCHES: '' })
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).conversation.id, 'conv-1')
+  })
+
   test('missing bearer token is rejected', async () => {
     const response = await call('GET', env, '')
     assert.equal(response.status, 401)

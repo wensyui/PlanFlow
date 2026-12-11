@@ -1,7 +1,7 @@
 /**
- * Preview/local-only UI gate for the formal AI assistant.
- * Production builds must leave VITE_AI_LAB_ENABLED unset so the entry and the
- * page stay hidden. The server has an independent gate: AI_CHAT_ENABLED.
+ * UI gate for the formal AI assistant. Production exposes it only when
+ * VITE_AI_LAB_ENABLED=true at build time; the server has an independent
+ * AI_CHAT_ENABLED gate.
  */
 export const AI_ASSISTANT_UI_ENABLED = import.meta.env.DEV
   || (import.meta.env.VITE_AI_LAB_ENABLED as string | undefined)?.trim().toLowerCase() === 'true'

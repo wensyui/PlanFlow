@@ -407,7 +407,7 @@ try {
     assert.equal(store.events.find(item => item.request_id === 'req-mutate-null').status, 'success')
   })
 
-  test('chat gate requires exact allowlist match and rejects missing/unknown/production branches', () => {
+  test('chat gate requires the flag, allows production main and keeps preview allowlist', () => {
     assert.equal(AI_CHAT_ENABLED, false)
     assert.equal(aiChatEnabled({}), false)
     assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: '' }), false)
@@ -415,7 +415,9 @@ try {
     assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: '0' }), false)
     assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true' }), false)
     assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', AI_WRITE_ALLOWED_BRANCHES: 'p1-3a3-chat' }), false)
-    assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', AI_WRITE_ALLOWED_BRANCHES: 'p1-3a3-chat', CF_PAGES_BRANCH: 'main' }), false)
+    assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'false', CF_PAGES_BRANCH: 'main' }), false)
+    assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', CF_PAGES_BRANCH: 'main' }), true)
+    assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', AI_WRITE_ALLOWED_BRANCHES: 'p1-3a3-chat', CF_PAGES_BRANCH: 'main' }), true)
     assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', AI_WRITE_ALLOWED_BRANCHES: 'p1-3a3-chat', CF_PAGES_BRANCH: 'production' }), false)
     assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', AI_WRITE_ALLOWED_BRANCHES: 'p1-3a3-chat', CF_PAGES_BRANCH: 'unknown' }), false)
     assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', AI_WRITE_ALLOWED_BRANCHES: 'p1-3a3-chat', CF_PAGES_BRANCH: 'other-preview' }), false)
@@ -423,7 +425,7 @@ try {
     assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', AI_WRITE_ALLOWED_BRANCHES: 'p1-3a3-chat', CF_PAGES_BRANCH: ' P1-3A3-CHAT ' }), true)
     assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', AI_CHAT_ALLOWED_BRANCHES: 'chat-only', CF_PAGES_BRANCH: 'chat-only' }), true)
     assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', AI_CHAT_ALLOWED_BRANCHES: 'chat-only', AI_WRITE_ALLOWED_BRANCHES: 'p1-3a3-chat', CF_PAGES_BRANCH: 'p1-3a3-chat' }), false)
-    assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', AI_CHAT_ALLOWED_BRANCHES: 'main,chat-only', CF_PAGES_BRANCH: 'main' }), false)
+    assert.equal(aiChatEnabled({ AI_CHAT_ENABLED: 'true', AI_CHAT_ALLOWED_BRANCHES: 'main,chat-only', CF_PAGES_BRANCH: 'main' }), true)
   })
 
   test('chat is rejected while AI_CHAT_ENABLED is false', async () => {

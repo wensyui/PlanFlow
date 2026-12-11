@@ -5,7 +5,8 @@ import type { AiSsrfOptions } from './ssrf'
 
 /**
  * Safe default for tests and environments without bindings. Runtime gating is
- * `aiChatEnabled(env)`; production must not set AI_CHAT_ENABLED.
+ * `aiChatEnabled(env)`; Preview still requires a branch allowlist, while
+ * Production `main` is enabled only by the explicit AI_CHAT_ENABLED flag.
  */
 export const AI_CHAT_ENABLED = false
 
@@ -17,8 +18,8 @@ function allowedBranches(raw?: string): Set<string> {
 }
 
 /**
- * Fail-closed branch gate: missing/empty branches, main and production are
- * always rejected, and the branch must appear in the explicit allowlist.
+ * Fail-closed branch gate for Preview/other branches. Production main is handled
+ * separately by aiChatEnabled; literal `production` is always rejected.
  */
 function branchAllowed(branch: string, raw?: string): boolean {
   if (!branch || branch === 'main' || branch === 'production') return false
@@ -26,12 +27,14 @@ function branchAllowed(branch: string, raw?: string): boolean {
 }
 
 /**
- * Chat is enabled only when AI_CHAT_ENABLED=true and CF_PAGES_BRANCH exactly
- * matches AI_CHAT_ALLOWED_BRANCHES (or AI_WRITE_ALLOWED_BRANCHES as fallback).
+ * Chat is enabled by AI_CHAT_ENABLED=true. Production main has no branch
+ * allowlist requirement; Preview and other branches still require an exact
+ * allowlist match. AI Write keeps the stricter branch gate below.
  */
 export function aiChatEnabled(env: Env): boolean {
   if ((env.AI_CHAT_ENABLED || '').trim().toLowerCase() !== 'true') return false
   const branch = (env.CF_PAGES_BRANCH || '').trim().toLowerCase()
+  if (branch === 'main') return true
   const allowlist = env.AI_CHAT_ALLOWED_BRANCHES || env.AI_WRITE_ALLOWED_BRANCHES
   return branchAllowed(branch, allowlist)
 }
