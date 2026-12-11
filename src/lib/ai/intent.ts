@@ -28,6 +28,10 @@ export function classifyAiIntent(question: unknown): AiChatIntent {
   if (/(怎么|如何|怎样|为什么|为何)/.test(text) && /(创建|新建|修改|删除|删掉|设置|改成|改为|改到)/.test(text)) {
     return 'chat'
   }
+  if (/^(请|麻烦|帮我|给我|替我)?\s*(安排|排期|规划)/.test(text)
+    && /(今天|今日|明天|后天|本周|这周|下周|上午|下午|晚上|任务|计划|时间|\d{1,2}[:：]\d{2}|\d{1,2}点)/.test(text)) {
+    return 'operation'
+  }
 
   const hasOperationVerb = OPERATION_VERB.test(text)
   const hasTarget = OPERATION_TARGET.test(text)

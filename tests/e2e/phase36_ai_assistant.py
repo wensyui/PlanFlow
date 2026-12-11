@@ -80,7 +80,7 @@ def install_ai_routes(context, state):
             return
         if path == "/api/ai/status" and request.method == "GET":
             json_route(route, {
-                "chatEnabled": True, "protocols": ["openai_compatible"],
+                "chatEnabled": True, "writeEnabled": True, "protocols": ["openai_compatible"],
                 "keyStorage": "encrypted", "requestId": "req-status",
             })
             return

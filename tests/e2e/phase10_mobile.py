@@ -102,7 +102,7 @@ def test_mobile_navigation_history_and_refresh(browser, url):
         page.evaluate("history.back()")
         page.wait_for_timeout(450)
         assert page.url.endswith("#project-list")
-        assert "再按一次退出 PlanFlow" in page.locator(".toast").inner_text()
+        assert page.locator(".toast").inner_text().strip() == "再按一次退出"
         assert page.locator(".mobile-bottom-nav").is_visible()
 
         # Refresh keeps the current page; a directly opened secondary page

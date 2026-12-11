@@ -2,6 +2,7 @@ export {
   AI_ACTION_TYPES,
   parseAiActionProposal,
   type AiActionChanges,
+  type AiScheduleBlock,
   type AiActionProposal,
   type AiActionTarget,
   type AiActionType,
@@ -17,5 +18,6 @@ export {
   type AiActionEditFields,
   type CheckinActionCandidate,
   type ProjectActionCandidate,
+  type ScheduleActionCandidate,
 } from './candidate'
 export { AiActionSession, type AiActionConfirmOptions, type AiActionConfirmed } from './session'

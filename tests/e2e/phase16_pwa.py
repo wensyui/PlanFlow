@@ -87,7 +87,7 @@ def test_first_load_offline_and_update_prompt(browser, url):
 
         page.evaluate("window.dispatchEvent(new Event('planflow:sw-update'))")
         page.wait_for_selector(".update-banner", timeout=3000)
-        assert "新版本已就绪" in page.locator(".update-banner").inner_text()
+        assert page.locator(".update-banner span").inner_text().strip() == "新版"
         print("PASS PWA update banner responds to service-worker update event")
     finally:
         context.close()
@@ -104,7 +104,7 @@ def test_service_worker_update(browser, url):
         sw_path.write_text(original + "\n// phase16 update probe\n", encoding="utf-8")
         page.evaluate("async () => { const registration = await navigator.serviceWorker.getRegistration(); await registration.update(); }")
         page.wait_for_selector(".update-banner", timeout=15000)
-        assert "新版本已就绪" in page.locator(".update-banner").inner_text()
+        assert page.locator(".update-banner span").inner_text().strip() == "新版"
         page.get_by_role("button", name="立即更新").click()
         page.wait_for_load_state("domcontentloaded", timeout=15000)
         page.wait_for_selector(".app-shell", timeout=15000)

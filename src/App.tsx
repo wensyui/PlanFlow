@@ -47,6 +47,7 @@ import {
   allTasks, doneCount, emptyTask, fmt,
   dateRangeError, projectStats, projectStatusLabel, taskTimeError, templateContentEqual, uid,
 } from './lib/plan'
+import { findScheduleConflict } from './lib/schedulePlan'
 import { loadStoredReviews, sanitizeReviews, weekStartOf, weeklyReviewSummary } from './lib/reviews'
 import { checkinDayInfo, isCheckinActive } from './lib/checkin'
 import { addSubtaskNode, allSubtasksDone, countSubtasks, findSubtaskNode, moveSubtaskNode, removeSubtaskNode, subtaskSearchText, toggleSubtaskTree, updateSubtaskTitle } from './lib/checklist'
@@ -860,7 +861,7 @@ function App() {
       if (consumeMobileBackPop(event)) { historyLog('popstate result', { result: 'backGuard' }); return }
       if (rootBeforePop && !fragmentNavigation && !forwardNavigation) {
         consumeMobileRootBack(
-          () => notify('再按一次退出 PlanFlow'),
+          () => notify('再按一次退出'),
           () => {
             try {
               window.close()
@@ -3655,16 +3656,8 @@ function App() {
     const startMs = new Date(start).getTime()
     const endMs = new Date(end).getTime()
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return { ok: false, error: '结束时间必须晚于开始时间' }
-    for (const project of liveProjects) {
-      for (const stage of project.stages) {
-        for (const task of stage.tasks) {
-          if (task.id === ref.t.id || !task.plannedStart || !task.plannedEnd) continue
-          const otherStart = new Date(task.plannedStart).getTime()
-          const otherEnd = new Date(task.plannedEnd).getTime()
-          if (startMs < otherEnd && otherStart < endMs) return { ok: false, error: `与「${task.title}」时间冲突（${task.plannedStart.replace('T',' ')} – ${task.plannedEnd.replace('T',' ')}）` }
-        }
-      }
-    }
+    const conflict = findScheduleConflict(liveProjects, ref.t, start, end)
+    if (conflict) return { ok: false, error: conflict }
     patchTask(ref.p.id, ref.s.id, ref.t.id, task => ({ ...task, plannedStart: start, plannedEnd: end }))
     notify('任务已加入每日计划')
     return { ok: true }
@@ -4275,7 +4268,7 @@ function App() {
     {tabConflict && tabConflictOpen && <Modal title="另一标签页也在修改" onClose={dismissTabConflict}><div className="form-stack"><p className="form-hint">检测到另一个标签页写入了不同的草稿，本标签页已暂停自动同步。继续前会自动备份将被放弃的数据。</p><div className="criteria-box">本标签页：{projectStats(tabConflict.localProjects).projects} 个项目 · {projectStats(tabConflict.localProjects).tasks} 个任务<br/>另一标签页：{projectStats(tabConflict.other.projects).projects} 个项目 · {projectStats(tabConflict.other.projects).tasks} 个任务</div>{tabConflictConfirm ? <><div className="conflict-warning">使用另一标签页的数据会丢弃本标签页当前修改。确定继续吗？</div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>setTabConflictConfirm(false)}>取消</button><button type="button" className="danger-btn" onClick={resolveTabUseOther}>确认使用另一标签页数据</button></div></> : <div className="modal-actions"><button type="button" className="secondary-btn" onClick={dismissTabConflict}>稍后处理</button><button type="button" className="secondary-btn" onClick={()=>setTabConflictConfirm(true)}>使用另一标签页</button><button type="button" className="secondary-btn" onClick={resolveTabKeepBoth}>保留双方</button><button type="button" className="primary-btn" onClick={resolveTabKeepLocal}>保留本标签页</button></div>}</div></Modal>}
     {localSourceConflict && localSourceOpen && <Modal title="发现多份未同步数据" onClose={dismissLocalSource}><div className="form-stack"><p className="form-hint">本机存在多份来源不同的数据。请选择要继续使用的一份，其他来源会先备份；也可以合并全部。</p>{localSourceConflict.sources.map((source, index) => <div className="criteria-box" key={`${source.kind}-${index}`}><b>{source.label}</b><br/>{projectStats(source.projects).projects} 个项目 · {projectStats(source.projects).stages} 个阶段 · {projectStats(source.projects).tasks} 个任务<div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>void resolveLocalSource(source)}>使用此数据</button></div></div>)}<div className="modal-actions"><button type="button" className="secondary-btn" onClick={dismissLocalSource}>稍后处理</button>{localSourceConflict.sources.length > 1 && <button type="button" className="primary-btn" onClick={()=>void mergeLocalSources()}>合并全部并继续</button>}</div></div></Modal>}
     {pendingImport && <Modal title="确认导入数据" onClose={cancelImport}><div className="form-stack"><p className="form-hint">导入将覆盖当前全部项目和任务。确认前会自动备份当前数据；任一备份失败都会取消导入。</p><div className="criteria-box">将导入：{pendingImport.stats.projects} 个项目 · {pendingImport.stats.stages} 个阶段 · {pendingImport.stats.tasks} 个任务</div>{pendingImport.report.changed && <div className="conflict-warning">数据校验：补全 {pendingImport.report.repaired} 处，忽略 {pendingImport.report.dropped} 条无效条目。原始文件建议保留。</div>}{pendingImport.dateIssues && pendingImport.dateIssues.length > 0 && <div className="conflict-warning">检测到 {pendingImport.dateIssues.length} 处日期范围异常；导入会保留原值，请在项目中修正：{pendingImport.dateIssues.slice(0, 4).join('；')}{pendingImport.dateIssues.length > 4 ? '…' : ''}</div>}<div className="modal-actions"><button type="button" className="secondary-btn" onClick={cancelImport}>取消</button><button type="button" className="primary-btn" onClick={confirmImport}><Check size={15}/> 确认导入</button></div></div></Modal>}
-    {swUpdateReady && <div className="update-banner" role="status"><span>新版本已就绪，刷新后生效</span><button type="button" className="primary-btn small" onClick={()=>void applyServiceWorkerUpdate()}>立即更新</button><button type="button" className="text-btn" onClick={()=>setSwUpdateReady(false)}>稍后</button></div>}
+    {swUpdateReady && <div className="update-banner" role="status"><span>新版</span><button type="button" className="primary-btn small" onClick={()=>void applyServiceWorkerUpdate()}>立即更新</button><button type="button" className="text-btn" onClick={()=>setSwUpdateReady(false)}>稍后</button></div>}
     {toast && <div className="toast"><CheckCircle2 size={17}/>{toast}</div>}
     {!secondaryPage && <nav className="mobile-bottom-nav" aria-label="手机端主导航"><button data-page="home" className={page==='home'?'active':''} onClick={()=>setPage('home')}><LayoutDashboard size={18}/><span>首页</span></button><button data-page="projects" className={page==='project-list'||page==='projects'?'active':''} onClick={()=>setPage('project-list')}><FolderKanban size={18}/><span>项目</span></button><button data-page="calendar" className={page==='calendar'?'active':''} onClick={()=>setPage('calendar')}><CalendarDays size={18}/><span>日历</span></button><button data-page="checkin" className={page==='checkin'?'active':''} onClick={()=>setPage('checkin')}><CalendarCheck size={18}/><span>打卡</span></button><button data-page="more" className={page==='more'?'active':''} onClick={()=>setPage('more')}><UserRound size={18}/><span>我的</span></button></nav>}
   </div>

@@ -1,5 +1,5 @@
 import type { Priority, ProjectStatus, Status } from '../../../types'
-import { isDateString } from '../../../date'
+import { isDateString, isDateTimeLocal } from '../../../date'
 
 export const AI_ACTION_TYPES = [
   'task.create',
@@ -10,6 +10,7 @@ export const AI_ACTION_TYPES = [
   'checkin_task.delete',
   'project.create',
   'project.update',
+  'schedule.plan',
 ] as const
 
 export type AiActionType = typeof AI_ACTION_TYPES[number]
@@ -25,6 +26,14 @@ export interface AiActionTarget {
   checkinTaskTitle?: string
 }
 
+export interface AiScheduleBlock {
+  projectId: string
+  stageId: string
+  taskId: string
+  start: string
+  end: string
+}
+
 export interface AiActionChanges {
   title?: string
   description?: string
@@ -35,6 +44,10 @@ export interface AiActionChanges {
   dueDate?: string
   priority?: Priority
   status?: Status | ProjectStatus
+  date?: string
+  availableStart?: string
+  availableEnd?: string
+  blocks?: AiScheduleBlock[]
 }
 
 export interface AiActionProposal {
@@ -53,10 +66,13 @@ const TARGET_KEYS = new Set([
 const CHANGE_KEYS = new Set([
   'title', 'description', 'category', 'color', 'startDate', 'endDate',
   'dueDate', 'priority', 'status',
+  'date', 'availableStart', 'availableEnd', 'blocks',
 ])
 const PRIORITIES: readonly Priority[] = ['high', 'medium', 'low']
 const TASK_STATUSES: readonly Status[] = ['todo', 'doing', 'done', 'paused']
 const PROJECT_STATUSES: readonly ProjectStatus[] = ['todo', 'active', 'paused', 'done', 'archived']
+const SCHEDULE_MAX_BLOCKS = 20
+export const AI_SCHEDULE_MAX_BLOCKS = SCHEDULE_MAX_BLOCKS
 
 function fail(error: string, code = 'invalid_proposal'): AiActionFailure {
   return { ok: false, code, error }
@@ -111,11 +127,60 @@ function readTarget(value: unknown, allowed: readonly string[]): AiActionTarget 
   return target
 }
 
+function readScheduleChanges(value: unknown): AiActionChanges {
+  if (!isPlainObject(value)) throw new Error('changes 必须是对象')
+  for (const key of Object.keys(value)) {
+    if (!['date', 'availableStart', 'availableEnd', 'blocks'].includes(key)) {
+      throw new Error(`changes 包含不允许的字段：${key.slice(0, 30)}`)
+    }
+  }
+  const date = readText(value, 'date', 10)
+  const availableStart = readText(value, 'availableStart', 5)
+  const availableEnd = readText(value, 'availableEnd', 5)
+  if (!date || !isDateString(date)) throw new Error('计划日期格式无效')
+  const clock = /^([01]\d|2[0-3]):[0-5]\d$/
+  if (!availableStart || !clock.test(availableStart) || !availableEnd || !clock.test(availableEnd)) {
+    throw new Error('可用时间格式无效，请使用 HH:mm')
+  }
+  if (availableStart >= availableEnd) throw new Error('可用结束时间必须晚于开始时间')
+  const rawBlocks = value.blocks
+  if (!Array.isArray(rawBlocks) || rawBlocks.length === 0) throw new Error('排期任务不能为空')
+  if (rawBlocks.length > SCHEDULE_MAX_BLOCKS) throw new Error(`一次最多排期 ${SCHEDULE_MAX_BLOCKS} 个任务`)
+  const blocks: AiScheduleBlock[] = []
+  const seen = new Set<string>()
+  for (const raw of rawBlocks) {
+    if (!isPlainObject(raw)) throw new Error('排期时间块格式无效')
+    for (const key of Object.keys(raw)) {
+      if (!['projectId', 'stageId', 'taskId', 'start', 'end'].includes(key)) {
+        throw new Error(`排期时间块包含不允许的字段：${key.slice(0, 30)}`)
+      }
+    }
+    const projectId = readText(raw, 'projectId', 80)
+    const stageId = readText(raw, 'stageId', 80)
+    const taskId = readText(raw, 'taskId', 80)
+    const start = readText(raw, 'start', 16)
+    const end = readText(raw, 'end', 16)
+    if (!projectId || !stageId || !taskId) throw new Error('排期任务缺少项目、阶段或任务 ID')
+    if (!start || !end || !isDateTimeLocal(start) || !isDateTimeLocal(end)) {
+      throw new Error('排期开始或结束时间格式无效')
+    }
+    if (start >= end) throw new Error('结束时间必须晚于开始时间')
+    if (start.slice(0, 10) !== date || end.slice(0, 10) !== date) {
+      throw new Error('排期时间必须位于计划日期')
+    }
+    if (seen.has(taskId)) throw new Error('同一任务在批量计划中重复出现')
+    seen.add(taskId)
+    blocks.push({ projectId, stageId, taskId, start, end })
+  }
+  return { date, availableStart, availableEnd, blocks }
+}
+
 function readChanges(
   value: unknown,
   type: AiActionType,
   today: string,
 ): AiActionChanges {
+  if (type === 'schedule.plan') return readScheduleChanges(value)
   if (!isPlainObject(value)) throw new Error('changes 必须是对象')
   for (const key of Object.keys(value)) {
     if (!CHANGE_KEYS.has(key)) throw new Error(`changes 包含不允许的字段：${key.slice(0, 30)}`)
@@ -182,6 +247,7 @@ export function parseAiActionProposal(
       'checkin_task.delete': ['checkinTaskId', 'checkinTaskTitle'],
       'project.create': [],
       'project.update': ['projectId', 'projectTitle'],
+      'schedule.plan': [],
     }
     const changeAllowed: Record<AiActionType, readonly string[]> = {
       'task.create': ['title', 'startDate', 'dueDate', 'priority', 'status'],
@@ -192,6 +258,7 @@ export function parseAiActionProposal(
       'checkin_task.delete': [],
       'project.create': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
       'project.update': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
+      'schedule.plan': ['date', 'availableStart', 'availableEnd', 'blocks'],
     }
     const target = readTarget(value.target, targetAllowed[type])
     if (['task.update', 'task.delete'].includes(type) && !target.taskId && !target.taskTitle) {
@@ -203,6 +270,10 @@ export function parseAiActionProposal(
     }
     if (type === 'project.update' && !target.projectId && !target.projectTitle) {
       return fail('请指定要操作的项目')
+    }
+    if (type === 'schedule.plan') {
+      const changes = readScheduleChanges(value.changes ?? {})
+      return { ok: true, value: { type, target, changes } }
     }
     const changes = readChanges(value.changes ?? {}, type, today)
     for (const key of Object.keys(changes)) {

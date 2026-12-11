@@ -389,6 +389,17 @@ try {
     assert.deepEqual(tomorrowTasks.data.items.map(item => item.taskId), ['t5'])
   })
 
+  test('schedule requests include the dated daily-plan context', () => {
+    const built = buildChatContext(projectsA, '帮我安排 2026-12-10 上午 9 点到 12 点的任务', {
+      today: TODAY,
+      now: FIXED_NOW,
+    })
+    assert.ok(built.commands.includes('query_daily_plan'))
+    const plan = built.context.commands.find(block => block.source === 'query_daily_plan')
+    assert.equal(plan.data.date, '2026-12-10')
+    assert.ok(Array.isArray(plan.data.unscheduled))
+  })
+
   test('current query selects only current data, not a prior write target', () => {
     const built = buildChatContext(projectsA, '今天有什么任务', { today: TODAY, now: FIXED_NOW })
     assert.ok(built.commands.includes('query_tasks'))

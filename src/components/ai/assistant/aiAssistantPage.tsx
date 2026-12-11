@@ -41,6 +41,7 @@ import {
 import { isAiWriteFailure } from '../../../lib/ai/writeProtocol'
 import { AiOperationPreview } from '../aiOperationPreview'
 import { AiActionPreview, type AiActionPreviewStatus } from './aiActionPreview'
+import { AiSchedulePreview } from './aiSchedulePreview'
 import { AiMarkdown } from './aiMarkdown'
 import { labErrorMessage } from '../../../lib/ai/labSession'
 
@@ -259,7 +260,7 @@ function AssistantOperation({
     let result: { ok: boolean; error?: string; cloud?: 'local' | 'pending'; resultId?: string }
     if (built.kind === 'action') {
       let candidate = built.candidate
-      if (fields && !candidate.candidate.type.endsWith('.delete')) {
+      if (fields && candidate.kind !== 'schedule' && !candidate.candidate.type.endsWith('.delete')) {
         const edited = editAiActionCandidate(candidate, fields, projects, {
           permissions: new Set<AiWritePermission>(['plan:write']),
           activeProjectId,
@@ -294,7 +295,18 @@ function AssistantOperation({
     }
   }
 
-  if (built.kind === 'action') {
+  if (built.kind === 'action' && built.candidate.kind === 'schedule') {
+    return <AiSchedulePreview
+      candidate={built.candidate.candidate}
+      status={status}
+      error={error}
+      cloud={cloud}
+      onConfirm={() => confirm()}
+      onCancel={() => { setStatus('cancelled'); setError(''); onPersistState(message, 'cancelled') }}
+      onReset={() => setDismissed(true)}
+    />
+  }
+  if (built.kind === 'action' && built.candidate.kind !== 'schedule') {
     return <AiActionPreview
       candidate={built.candidate}
       status={status}
@@ -305,15 +317,18 @@ function AssistantOperation({
       onReset={() => setDismissed(true)}
     />
   }
-  return <AiOperationPreview
-    candidate={built.candidate}
-    status={status as AiWriteCandidateStatus}
-    error={error}
-    cloud={cloud}
-    onConfirm={() => confirm()}
-    onCancel={() => { setStatus('cancelled'); setError(''); onPersistState(message, 'cancelled') }}
-    onReset={() => setDismissed(true)}
-  />
+  if (built.kind === 'legacy') {
+    return <AiOperationPreview
+      candidate={built.candidate}
+      status={status as AiWriteCandidateStatus}
+      error={error}
+      cloud={cloud}
+      onConfirm={() => confirm()}
+      onCancel={() => { setStatus('cancelled'); setError(''); onPersistState(message, 'cancelled') }}
+      onReset={() => setDismissed(true)}
+    />
+  }
+  return null
 }
 
 export function AiAssistantPage({

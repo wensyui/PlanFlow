@@ -169,7 +169,7 @@ def test_primary_navigation_folds_menu_and_keeps_root(browser, url):
         page.evaluate("history.back()")
         page.wait_for_timeout(450)
         assert page.url.endswith("#calendar")
-        assert "再按一次退出 PlanFlow" in page.locator(".toast").inner_text()
+        assert page.locator(".toast").inner_text().strip() == "再按一次退出"
         assert not errors
         print("PASS primary navigation folds menu sentinel and keeps one root history entry")
     finally:

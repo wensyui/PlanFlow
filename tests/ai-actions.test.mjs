@@ -18,6 +18,7 @@ try {
     path.join(root, 'src', 'taskStatus.ts'),
     path.join(root, 'src', 'lib', 'plan.ts'),
     path.join(root, 'src', 'lib', 'meta.ts'),
+    path.join(root, 'src', 'lib', 'schedulePlan.ts'),
     path.join(root, 'src', 'lib', 'tombstones.ts'),
     path.join(root, 'src', 'lib', 'validation.ts'),
     path.join(root, 'src', 'lib', 'taskWrites.ts'),
@@ -45,6 +46,7 @@ try {
   const { buildAiActionCandidate, editAiActionCandidate, executeAiActionCandidate } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'candidate.js'))
   const { AiActionSession } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'session.js'))
   const { getPlanMeta, upsertPlanMeta, defaultPlanMeta } = require(path.join(outDir, 'src', 'lib', 'meta.js'))
+  const { findScheduleConflict } = require(path.join(outDir, 'src', 'lib', 'schedulePlan.js'))
 
   const NOW = '2026-12-09T10:00:00.000Z'
   const TODAY = '2026-12-09'
@@ -93,6 +95,44 @@ try {
         generatedAt: '2026-12-01T00:00:00.000Z',
       }],
     })
+  }
+
+  function scheduleProjects() {
+    const projects = projectsWithMeta()
+    const stage = projects[0].stages[0]
+    const base = stage.tasks[0]
+    const make = (id, status, plannedStart = '', plannedEnd = '') => ({
+      ...base,
+      id,
+      title: `任务-${id}`,
+      status,
+      plannedStart,
+      plannedEnd,
+    })
+    stage.tasks = [
+      make('s1', 'todo'),
+      make('s2', 'doing'),
+      make('s3', 'done'),
+      make('s4', 'todo', '2026-12-09T10:00', '2026-12-09T11:00'),
+    ]
+    return projects
+  }
+
+  function scheduleAction(blocks, overrides = {}) {
+    return parseAiActionProposal({
+      type: 'schedule.plan',
+      changes: {
+        date: '2026-12-09',
+        availableStart: '09:00',
+        availableEnd: '12:00',
+        blocks,
+        ...overrides,
+      },
+    }, { today: TODAY })
+  }
+
+  function block(taskId, start, end) {
+    return { projectId: 'p1', stageId: 's1', taskId, start, end }
   }
 
   const tests = []
@@ -255,6 +295,103 @@ try {
     assert.equal(duplicate.ok, false)
     assert.equal(duplicate.code, 'duplicate')
     assert.equal(applied, 1)
+  })
+
+  test('schedule.plan builds and executes a normal batch once', () => {
+    const projects = scheduleProjects()
+    const action = scheduleAction([block('s1', '2026-12-09T09:00', '2026-12-09T09:45'), block('s2', '2026-12-09T11:00', '2026-12-09T11:30')])
+    assert.equal(action.ok, true)
+    const built = buildAiActionCandidate(projects, action.value, options())
+    assert.equal(built.ok, true)
+    assert.equal(built.value.kind, 'schedule')
+    assert.equal(built.value.candidate.blocks.length, 2)
+    const executed = executeAiActionCandidate(built.value, projects, options())
+    assert.equal(executed.ok, true)
+    const tasks = executed.value.projects[0].stages[0].tasks
+    assert.equal(tasks.find(task => task.id === 's1').plannedStart, '2026-12-09T09:00')
+    assert.equal(tasks.find(task => task.id === 's2').plannedEnd, '2026-12-09T11:30')
+    assert.equal(tasks.find(task => task.id === 's4').plannedStart, '2026-12-09T10:00')
+  })
+
+  test('schedule.plan rejects every invalid batch before writing', () => {
+    const cases = [
+      ['missing', [block('missing', '2026-12-09T09:00', '2026-12-09T09:30')]],
+      ['done', [block('s3', '2026-12-09T09:00', '2026-12-09T09:30')]],
+      ['scheduled', [block('s4', '2026-12-09T09:00', '2026-12-09T09:30')]],
+      ['outside', [block('s1', '2026-12-09T08:00', '2026-12-09T09:00')]],
+      ['order', [block('s1', '2026-12-09T10:00', '2026-12-09T09:00')]],
+      ['batch overlap', [block('s1', '2026-12-09T09:00', '2026-12-09T10:00'), block('s2', '2026-12-09T09:30', '2026-12-09T10:30')]],
+      ['existing conflict', [block('s2', '2026-12-09T10:30', '2026-12-09T11:00')]],
+      ['wrong date', [block('s1', '2026-12-10T09:00', '2026-12-10T09:30')]],
+      ['duplicate', [block('s1', '2026-12-09T09:00', '2026-12-09T09:30'), block('s1', '2026-12-09T09:30', '2026-12-09T10:00')]],
+    ]
+    for (const [label, blocks] of cases) {
+      const projects = scheduleProjects()
+      const snapshot = JSON.stringify(projects)
+      const action = scheduleAction(blocks)
+      const built = action.ok ? buildAiActionCandidate(projects, action.value, options()) : action
+      assert.equal(built.ok, false, label)
+      assert.equal(JSON.stringify(projects), snapshot, `${label} mutated input`)
+    }
+  })
+
+  test('schedule.plan protocol enforces shape, window and block limits', () => {
+    assert.equal(scheduleAction([block('s1', '2026-12-09T09:00', '2026-12-09T09:30')], { availableStart: '8:00' }).ok, false)
+    assert.equal(scheduleAction([block('s1', '2026-12-09T09:00', '2026-12-09T09:30')], { date: '2026-13-01' }).ok, false)
+    assert.equal(parseAiActionProposal({
+      type: 'schedule.plan',
+      changes: {
+        date: '2026-12-09', availableStart: '09:00', availableEnd: '12:00',
+        blocks: [{ ...block('s1', '2026-12-09T09:00', '2026-12-09T09:30'), title: '越权' }],
+      },
+    }, { today: TODAY }).ok, false)
+    assert.equal(parseAiActionProposal({
+      type: 'schedule.plan',
+      changes: {
+        date: '2026-12-09', availableStart: '09:00', availableEnd: '12:00',
+        blocks: Array.from({ length: 21 }, () => block('s1', '2026-12-09T09:00', '2026-12-09T09:30')),
+      },
+    }, { today: TODAY }).ok, false)
+    assert.equal(parseAiActionProposal({
+      type: 'schedule.plan',
+      changes: {
+        date: '2026-12-09', availableStart: '09:00', availableEnd: '12:00',
+        blocks: [block('s1', '2026-12-09T09:00', '2026-12-09T09:30'), block('s1', '2026-12-09T09:30', '2026-12-09T10:00')],
+      },
+    }, { today: TODAY }).ok, false)
+  })
+
+  test('manual schedule conflict rule is shared and ignores the target task', () => {
+    const projects = scheduleProjects()
+    assert.match(
+      findScheduleConflict(projects, { id: 's1' }, '2026-12-09T10:30', '2026-12-09T11:30'),
+      /与「任务-s4」时间冲突/,
+    )
+    assert.equal(findScheduleConflict(projects, { id: 's4' }, '2026-12-09T10:30', '2026-12-09T11:30'), null)
+  })
+
+  test('schedule continuation detects stale documents and duplicate confirmation', () => {
+    const projects = scheduleProjects()
+    const action = scheduleAction([block('s1', '2026-12-09T09:00', '2026-12-09T09:30')])
+    const built = buildAiActionCandidate(projects, action.value, options({ operationId: 'schedule-op-1' }))
+    assert.equal(built.ok, true)
+    const changed = projects.map(project => ({ ...project, title: '已变化' }))
+    assert.equal(executeAiActionCandidate(built.value, changed, options()).code, 'stale')
+
+    const session = new AiActionSession()
+    let applies = 0
+    const first = session.confirm(built.value, projects, options({
+      operationId: 'schedule-op-1',
+      apply: () => { applies += 1 },
+    }))
+    assert.equal(first.ok, true)
+    const duplicate = session.confirm(built.value, projects, options({
+      operationId: 'schedule-op-1',
+      apply: () => { applies += 1 },
+    }))
+    assert.equal(duplicate.ok, false)
+    assert.equal(duplicate.code, 'duplicate')
+    assert.equal(applies, 1)
   })
 
   for (const [name, fn] of tests) {

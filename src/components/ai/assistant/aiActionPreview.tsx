@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, Trash2 } from 'lucide-react'
 import type { AiActionCandidate, AiActionEditFields } from '../../../lib/ai/actions'
 
+type FlatActionCandidate = Exclude<AiActionCandidate, { kind: 'schedule' }>
+
 export type AiActionPreviewStatus = 'preview' | 'applying' | 'applied' | 'failed' | 'cancelled' | 'expired'
 
 const TYPE_LABEL: Record<string, string> = {
@@ -36,7 +38,7 @@ interface PreviewView {
   recordCount?: number
 }
 
-function viewOf(candidate: AiActionCandidate): PreviewView {
+function viewOf(candidate: FlatActionCandidate): PreviewView {
   if (candidate.kind === 'task') {
     const item = candidate.candidate
     return {
@@ -98,7 +100,7 @@ function displayValue(field: string, value: unknown): string {
 }
 
 interface AiActionPreviewProps {
-  candidate: AiActionCandidate
+  candidate: FlatActionCandidate
   status: AiActionPreviewStatus
   error?: string
   cloud?: 'local' | 'pending'

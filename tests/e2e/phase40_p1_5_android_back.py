@@ -124,7 +124,7 @@ def test_root_back_prompts_then_attempts_exit(browser, url):
         first = history_info(page)
         assert first["closeAttempts"] == 0, first
         assert first["hash"] == "#home", first
-        assert "再按一次退出 PlanFlow" in toast_text(page)
+        assert toast_text(page).strip() == "再按一次退出"
 
         page.evaluate("history.back()")
         page.wait_for_timeout(650)
@@ -138,13 +138,13 @@ def test_root_back_prompts_then_attempts_exit(browser, url):
         page.wait_for_timeout(2600)
         page.evaluate("history.back()")
         page.wait_for_timeout(350)
-        assert "再按一次退出 PlanFlow" in toast_text(page)
+        assert toast_text(page).strip() == "再按一次退出"
         page.wait_for_timeout(2300)
         page.evaluate("history.back()")
         page.wait_for_timeout(350)
         delayed = history_info(page)
         assert delayed["closeAttempts"] == 1, delayed
-        assert "再按一次退出 PlanFlow" in toast_text(page)
+        assert toast_text(page).strip() == "再按一次退出"
         assert delayed["hash"] == "#home", delayed
         assert not errors
         print("PASS root back double-press exits with fallback; delayed press prompts again")
@@ -233,7 +233,7 @@ def test_android_pwa_refresh_and_foreground_keep_root_guard(browser, url):
         assert page.url.endswith("#home")
         page.evaluate("history.back()")
         page.wait_for_timeout(350)
-        assert "再按一次退出 PlanFlow" in toast_text(page)
+        assert toast_text(page).strip() == "再按一次退出"
         assert history_info(page)["closeAttempts"] == 0
         assert not errors
         print("PASS Android PWA refresh and foreground keep one root guard")
@@ -257,7 +257,7 @@ def test_hash_navigation_is_normalized(browser, url):
         page.evaluate("history.back()")
         page.wait_for_timeout(350)
         assert page.url.endswith("#more")
-        assert "再按一次退出 PlanFlow" in toast_text(page)
+        assert toast_text(page).strip() == "再按一次退出"
         assert history_info(page)["closeAttempts"] == 0
 
         page.goto(f"{url}/#stats", wait_until="domcontentloaded")

@@ -608,7 +608,7 @@ def test_in_app_navigation_chain(browser, url):
         page.evaluate("history.back()")
         page.wait_for_timeout(500)
         assert_route(page, "more", 0)
-        assert "再按一次退出 PlanFlow" in page.locator(".toast").inner_text()
+        assert page.locator(".toast").inner_text().strip() == "再按一次退出"
         assert not errors
         print("PASS in-app navigation uses one root entry and prompts at the primary root")
     finally:
@@ -640,7 +640,7 @@ def test_android_chrome_root_back_prompts(browser, url):
         page.evaluate("history.back()")
         page.wait_for_timeout(700)
         assert page.url.endswith("#home"), page.url
-        assert "再按一次退出 PlanFlow" in page.locator(".toast").inner_text()
+        assert page.locator(".toast").inner_text().strip() == "再按一次退出"
         assert not errors
         print("PASS Android Chrome root back prompts before exit")
     finally:
