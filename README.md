@@ -73,17 +73,19 @@ PlanFlow 将项目拆解、任务执行、日程安排、复盘统计和 AI 辅�
 
 ## 项目截图
 
-仓库当前尚未提交可公开的产品截图，因此暂不使用占位图片冒充真实界面。
+### 项目总览
 
-添加截图时，建议将图片放入 `docs/screenshots/`，并使用类似下面的引用替换本节：
+![PlanFlow 项目总览](docs/screenshots/home.png)
 
-```markdown
-![项目总览](docs/screenshots/home.png)
-![每日计划](docs/screenshots/schedule.png)
-![移动端](docs/screenshots/mobile.png)
-```
+### 每日计划
 
-截图应来自真实运行页面，不包含账号、密钥、真实任务内容或其他敏感信息。
+![PlanFlow 每日计划](docs/screenshots/schedule.png)
+
+### 移动端
+
+<p align="center">
+  <img src="docs/screenshots/mobile.png" alt="PlanFlow 移动端首页" width="360">
+</p>
 
 ## 技术栈
 
