@@ -584,6 +584,41 @@ try {
     assert.equal(store.events[0].feature, 'mutate')
   })
 
+  test('auto mode routes arrangement phrasing to schedule.plan', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      {
+        type: 'text',
+        delta: JSON.stringify({
+          action: {
+            type: 'schedule.plan',
+            target: {},
+            changes: {
+              date: '2026-12-10',
+              availableStart: '09:00',
+              availableEnd: '10:00',
+              blocks: [{
+                projectId: 'p1', stageId: 's1', taskId: 't1',
+                start: '2026-12-10T09:00', end: '2026-12-10T10:00',
+              }],
+            },
+          },
+          clarification: '',
+        }),
+      },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, {
+      question: '把任务 A 安排到明天上午 9 点到 10 点',
+      feature: 'auto',
+      timeZone: 'Asia/Shanghai',
+    }, makeDeps(store, provider))
+    assert.equal(events[0].data.intent, 'operation')
+    const operation = events.find(item => item.event === 'operation')
+    assert.ok(operation)
+    assert.equal(operation.data.operation.type, 'schedule.plan')
+  })
+
   test('auto mode emits one schedule.plan operation for a daily plan request', async () => {
     const store = new MockStore(await makeConfig())
     const provider = new MockProvider([

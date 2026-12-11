@@ -390,14 +390,33 @@ try {
   })
 
   test('schedule requests include the dated daily-plan context', () => {
-    const built = buildChatContext(projectsA, '帮我安排 2026-12-10 上午 9 点到 12 点的任务', {
+    const questions = [
+      '帮我安排 2026-12-10 上午 9 点到 12 点的任务',
+      '把任务 A 安排到明天上午 9 点到 10 点',
+      '将未完成任务安排在明天下午',
+      '帮我把这些任务排进明天的空闲时间',
+      '请只使用任务「任务-t1」，把它安排到 2026-12-10 09:00–10:00',
+    ]
+    for (const question of questions) {
+      const built = buildChatContext(projectsA, question, { today: TODAY, now: FIXED_NOW })
+      assert.ok(built.commands.includes('query_daily_plan'), question)
+      const plan = built.context.commands.find(block => block.source === 'query_daily_plan')
+      assert.ok(plan, question)
+      assert.ok(Array.isArray(plan.data.unscheduled), question)
+      if (question.includes('2026-12-10')) assert.equal(plan.data.date, '2026-12-10', question)
+    }
+  })
+
+  test('schedule context carries task ids, status and existing plan state', () => {
+    const built = buildChatContext(projectsA, '帮我把这些任务排进今天的空闲时间', {
       today: TODAY,
       now: FIXED_NOW,
     })
-    assert.ok(built.commands.includes('query_daily_plan'))
     const plan = built.context.commands.find(block => block.source === 'query_daily_plan')
-    assert.equal(plan.data.date, '2026-12-10')
-    assert.ok(Array.isArray(plan.data.unscheduled))
+    assert.ok(plan)
+    assert.equal(plan.data.date, TODAY)
+    assert.ok(plan.data.unscheduled.every(item => item.taskId && item.status && typeof item.estimatedHours === 'number'))
+    assert.ok(plan.data.scheduled.some(item => item.taskId === 't4' && item.plannedStart))
   })
 
   test('current query selects only current data, not a prior write target', () => {

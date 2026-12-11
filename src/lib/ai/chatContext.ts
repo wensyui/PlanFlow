@@ -40,7 +40,7 @@ const RULES: readonly SelectionRule[] = [
   {
     command: 'query_daily_plan',
     priority: 1,
-    strong: ['每日计划', '今天的安排', '明天的安排', '日程安排', '时间表', '怎么安排', '如何安排', '今天有哪些任务', '明天有哪些任务', '帮我安排', '帮我排期', '安排任务', '智能排期', '可用时间'],
+    strong: ['每日计划', '今天的安排', '明天的安排', '日程安排', '时间表', '怎么安排', '如何安排', '今天有哪些任务', '明天有哪些任务', '帮我安排', '帮我排期', '安排任务', '智能排期', '可用时间', '安排到', '排进', '排到', '空闲时间'],
     weak: ['今天', '今日', '明天', '后天', '昨天', '安排', '日程', '计划', '时间'],
     combinations: [['今天', '安排'], ['明天', '安排'], ['今日', '计划'], ['今天', '计划']],
   },
@@ -149,7 +149,7 @@ function commandParams(
     case 'query_daily_plan':
       return {
         date: /\d{4}-\d{2}-\d{2}/.test(text) ? text.match(/\d{4}-\d{2}-\d{2}/)![0] : relativeDate(text, today),
-        includeUnscheduled: /(安排|日程|计划|时间表|未安排)/.test(text),
+        includeUnscheduled: /(安排|排期|排进|排到|日程|计划|时间表|未安排|空闲)/.test(text),
         limit: 15,
       }
     case 'query_reminders':

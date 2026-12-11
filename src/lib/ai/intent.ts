@@ -28,8 +28,11 @@ export function classifyAiIntent(question: unknown): AiChatIntent {
   if (/(怎么|如何|怎样|为什么|为何)/.test(text) && /(创建|新建|修改|删除|删掉|设置|改成|改为|改到)/.test(text)) {
     return 'chat'
   }
-  if (/^(请|麻烦|帮我|给我|替我)?\s*(安排|排期|规划)/.test(text)
-    && /(今天|今日|明天|后天|本周|这周|下周|上午|下午|晚上|任务|计划|时间|\d{1,2}[:：]\d{2}|\d{1,2}点)/.test(text)) {
+  const scheduleVerb = /(安排|排期|排进|排到|规划)/
+  const scheduleContext = /(今天|今日|明天|后天|本周|这周|下周|上午|下午|晚上|任务|计划|时间|空闲|待办|事项|\d{1,2}[:：]\d{2}|\d{1,2}点)/
+  const scheduleAction = /(帮我|请|麻烦|给我|替我|把|将)|^(安排|排期|规划)|(安排到|排进|排到|安排一下|安排下)/
+  const scheduleQuery = /(有什么安排|有哪些安排|安排是什么|安排怎么样|安排得怎么样|看看.*安排|看看.*任务|如何安排|怎么安排|今天的安排|明天的安排)/
+  if (scheduleVerb.test(text) && scheduleContext.test(text) && scheduleAction.test(text) && !scheduleQuery.test(text)) {
     return 'operation'
   }
 
