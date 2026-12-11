@@ -86,6 +86,11 @@ async function handleFailure(
   result: PushSendResult,
   now: Date,
 ): Promise<'failed' | 'invalid'> {
+  console.log('push_delivery_failure', JSON.stringify({
+    status: result.status,
+    invalid: result.invalidSubscription,
+    retryable: result.retryable,
+  }))
   if (result.invalidSubscription) {
     await store.updateDelivery(delivery.id, {
       status: 'invalid',

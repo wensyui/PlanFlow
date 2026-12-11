@@ -12,7 +12,7 @@ import {
   subscribeBrowserPush,
   type PushPermission,
 } from '../lib/webPush'
-import { removePushSubscription, getPushSubscriptionStatus, submitPushSubscription } from '../lib/pushApi'
+import { removePushSubscription, getPushSubscriptionStatus, sendTestPush, submitPushSubscription } from '../lib/pushApi'
 
 type WebPushPhase = 'checking' | 'login' | 'unconfigured' | 'unsupported' | 'denied' | 'ready' | 'subscribed' | 'saving' | 'error'
 
@@ -54,6 +54,8 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
   const publicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim() || ''
   const [phase, setPhase] = useState<WebPushPhase>('checking')
   const [message, setMessage] = useState('')
+  const [testLoading, setTestLoading] = useState(false)
+  const [testMessage, setTestMessage] = useState('')
   const permission = getPushPermission()
 
   useEffect(() => {
@@ -218,6 +220,26 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
     }
   }
 
+  async function testNotification() {
+    if (testLoading) return
+    setTestLoading(true)
+    setTestMessage('')
+    try {
+      const token = await getAccessToken()
+      if (!token) throw new Error('登录状态已失效，请重新登录后再试。')
+      const existing = await getBrowserPushSubscription()
+      if (!existing) throw new Error('当前浏览器没有可测试的 Push 订阅，请重新开启系统通知。')
+      const result = await sendTestPush(existing.endpoint, token)
+      if (result.ok) setTestMessage('测试通知已提交，请检查当前设备的系统通知')
+      else if (result.invalid) setTestMessage('当前设备订阅已失效，请关闭后重新开启系统通知')
+      else setTestMessage(`测试通知发送失败（HTTP ${result.status}），请检查网络或订阅状态`)
+    } catch (error) {
+      setTestMessage(errorMessage(error))
+    } finally {
+      setTestLoading(false)
+    }
+  }
+
   const toggle = () => {
     if (phase === 'login') {
       onLogin()
@@ -256,6 +278,12 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
         {label}
       </button>
     </div>
+    {phase === 'subscribed' && <div className="web-push-test">
+      <button type="button" className="secondary-btn small" onClick={() => { void testNotification() }} disabled={testLoading} data-web-push-test>
+        {testLoading ? '正在发送…' : '发送测试通知'}
+      </button>
+      {testMessage && <small>{testMessage}</small>}
+    </div>}
     <p className="web-push-note">系统通知用于到期、逾期和高优先级任务；关闭后只影响当前设备，站内提醒始终保留。需要 HTTPS 和已安装/已激活的 PWA。</p>
   </div>
 }

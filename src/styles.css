@@ -2331,11 +2331,14 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
 .web-push-row .setting-icon { background: #eef0ff; color: #6d75df; }
 .web-push-row small { max-width: 620px; }
 .web-push-note { margin: 0 0 0 46px; color: #9a9eae; font-size: 9px; line-height: 1.6; }
+.web-push-test { display: flex; align-items: center; gap: 8px; margin-left: 46px; flex-wrap: wrap; }
+.web-push-test small { color: #8b90a4; font-size: 9px; line-height: 1.5; }
 .web-push-spinner { animation: web-push-spin .9s linear infinite; }
 @keyframes web-push-spin { to { transform: rotate(360deg); } }
 @media (max-width: 767px) {
   .web-push-row { align-items: flex-start; }
   .web-push-row > button { margin-left: 42px; }
+  .web-push-test { margin-left: 0; }
   .web-push-note { margin-left: 0; }
 }
 

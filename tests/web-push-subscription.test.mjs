@@ -302,6 +302,39 @@ try {
     )
   }
 
+  // The single-device test client sends only the current endpoint with auth.
+  {
+    const calls = []
+    const testFetcher = async (url, init) => {
+      calls.push({ url, init })
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ ok: true, status: 201, invalid: false, retryable: false }),
+      }
+    }
+    const result = await pushApi.sendTestPush(
+      'https://push.example/current',
+      'access-token',
+      { fetcher: testFetcher },
+    )
+    assert.equal(result.ok, true)
+    assert.equal(result.status, 201)
+    assert.match(calls[0].url, /\/api\/push\/test$/)
+    assert.equal(JSON.parse(calls[0].init.body).endpoint, 'https://push.example/current')
+    assert.equal(calls[0].init.headers.get('Authorization'), 'Bearer access-token')
+
+    const failed = async () => ({
+      ok: false,
+      status: 410,
+      text: async () => '{"error":"expired","code":"expired"}',
+    })
+    await assert.rejects(
+      () => pushApi.sendTestPush('https://push.example/current', 'access-token', { fetcher: failed }),
+      error => error instanceof pushApi.PushApiError && error.status === 410,
+    )
+  }
+
   console.log('PASS Web Push resubscribes when the VAPID key changes and rejects failed resubscribe')
   console.log('ALL WEB PUSH SUBSCRIPTION TESTS PASSED')
 } finally {

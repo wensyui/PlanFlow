@@ -32,6 +32,7 @@ try {
     path.join(root, 'functions', 'api', 'push', 'subscriptions.ts'),
     path.join(root, 'functions', 'api', 'push', 'status.ts'),
     path.join(root, 'functions', 'api', 'push', 'dispatch.ts'),
+    path.join(root, 'functions', 'api', 'push', 'test.ts'),
     path.join(root, 'workers', 'push-cron.ts'),
     '--outDir', outDir,
     '--rootDir', root,
@@ -55,6 +56,8 @@ try {
   const { handleSubscriptions } = require(path.join(outDir, 'functions', 'api', 'push', 'subscriptions.js'))
   const { onRequest: subscriptionsOnRequest } = require(path.join(outDir, 'functions', 'api', 'push', 'subscriptions.js'))
   const { handleStatus } = require(path.join(outDir, 'functions', 'api', 'push', 'status.js'))
+  const { handleTestPush } = require(path.join(outDir, 'functions', 'api', 'push', 'test.js'))
+  const { errorResponse } = require(path.join(outDir, 'functions', '_lib', 'http.js'))
 
   const subtle = globalThis.crypto.subtle
   const encoder = new TextEncoder()
@@ -424,6 +427,69 @@ try {
     await failed
   })
 
+  test('single-device push test is authenticated, user-scoped and does not delete on failure', async () => {
+    const backend = new FakeSupabase()
+    const endpoint = 'https://push.example/test-device'
+    const subscription = {
+      endpoint,
+      expirationTime: null,
+      keys: { p256dh: PUSH_P256, auth: PUSH_AUTH },
+    }
+    const subscribe = token => new Request('https://planflow.test/api/push/subscriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription, vapidPublicKey: vapidPublic, userAgent: 'Desktop', timezone: 'Asia/Shanghai', consentVersion: 'v1' }),
+    })
+    const testRequest = (token, target = endpoint) => new Request('https://planflow.test/api/push/test', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: target }),
+    })
+    const callTest = async (request, fetcher = backend.fetch.bind(backend)) => {
+      try {
+        return await handleTestPush({ request, env }, fetcher)
+      } catch (error) {
+        return errorResponse(error)
+      }
+    }
+    assert.equal((await callTest(testRequest(''))).status, 401)
+    assert.equal((await handleSubscriptions({ request: subscribe('token-a'), env }, backend.fetch.bind(backend))).status, 201)
+
+    const pushCalls = []
+    const pushFetcher = async (input, init) => {
+      const url = String(input)
+      if (url.startsWith('https://push.example/')) {
+        pushCalls.push({ url, init })
+        return new Response(null, { status: 201 })
+      }
+      return backend.fetch(input, init)
+    }
+    const sent = await callTest(testRequest('token-a'), pushFetcher)
+    assert.equal(sent.status, 200)
+    const sentBody = await sent.json()
+    assert.equal(sentBody.ok, true)
+    assert.equal(sentBody.status, 201)
+    assert.equal(JSON.stringify(sentBody).includes(endpoint), false)
+    assert.equal(pushCalls.length, 1)
+
+    assert.equal((await callTest(testRequest('token-b'), pushFetcher)).status, 404)
+    backend.subs[0].enabled = false
+    assert.equal((await callTest(testRequest('token-a'), pushFetcher)).status, 409)
+    backend.subs[0].enabled = true
+
+    const invalidFetcher = async (input, init) => {
+      const url = String(input)
+      if (url.startsWith('https://push.example/')) return new Response(null, { status: 410 })
+      return backend.fetch(input, init)
+    }
+    const expired = await callTest(testRequest('token-a'), invalidFetcher)
+    assert.equal(expired.status, 200)
+    const expiredBody = await expired.json()
+    assert.equal(expiredBody.ok, false)
+    assert.equal(expiredBody.invalid, true)
+    assert.equal(backend.subs.length, 1, 'test endpoint must not delete subscriptions')
+  })
+
   test('subscription routes isolate accounts, prevent endpoint transfer and list devices', async () => {
     const backend = new FakeSupabase()
     const subscription = {
@@ -654,6 +720,10 @@ try {
     await assert.rejects(() => runScheduled({ PUSH_DISPATCH_URL: 'http://insecure.example/dispatch', PUSH_CRON_SECRET: 'x' }, fakeFetch), /HTTPS/)
     await assert.rejects(() => runScheduled({ PUSH_DISPATCH_URL: 'https://preview.pages.dev/api/push/dispatch' }, fakeFetch), /PUSH_CRON_SECRET/)
     await assert.rejects(() => runScheduled({ PUSH_DISPATCH_URL: 'https://preview.pages.dev/api/push/dispatch', PUSH_CRON_SECRET: 'cron-secret' }, async () => new Response(null, { status: 503 })), /HTTP 503/)
+    await assert.rejects(() => runScheduled(
+      { PUSH_DISPATCH_URL: 'https://preview.pages.dev/api/push/dispatch', PUSH_CRON_SECRET: 'cron-secret' },
+      async () => new Response(JSON.stringify({ code: 'invalid_cron_secret' }), { status: 503, headers: { 'content-type': 'application/json' } }),
+    ), /HTTP 503 \(invalid_cron_secret\)/)
     await assert.rejects(() => runScheduled(
       { PUSH_DISPATCH_URL: 'https://preview.pages.dev/api/push/dispatch', PUSH_CRON_SECRET: 'cron-secret' },
       async () => new Response('<!doctype html><html></html>', { status: 200, headers: { 'content-type': 'text/html' } }),

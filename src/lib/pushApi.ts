@@ -115,6 +115,25 @@ export async function getPushSubscriptionStatus(
   return requestJson<PushSubscriptionStatus>(url, accessToken, options, { method: 'GET' })
 }
 
+export interface PushTestResult {
+  ok: boolean
+  status: number
+  invalid: boolean
+  retryable: boolean
+}
+
+export async function sendTestPush(
+  endpoint: string,
+  accessToken: string,
+  options: PushApiOptions = {},
+): Promise<PushTestResult> {
+  if (!endpoint.trim()) throw new PushApiError('缺少 Push 订阅地址', 400, 'missing_endpoint')
+  return requestJson<PushTestResult>(apiUrl(options.apiBase, '/test'), accessToken, options, {
+    method: 'POST',
+    body: JSON.stringify({ endpoint }),
+  })
+}
+
 export async function submitPushSubscription(
   request: PushSubscribeRequest,
   accessToken: string,

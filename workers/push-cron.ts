@@ -22,7 +22,17 @@ export async function runScheduled(env: PushCronEnv, fetcher: typeof fetch = fet
     method: 'POST',
     headers: { 'x-planflow-cron-secret': secret, Accept: 'application/json' },
   })
-  if (!response.ok) throw new Error(`dispatch failed: HTTP ${response.status}`)
+  if (!response.ok) {
+    let code = 'unknown'
+    try {
+      const text = await response.text()
+      const parsed = JSON.parse(text) as { code?: unknown }
+      if (typeof parsed.code === 'string' && parsed.code.trim()) code = parsed.code.trim().slice(0, 80)
+    } catch {
+      // Keep the status-only error; never log the response body.
+    }
+    throw new Error(`dispatch failed: HTTP ${response.status} (${code})`)
+  }
   // A static SPA fallback or proxy can return HTTP 200 HTML. Only the guarded
   // dispatch JSON with ok=true may be treated as a successful run.
   const contentType = (response.headers.get('content-type') || '').toLowerCase()
@@ -38,6 +48,18 @@ export async function runScheduled(env: PushCronEnv, fetcher: typeof fetch = fet
   if (!body || typeof body !== 'object' || Array.isArray(body) || (body as { ok?: unknown }).ok !== true) {
     throw new Error('dispatch response did not report ok=true')
   }
+  const record = body as Record<string, unknown>
+  const count = (key: string) => typeof record[key] === 'number' ? record[key] : null
+  console.log('push_cron_dispatch_ok', JSON.stringify({
+    status: response.status,
+    subscriptions: count('subscriptions'),
+    candidates: count('candidates'),
+    claimed: count('claimed'),
+    sent: count('sent'),
+    failed: count('failed'),
+    invalid: count('invalid'),
+    skipped: count('skipped'),
+  }))
   return { status: response.status }
 }
 
