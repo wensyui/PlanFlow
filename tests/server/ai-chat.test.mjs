@@ -35,6 +35,7 @@ try {
     path.join(root, 'functions', '_lib', 'ai', 'chatService.ts'),
     path.join(root, 'functions', '_lib', 'ai', 'routeDeps.ts'),
     path.join(root, 'functions', 'api', 'ai', 'chat.ts'),
+    path.join(root, 'functions', 'api', 'ai', 'status.ts'),
     '--outDir', outDir,
     '--rootDir', root,
     '--module', 'commonjs',
@@ -48,6 +49,7 @@ try {
   const require = createRequire(import.meta.url)
   const { HttpError, errorResponse } = require(path.join(outDir, 'functions', '_lib', 'http.js'))
   const { AI_CHAT_ENABLED, aiChatEnabled, aiWriteEnabled } = require(path.join(outDir, 'functions', '_lib', 'ai', 'runtime.js'))
+  const { handleAiStatus } = require(path.join(outDir, 'functions', 'api', 'ai', 'status.js'))
   const { parseAiKeyring, encryptAiApiKey } = require(path.join(outDir, 'functions', '_lib', 'ai', 'crypto.js'))
   const { AIProviderError } = require(path.join(outDir, 'functions', '_lib', 'ai', 'providers', 'types.js'))
   const {
@@ -272,7 +274,7 @@ try {
     assert.equal(provider.calls.length, 0)
   })
 
-  test('write gate requires exact allowlist match and rejects missing/unknown/production branches', () => {
+  test('write gate requires the write flag, allows production main and keeps preview allowlist', () => {
     const base = {
       AI_CHAT_ENABLED: 'true',
       AI_WRITE_ENABLED: 'true',
@@ -282,15 +284,18 @@ try {
     assert.equal(aiWriteEnabled({ AI_CHAT_ENABLED: 'true' }), false)
     assert.equal(aiWriteEnabled({ AI_CHAT_ENABLED: 'true', AI_WRITE_ENABLED: 'true' }), false)
     assert.equal(aiWriteEnabled({ ...base, CF_PAGES_BRANCH: '' }), false)
-    assert.equal(aiWriteEnabled({ ...base, CF_PAGES_BRANCH: 'main' }), false)
+    assert.equal(aiWriteEnabled({ ...base, CF_PAGES_BRANCH: 'main' }), true)
     assert.equal(aiWriteEnabled({ ...base, CF_PAGES_BRANCH: 'production' }), false)
     assert.equal(aiWriteEnabled({ ...base, CF_PAGES_BRANCH: 'unknown' }), false)
     assert.equal(aiWriteEnabled({ ...base, CF_PAGES_BRANCH: 'other-preview' }), false)
-    assert.equal(aiWriteEnabled({ ...base, AI_WRITE_ALLOWED_BRANCHES: 'main,p1-3a3-chat', CF_PAGES_BRANCH: 'main' }), false)
+    assert.equal(aiWriteEnabled({ ...base, AI_WRITE_ALLOWED_BRANCHES: 'main,p1-3a3-chat', CF_PAGES_BRANCH: 'main' }), true)
     assert.equal(aiWriteEnabled({ ...base, AI_WRITE_ENABLED: 'false', CF_PAGES_BRANCH: 'p1-3a3-chat' }), false)
     assert.equal(aiWriteEnabled({ AI_CHAT_ENABLED: 'true', AI_WRITE_ENABLED: 'true', AI_WRITE_ALLOWED_BRANCHES: 'p1-3a3-chat', CF_PAGES_BRANCH: 'p1-3a3-chat' }), true)
     assert.equal(aiWriteEnabled({ ...base, CF_PAGES_BRANCH: ' P1-3A3-CHAT ' }), true)
     assert.equal(aiWriteEnabled({ ...base, AI_WRITE_ALLOWED_BRANCHES: 'preview/a, p1-3a3-chat', CF_PAGES_BRANCH: 'p1-3a3-chat' }), true)
+    assert.equal(aiWriteEnabled({ AI_WRITE_ENABLED: 'true', CF_PAGES_BRANCH: 'main' }), true)
+    assert.equal(aiWriteEnabled({ AI_WRITE_ENABLED: 'false', CF_PAGES_BRANCH: 'main' }), false)
+    assert.equal(aiChatEnabled({ AI_WRITE_ENABLED: 'true', CF_PAGES_BRANCH: 'main' }), false)
   })
 
   test('mutate requests are rejected before any provider or ledger work when the gate is off', async () => {
@@ -405,6 +410,46 @@ try {
     assert.equal(body.mode, 'mutate')
     assert.equal(body.operation, null)
     assert.equal(store.events.find(item => item.request_id === 'req-mutate-null').status, 'success')
+  })
+
+  test('AI status reports independent chat and write gates', async () => {
+    authUsers.set(userId, userId)
+    const statusRequest = new Request('https://planflow.test/api/ai/status', {
+      headers: { authorization: `Bearer ${userId}` },
+    })
+    const both = await handleAiStatus({ request: statusRequest, env: {
+      ...env,
+      CF_PAGES_BRANCH: 'main',
+      AI_CHAT_ENABLED: 'true',
+      AI_WRITE_ENABLED: 'true',
+    } })
+    assert.equal(both.status, 200)
+    assert.deepEqual(await both.json().then(body => ({ chatEnabled: body.chatEnabled, writeEnabled: body.writeEnabled })), {
+      chatEnabled: true,
+      writeEnabled: true,
+    })
+
+    const chatOnly = await handleAiStatus({ request: statusRequest, env: {
+      ...env,
+      CF_PAGES_BRANCH: 'main',
+      AI_CHAT_ENABLED: 'true',
+      AI_WRITE_ENABLED: 'false',
+    } })
+    assert.deepEqual(await chatOnly.json().then(body => ({ chatEnabled: body.chatEnabled, writeEnabled: body.writeEnabled })), {
+      chatEnabled: true,
+      writeEnabled: false,
+    })
+
+    const writeOnly = await handleAiStatus({ request: statusRequest, env: {
+      ...env,
+      CF_PAGES_BRANCH: 'main',
+      AI_CHAT_ENABLED: 'false',
+      AI_WRITE_ENABLED: 'true',
+    } })
+    assert.deepEqual(await writeOnly.json().then(body => ({ chatEnabled: body.chatEnabled, writeEnabled: body.writeEnabled })), {
+      chatEnabled: false,
+      writeEnabled: true,
+    })
   })
 
   test('chat gate requires the flag, allows production main and keeps preview allowlist', () => {

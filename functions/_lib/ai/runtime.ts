@@ -40,14 +40,15 @@ export function aiChatEnabled(env: Env): boolean {
 }
 
 /**
- * Structured write proposals are fail-closed: chat must be enabled, the write
- * flag must be exactly true, and the branch must exactly match
- * AI_WRITE_ALLOWED_BRANCHES. main/production are rejected even if listed.
+ * Structured write proposals are fail-closed: the write flag must be exactly
+ * true. Production main has no branch allowlist; Preview/other branches still
+ * require an exact AI_WRITE_ALLOWED_BRANCHES match. Chat and Write are
+ * independent gates; Chat routes still require Chat before any mutation.
  */
 export function aiWriteEnabled(env: Env): boolean {
-  if (!aiChatEnabled(env)) return false
   if ((env.AI_WRITE_ENABLED || '').trim().toLowerCase() !== 'true') return false
   const branch = (env.CF_PAGES_BRANCH || '').trim().toLowerCase()
+  if (branch === 'main') return true
   return branchAllowed(branch, env.AI_WRITE_ALLOWED_BRANCHES)
 }
 

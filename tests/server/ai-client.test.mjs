@@ -104,14 +104,16 @@ try {
       if (String(url).endsWith('/models')) return new Response(JSON.stringify({ models: [{ id: 'model-a' }] }), { status: 200 })
       if (String(url).endsWith('/test')) return new Response(JSON.stringify({ ok: true, status: 'ok', latencyMs: 12, modelCount: 1 }), { status: 200 })
       if (String(url).endsWith('/default')) return new Response(JSON.stringify({ config }), { status: 200 })
-      if (String(url).endsWith('/status')) return new Response(JSON.stringify({ chatEnabled: false, protocols: ['openai_compatible'], keyStorage: 'encrypted' }), { status: 200 })
+      if (String(url).endsWith('/status')) return new Response(JSON.stringify({ chatEnabled: false, writeEnabled: false, protocols: ['openai_compatible'], keyStorage: 'encrypted' }), { status: 200 })
       return new Response(JSON.stringify({ config }), { status: 200 })
     }
     await setDefaultAiConfig('cfg-1', 'token', { fetcher })
     const result = await testAiConfig('cfg-1', 'token', { fetcher })
     assert.equal(result.ok, true)
     assert.deepEqual((await listAiModels('cfg-1', 'token', { fetcher })).map(item => item.id), ['model-a'])
-    assert.equal((await getAiConfigStatus('token', { fetcher })).chatEnabled, false)
+    const status = await getAiConfigStatus('token', { fetcher })
+    assert.equal(status.chatEnabled, false)
+    assert.equal(status.writeEnabled, false)
     assert.deepEqual(calls.map(call => call.url), [
       '/api/ai/configs/cfg-1/default',
       '/api/ai/configs/cfg-1/test',

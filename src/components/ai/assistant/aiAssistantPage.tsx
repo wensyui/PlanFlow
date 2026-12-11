@@ -340,6 +340,7 @@ export function AiAssistantPage({
   const [configsLoading, setConfigsLoading] = useState(cachedEnabledConfigs === null)
   const [configsError, setConfigsError] = useState('')
   const [serverChatEnabled, setServerChatEnabled] = useState<boolean | null>(() => getCachedChatStatus(userId))
+  const [serverWriteEnabled, setServerWriteEnabled] = useState<boolean | null>(null)
   const [configId, setConfigId] = useState(cachedPreferredConfig?.id ?? '')
   const [model, setModel] = useState(cachedPreferredConfig?.defaultModelId ?? '')
   const [models, setModels] = useState<AiModelOption[]>(cachedModels ?? [])
@@ -382,6 +383,7 @@ export function AiAssistantPage({
       setConfigs([])
       setConfigsError('')
       setServerChatEnabled(null)
+      setServerWriteEnabled(null)
       setMessages([])
       setConversationError('')
       clearAiPageCache()
@@ -402,6 +404,7 @@ export function AiAssistantPage({
           setConfigId('')
           setModel('')
           setServerChatEnabled(null)
+          setServerWriteEnabled(null)
           setConfigsError('请先登录云端账号')
           return
         }
@@ -421,9 +424,13 @@ export function AiAssistantPage({
           if (!cancelled && isAiCacheEpochCurrent(accountEpoch)) {
             setCachedChatStatus(userId, status.chatEnabled)
             setServerChatEnabled(status.chatEnabled)
+            setServerWriteEnabled(status.writeEnabled)
           }
         } catch {
-          if (!cancelled && isAiCacheEpochCurrent(accountEpoch)) setServerChatEnabled(null)
+          if (!cancelled && isAiCacheEpochCurrent(accountEpoch)) {
+            setServerChatEnabled(null)
+            setServerWriteEnabled(null)
+          }
         }
       } catch (error) {
         if (cancelled || !isAiCacheEpochCurrent(accountEpoch)) return
@@ -435,6 +442,7 @@ export function AiAssistantPage({
             setConfigId('')
             setModel('')
             setServerChatEnabled(null)
+            setServerWriteEnabled(null)
           }
         } else if (!hadCache && !cancelled) {
           setConfigs([])
@@ -879,7 +887,7 @@ export function AiAssistantPage({
                 projects={projects}
                 today={today}
                 activeProjectId={activeProjectId}
-                writeEnabled={writeEnabled}
+                writeEnabled={writeEnabled && serverWriteEnabled === true}
                 onApplyWrite={onApplyWrite}
                 onApplyAction={onApplyAction}
                 onPersistState={persistOperationState}

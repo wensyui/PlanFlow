@@ -39,6 +39,7 @@ export interface AiConfigTestResult {
 
 export interface AiConfigStatus {
   chatEnabled: boolean
+  writeEnabled: boolean
   protocols: AiProtocol[]
   keyStorage: string
 }
