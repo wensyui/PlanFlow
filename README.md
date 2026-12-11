@@ -1,115 +1,362 @@
-# PlanFlow v1
+<p align="center">
+  <img src="public/icon.svg" alt="PlanFlow" width="88" height="88">
+</p>
 
-一个可本地运行、可免费部署的个人项目规划与任务管理 Web 应用。第一版内置毕业设计示例项目，支持项目/阶段/任务管理、任务工作台、执行记录、日历、统计、JSON 备份，以及响应式手机布局。
+<h1 align="center">PlanFlow</h1>
 
-当前产品定位为**个人单用户**。技术路线、P2 Sidecar / P3 关系化的暂停状态和重启条件见 [`docs/technical-roadmap.md`](docs/technical-roadmap.md)。
+<p align="center">
+  面向个人用户的项目、任务、日历与计划管理平台，支持 AI 辅助操作和跨设备同步。
+</p>
 
-## 1. 本地即开即用（无需 Supabase）
+PlanFlow 将项目拆解、任务执行、日程安排、复盘统计和 AI 辅助整合在一个轻量的 Web 应用中。它既可以作为纯本地工具运行，也可以接入 Supabase 实现账号登录、云端保存和多设备同步；同时提供 PWA、Web Push 和移动端适配。
 
-需要安装 Node.js 20 或更高版本。
+> 当前产品定位为**个人单用户**，不面向团队协作、评论流转或大规模数据分析。
+
+## 核心功能
+
+### 任务与项目管理
+
+- 项目、阶段、任务和多级子任务管理。
+- 任务状态、优先级、截止日期、标签、执行步骤、注意事项、完成标准和执行记录。
+- 任务详情工作台、项目看板、筛选、排序、归档和 JSON 导入/导出。
+- 项目模板和示例项目，可复制为自己的项目。
+
+### 阶段与进度
+
+- 按阶段组织任务，支持阶段排序、完成标记和阶段进度。
+- 项目和阶段进度按任务完成数量计算，口径统一。
+- 项目总览、近期到期任务、当前逾期和累计逾期历史。
+
+### 日历、今日计划与时间轴
+
+- 日历月/周/日视图和四象限视图。
+- 每日计划：把任务安排到时间轴，支持鼠标和触摸拖动、时间吸附和冲突提示。
+- 项目时间轴/甘特图，支持缩放和点击任务查看详情。
+- 今日页面汇总当天任务、计划和需要关注的事项。
+
+### 跨设备数据同步
+
+- 未配置 Supabase 时使用浏览器 `localStorage`，无需账号即可本地运行。
+- 配置 Supabase 后，项目数据以用户为单位保存到云端，并通过 Realtime 接收其他设备的更新。
+- 使用版本号 CAS、本地草稿、冲突合并、keep-both 副本和 tombstone 防复活降低多标签页/多设备写入冲突。
+- 支持离线修改和恢复网络后的草稿恢复；云端同步以整份项目文档为单位。
+
+### AI Chat、会话历史与上下文记忆
+
+- 登录后可使用 AI 助手进行自然语言问答、任务查询和计划讨论。
+- 会话按账号保存，后续提问会携带必要的会话上下文。
+- 回答支持流式输出、Markdown 渲染和代码块展示。
+- 查询使用客户端构建的本地数据快照；数据块在服务端按不可信内容处理，并带有边界标记。
+- 助手会区分已回答、未回答和已取消的请求，优先回答当前仍然相关的问题。
+
+### AI Write：自然语言操作与确认
+
+- 支持任务创建/修改/删除、项目创建/修改、常驻打卡创建/修改/删除的自然语言候选操作。
+- 候选操作不会自动执行，必须在界面上预览并确认。
+- 确认前会检查权限、目标资源、数据指纹和有效期；删除类操作需要二次确认。
+- 最终写入复用现有业务函数和同步状态机，不由 AI 直接访问数据库。
+- AI 服务端只负责鉴权、限流、协议校验和模型调用，不直接写业务数据。
+
+### Web Push 提醒
+
+- 支持浏览器订阅、订阅状态检查和退订。
+- 设置页提供“发送测试通知”，只向当前浏览器订阅发送测试消息。
+- Cloudflare Pages Functions 负责订阅管理和推送发送，独立 Cron Worker 可定时调用派发接口。
+- 站内提醒仍然可用，Web Push 作为可选的系统通知补充。
+
+### 手机端与网页端适配
+
+- 桌面、平板和手机响应式布局。
+- 手机端使用底部导航，二级页面提供返回层级和未保存表单确认。
+- 日历改期、每日计划拖拽、项目看板和任务抽屉针对触摸操作做了适配。
+- PWA：提供 manifest、应用图标、Service Worker 预缓存和更新提示；Service Worker 仅在生产构建注册。
+
+## 项目截图
+
+仓库当前尚未提交可公开的产品截图，因此暂不使用占位图片冒充真实界面。
+
+添加截图时，建议将图片放入 `docs/screenshots/`，并使用类似下面的引用替换本节：
+
+```markdown
+![项目总览](docs/screenshots/home.png)
+![每日计划](docs/screenshots/schedule.png)
+![移动端](docs/screenshots/mobile.png)
+```
+
+截图应来自真实运行页面，不包含账号、密钥、真实任务内容或其他敏感信息。
+
+## 技术栈
+
+| 层级 | 技术 |
+| --- | --- |
+| 前端 | React 18、TypeScript 5.6、Vite 6 |
+| UI | 手写全局 CSS、CSS 变量、`lucide-react` 图标 |
+| Markdown | `react-markdown`、`remark-gfm`、`rehype-sanitize` |
+| 云端 | Supabase Auth、Postgres、Row Level Security、Realtime |
+| 服务端 API | Cloudflare Pages Functions |
+| 定时任务 | Cloudflare Workers Cron Trigger |
+| AI | OpenAI Compatible 协议适配器，可接入 DeepSeek 等服务 |
+| 推送 | Web Push、Service Worker、VAPID、Web Crypto |
+| 本地存储 | `localStorage`、云端草稿与 ACK 快照 |
+| 路由 | 基于 URL hash 的应用内页面状态，无路由库 |
+| PWA | manifest、Service Worker、离线预缓存、安装图标 |
+
+数据层采用内嵌 JSON 结构：
+
+```text
+Project { stages: Stage[] }
+Stage   { tasks: Task[] }
+Task    { subtasks: Subtask[], steps, cautions, notes, resources }
+Subtask { children?: Subtask[] }
+```
+
+## 架构概览
+
+```text
+浏览器 / PWA
+  ├─ React SPA
+  ├─ localStorage（本地模式、离线草稿）
+  ├─ Supabase Auth / Postgres / Realtime（云端模式）
+  └─ /api/* Cloudflare Pages Functions
+       ├─ AI Provider（OpenAI Compatible / DeepSeek 等）
+       └─ Web Push 订阅、状态、测试和 Cron 派发
+```
+
+生产环境由 Cloudflare Pages 托管静态资源和 Pages Functions。Web Push 的定时派发由独立 Worker 触发；Supabase 负责账号、数据、RLS 和 Realtime。
+
+## 快速开始
+
+### 环境要求
+
+- Node.js 20 或更高版本
+- npm
+- 本地模式无需数据库或云服务账号
+
+### 本地运行
 
 ```bash
+git clone https://github.com/wensyui/PlanFlow.git
+cd PlanFlow
 npm install
+cp .env.example .env
 npm run dev
 ```
 
-终端会显示本地访问地址，通常是 `http://localhost:5173`。数据默认保存在当前浏览器的 localStorage 中。换浏览器或清除网站数据前，请先在「复盘与设置」导出 JSON 备份。
+开发地址通常为：
 
-`npm run dev` 会通过 Vite 开发桥把同源 `/api/*` 交给 `functions/` 中真实的 Cloudflare Pages Functions 执行，不再返回空 404。AI 配置接口还需要 `.env` 中提供服务端变量：`SUPABASE_SERVICE_ROLE_KEY`、`AI_CONFIG_KEYRING`、`AI_CONFIG_ACTIVE_KEY_VERSION`；缺少这些变量时接口会返回结构化 503，而不是 404。服务端变量不会进入浏览器包，生产环境应使用 Cloudflare Pages Secrets。
+```text
+http://localhost:5173
+```
 
-构建生产版本：
+`.env` 中不填写 Supabase 变量时，应用使用本地模式，数据只保存在当前浏览器。首次启动会加载示例项目；切换浏览器或清理站点数据前，请先导出 JSON 备份。
+
+`npm run dev` 会通过 Vite 开发插件把同源 `/api/*` 请求交给 `functions/` 中的 Pages Functions，因此 AI、Push 等接口可以在本地联调；对应的服务端变量需要写入 `.env`。
+
+### 构建与预览
 
 ```bash
 npm run build
 npm run preview
 ```
 
-## 2. 启用云端账号与多端同步
+`npm run build` 会先执行 `tsc -b`，类型错误会中断构建。构建产物输出到 `dist/`。
 
-本项目使用 Supabase 免费方案。没有配置 Supabase 时，应用自动处于本地体验模式。
+### 常用检查
 
-1. 在 <https://supabase.com> 创建项目。
-2. 打开 Supabase 的 SQL Editor，将 `supabase/schema.sql` 全部执行。
-3. 在 Supabase 项目设置中找到 Project URL 和 publishable/anon 公钥。
-4. 复制 `.env.example` 为 `.env`，填写：
+项目没有配置 `npm test` 或 lint 脚本，常用检查命令如下：
 
-```env
-VITE_SUPABASE_URL=https://你的项目ID.supabase.co
-VITE_SUPABASE_PUBLISHABLE_KEY=你的publishable公钥
-# 旧项目也可使用 VITE_SUPABASE_ANON_KEY；代码兼容两者，但不要混填不同值。
+```bash
+node tests/unit.test.mjs
+npx tsc -p tsconfig.functions.json
+node tests/server/push.test.mjs
 ```
 
-5. 重新启动开发服务。在 Supabase Dashboard → Authentication → Users 中由管理员预先创建账号；产品不提供公开注册。使用该账号登录后，会在云端创建用户项目数据。
-6. 将同一账号用于手机和电脑，即可读取同一份项目数据。数据库 Realtime 需要在 SQL 中启用，脚本已包含 publication 配置。
+浏览器回归和真实 Supabase 测试是独立脚本，运行条件和账号边界见 [`tests/README.md`](tests/README.md)。真实 Supabase 测试默认不运行，需要单独授权并准备备份。
 
-**安全提示：** 前端只允许使用 Supabase anon/public key。`SUPABASE_SERVICE_ROLE_KEY`、AI Key 加密材料等只允许以**不带 `VITE_` 前缀**的服务端变量存在，供本地 Functions 或 Cloudflare Pages Secrets 读取；绝不能加 `VITE_` 前缀、写入前端代码或提交 `.env`。RLS 是用户数据隔离的关键，不要关闭。
+## 环境变量
 
-### 云端数据说明
+前端变量必须以 `VITE_` 开头，会被打包进浏览器资源，只能存放公开配置。服务端变量不带 `VITE_` 前缀，本地开发写入 `.env`，生产环境配置为 Cloudflare Pages/Worker Secret。
 
-第一版将一个用户的项目集合保存在 `user_projects.projects` JSONB 字段中，便于快速开发和备份。适合个人单用户 MVP；当前已暂停 P2 Sidecar 和 P3 项目树关系化，只有出现可测量瓶颈并按 [`docs/technical-roadmap.md`](docs/technical-roadmap.md) 的条件评审后才重新启动。
+### 前端公开变量
 
-### AI 管理与用量账本
+| 变量 | 用途 |
+| --- | --- |
+| `VITE_SUPABASE_URL` | Supabase 项目 URL |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Supabase publishable/anon 公钥；旧项目也可使用 `VITE_SUPABASE_ANON_KEY`，不要混填不同值 |
+| `VITE_VAPID_PUBLIC_KEY` | Web Push 的公开 VAPID 公钥 |
+| `VITE_AI_LAB_ENABLED` | 是否在构建中开放 AI 助手入口 |
+| `VITE_AI_WRITE_LAB_ENABLED` | 是否在构建中开放 AI 写操作入口 |
 
-登录后从「我的 → AI 管理」或桌面侧边栏「AI 管理」进入：
+### 服务端变量
 
-- 服务：管理 OpenAI Compatible 配置；
-- 价格：按 Provider 配置和模型维护 CNY 价格；当前价格可直接编辑，历史价格只读，已保存用量的金额快照不变；
-- 用量：查看明细、手工补记和费用概览；手工补记可真实删除，自动记录不可删除；
-- 费用为价格快照估算，未知 Token/价格显示为未知，不按 0 计算；
-- 未登录、AI 服务不可用或配置读取失败时，页面显示带「演示数据」标识的固定示例；演示模式禁用所有写操作，不写入数据库。
-- API 成功但没有记录时显示真实空状态，不使用演示数据冒充真实记录；API 恢复后刷新会切回真实数据。
-- 自动记录按不可变账本处理；手工补记删除后立即从列表和统计中移除。
-- 手工补记使用服务端生成的 request UUID；`AI_USAGE_RECEIPT_SECRET` 的 HMAC 凭证导入仍留待有可信签发方时启用。
-- `ai_usage_events` 是唯一统计源；`ai_usage_daily` 的 rollup/cleanup 已停用，原始事件不自动清理。累计统计最多读取最新 20,000 条，超过时页面明确提示。
+| 变量 | 用途 |
+| --- | --- |
+| `SUPABASE_SERVICE_ROLE_KEY` | Pages Functions 访问 Supabase 服务端数据，仅限服务端 Secret |
+| `AI_CONFIG_KEYRING` | AI API Key 的服务端加密密钥环 |
+| `AI_CONFIG_ACTIVE_KEY_VERSION` | 新加密使用的密钥版本 |
+| `AI_USAGE_RECEIPT_SECRET` | AI 用量凭证签名 |
+| `AI_CHAT_ENABLED` | 服务端 AI Chat 功能门禁 |
+| `AI_WRITE_ENABLED` | 服务端 AI Write 功能门禁 |
+| `AI_CHAT_ALLOWED_BRANCHES` | Preview 环境的 Chat 分支白名单，逗号分隔 |
+| `AI_WRITE_ALLOWED_BRANCHES` | Preview 环境的 Write 分支白名单，逗号分隔 |
+| `VAPID_PRIVATE_KEY_JWK` | Web Push 私钥 JWK，仅限服务端 Secret |
+| `VAPID_SUBJECT` | Web Push VAPID subject |
+| `PUSH_CRON_SECRET` | Pages 派发接口和 Cron Worker 共享的 Secret |
+| `PUSH_REMINDER_HOUR` | 可选的推送提醒小时配置 |
+| `AI_ALLOWED_PORTS` | 可选，AI Provider 允许的出站端口，默认 443 |
+| `AI_REQUEST_TIMEOUT_MS` | 可选，AI 请求超时，服务端会限制范围 |
 
-A2 的数据库迁移 `supabase/migrations/20261209_p1_ai_usage.sql` 已包含手工来源、删除所需授权和日聚合计数；当前测试 Supabase 项目已执行该迁移，部署流程不会自动执行 SQL。它不修改 `user_projects`、Push 表或 Realtime。
+完整占位说明见 [`.env.example`](.env.example)。不要提交 `.env`、真实 Secret、API Key、数据库凭据或用户数据。
 
-## 3. 免费部署到 Cloudflare Pages
+## 第三方依赖配置
 
-完整清单见 [`docs/cloudflare-deployment.md`](docs/cloudflare-deployment.md)，首次部署前检查见 [`docs/cloudflare-predeploy-report.md`](docs/cloudflare-predeploy-report.md)，Web Push 规划见 [`docs/pwa-web-push-plan.md`](docs/pwa-web-push-plan.md)。
+### Supabase
 
-1. 将项目推送到自己的 GitHub 私有仓库。
-2. 在 <https://dash.cloudflare.com> 进入 Workers & Pages，创建 Pages 项目并连接 GitHub 仓库。
-3. 构建设置：
-   - Framework preset：`Vite`
-   - Build command：`npm run build`
-   - Build output directory：`dist`
-4. 在 Pages 项目 Settings → Environment variables 中添加 `VITE_SUPABASE_URL` 和 `VITE_SUPABASE_PUBLISHABLE_KEY`（旧项目也可用 `VITE_SUPABASE_ANON_KEY`，代码兼容两者）。
-5. 触发部署，使用 Cloudflare 分配的 `*.pages.dev` 地址访问。
+1. 创建 Supabase 项目。
+2. 在 SQL Editor 中执行 [`supabase/schema.sql`](supabase/schema.sql)，创建 `user_projects`、RLS、保存 RPC 和 Realtime publication。
+3. 已有数据库只执行尚未应用的 [`supabase/migrations/`](supabase/migrations/) 文件；已经执行过的 migration 不要重复执行。回滚脚本位于 `supabase/rollbacks/`。
+4. 在 Authentication 中关闭公开注册，由管理员预先创建账号；当前不提供账号自助注册和密码重置。
+5. 配置 Site URL 和 Redirect URLs，加入本地开发地址与生产 Pages 地址。
+6. 不要关闭 RLS。前端只能使用 publishable/anon 公钥，`service_role` 仅限服务端 Secret。
 
-不配置 Supabase 环境变量也可以部署本地模式演示，但数据只存在于当前浏览器，不会跨设备同步。
+云端数据以用户为单位保存为一份 JSONB 文档，适合个人单用户场景。多标签页和多设备写入依靠版本 CAS、草稿、合并和 tombstone 处理，不等同于多人实时协作。
 
-## 4. 当前功能
+### Cloudflare Pages
 
-- 首页项目总览、项目统计、今日关注和近期到期任务。
-- 内置两个示例项目，其中毕业设计示例包含 6 个阶段、22 个任务及任务步骤/注意事项/完成标准。
-- 新建项目、编辑项目、复制项目、删除项目；统一项目管理页、筛选、归档和多维排序。
-- 阶段增删改、拖动排序和完成标记；任务状态、优先级、重要程度和紧急程度。
-- 任务详情工作台：多级执行清单、执行步骤、注意事项、完成标准、可编辑执行记录和参考资料。
-- 多标签页/跨设备计时互斥与冲突时段保留；计时记录、番茄钟和实际耗时。
-- 每日计划：手机端同一行左右分栏（时间轴 + 按项目分组的任务板），支持鼠标与触摸拖动任务到时间轴；已完成任务隐藏，可精确调整时间。
-- 项目时间轴（甘特图）：自适应宽度、缩放、点击任务条打开详情。
-- 日历月/周/日视图与四象限 Tab，日历任务使用项目主题色；桌面支持拖动改期，移动端提供“改期”日期选择。
-- 常驻打卡：可选起止日期、同一天多次打卡、按日/周统计、单次记录删除。
-- 任务计时、自动循环番茄钟（专注/短休/长休、轮次与长休间隔、阶段提示音/系统通知）、复盘统计、独立复盘历史、自动汇总与导出。
-- 站内提醒：到期、逾期、高优先级任务（含无截止日期）与即将到期列表。
-- 项目模板：内置模板、缩略图、编辑副本、保存为我的模板。
-- JSON 数据导入与导出、离线草稿、云端冲突合并、Realtime 同步和恢复示例数据。
-- 桌面、平板和手机响应式布局；手机端使用底部导航，二级页隐藏底部导航并提供返回，页面状态支持刷新与浏览器历史。
-- PWA：manifest、192/512 PNG 图标、apple-touch-icon、Service Worker 预缓存和更新提示；Service Worker 仅在生产构建注册。
+1. 将仓库连接到 Cloudflare Pages。
+2. 使用 Vite 预设，构建命令 `npm run build`，输出目录 `dist`，Node.js 20 或更高版本。
+3. 配置前端公开变量和服务端 Secret。敏感值使用 Pages Secrets，不要写进仓库或 `VITE_` 变量。
+4. `public/_redirects` 已配置 SPA 回退，直接刷新应用内路径时返回 `index.html`。
+5. Pages Functions 从 `functions/` 自动构建；数据库 migration 不会随 Pages 部署自动执行，需要维护者在 Supabase 中手动完成。
 
-## 5. 当前版本边界
+### Cloudflare Workers / Cron
 
-- 本地模式只在当前浏览器保存数据；清理浏览器存储会导致数据丢失，务必定期导出备份。
-- 云端模式需要用户自行创建 Supabase 项目并填写环境变量。产品不提供公开注册；账号由管理员在 Supabase Auth 中预建，用户只登录。密码重置/账号恢复**暂缓**，由管理员在 Supabase 管理端处理；不开发忘记密码/邮件重置，也不开放公开注册。
-- 任务提醒目前为页面内展示，已覆盖到期、逾期和高优先级任务（含无截止日期）；未来 N 天窗口与提醒分组尚未实现。**Web Push（P1-1）**客户端、Cloudflare Pages Functions、Web Crypto 发送、订阅/状态/退订和 SQL 迁移已实现并提交到 `preview/p1-1-web-push`；Preview 已配置 VAPID、执行 migration、部署，桌面端订阅和通知已验证。Android 一加 Ace 5 Pro 的 Chrome/Edge 在原生 Push Service/FCM 注册失败，不宣称 Android 支持；Cron 定时推送尚无完整、可复核验收。测试通知入口已移除，不进入 P1-2。
-- PWA manifest、192/512 PNG 图标、apple-touch-icon、Service Worker 预缓存和更新提示已配置；首次在线后的离线打开已实现预缓存。用户已在 Android 一加 Ace 5 Pro 完成 PWA 主要交互、离线修改/恢复、日历/每日计划/项目看板及触屏拖动；P0-2/P0-3 修复后尚未真机复测，完整物理 iPhone/Android、iOS Safari、更新和安全区报告仍待补充（iOS 本阶段非阻断）。
-- 真实设备走查中发现过：不同任务修改仍可能冲突（Bug1，暂缓）、快速连续改状态偶尔卡住（Bug2）、长时间连接后同步中断（Bug3）。Bug2/Bug3 已完成代码和 Mock 修复，但真实设备复验不能直接视为通过。
-- 日历已支持桌面拖动改期和移动端“改期”日期选择；项目看板及触屏拖动已有用户 Android 真机走查记录，更多机型和回归待补；任务跨阶段移动尚未实现。
-- 复盘已支持自动汇总与单独导出；**统计趋势与周期对比（P1-2）**尚未实现。现有统计是完成率、本周完成、逾期、计划/实际耗时等当前汇总，不是周/月趋势。
-- 真实 Supabase 已验收：Phase 26 C1–C8 合并/冲突/恢复、A 账号重置、A/B 只读隔离、Phase 27A reviews/checkin/timer；P0-2/P0-3 本地 Mock 已通过（Phase 28 13 项、Phase 29 8 项，单元测试 78 项）并已本地提交，但尚未 push/部署；P0-3 修复后的双设备 Realtime、中国大陆网络和生产页面仍待真实验收。当前主 JS 约 799.37KB，未拆包。
-- 2026-12-07 本地回归中，`phase14_desktop_restore.py` 的 reviews 1280px 布局断言在 HEAD 基线同样失败（既有问题，不是 P0 回归）；`phase26_c8_restore_mock.py`、`phase27a_realflow_mock.py` 已使用本地固定备份运行通过，干净 clone 仍需先准备这些被忽略的备份。
-- 当前项目数据采用单个 JSONB 文档保存，云端同步以整份项目集合为单位；产品定位为个人单用户，不追求多人协作或大规模分析。
-- **P1 最新顺序**：P1-1 Web Push → P1-2 统计趋势与周期对比 → P1-3 DeepSeek AI 助手；账号恢复/密码重置暂缓。AI 写操作必须预览确认并复用现有业务函数。
-- P2 Sidecar 和 P3 项目树关系化已暂停；仅当出现可测量瓶颈并满足重启条件时才重新评估，详见 [`docs/technical-roadmap.md`](docs/technical-roadmap.md)。
-- 请勿将私密文件上传到公开仓库。`.env` 已建议加入 `.gitignore`。
+Web Push 的定时派发入口是 [`workers/push-cron.ts`](workers/push-cron.ts)。它只携带 `PUSH_CRON_SECRET` 调用 Pages 的 `/api/push/dispatch`，不直接访问数据库。
+
+配置时需要在 Cloudflare 中：
+
+- 部署独立 Worker 并配置 Cron Trigger。
+- 设置 `PUSH_DISPATCH_URL` 指向生产环境的派发接口。
+- 将 `PUSH_CRON_SECRET` 配置为加密 Secret，并与 Pages 环境保持一致。
+
+仓库不保存 Cron Secret。Cron 定时推送的真实送达情况需要按部署环境单独验证。
+
+### DeepSeek / OpenAI Compatible AI
+
+PlanFlow 的 AI 层使用 OpenAI Compatible 协议，不绑定单一模型供应商。可以接入 DeepSeek 或其他兼容服务：
+
+1. 登录后进入「AI 管理」，新建服务配置。
+2. 填写服务商提供的 OpenAI 兼容 Base URL、模型 ID 和 API Key。
+3. DeepSeek 常用模型示例包括 `deepseek-chat` 和 `deepseek-reasoner`，实际可用性以服务商文档和账号权限为准。
+4. API Key 在服务端加密保存，浏览器只提交配置操作，不接收明文 Key。
+5. 生产环境需要同时打开前端入口和服务端门禁；Preview 分支还需要匹配对应白名单。
+
+AI 请求会经过 Pages Functions，服务端负责鉴权、限流、上下文大小限制和结构化协议校验。模型不会直接访问数据库，写操作必须经过候选预览、用户确认和客户端业务校验。
+
+## 部署
+
+### 1. 本地验证
+
+```bash
+npm install
+npm run build
+node tests/unit.test.mjs
+npx tsc -p tsconfig.functions.json
+```
+
+确认构建成功后再推送。当前主包超过 500KB，Vite 可能给出包体积提示，这是已知的未拆包状态。
+
+### 2. 配置云端
+
+- 在 Supabase 执行所需 SQL，并配置 Auth URL、RLS 和管理员账号。
+- 在 Cloudflare Pages 配置公开变量和 Secrets。
+- 如需 Web Push 定时派发，再单独部署 Cron Worker 并配置 Secret。
+
+### 3. 发布
+
+如果 Cloudflare Pages 已连接 `main` 分支，推送到 `main` 会触发 Production 自动部署。也可以在 Cloudflare Dashboard 中手动重试或回滚历史部署。
+
+部署后至少检查：
+
+- 首页和任意应用内路径可以直接打开，不出现 404。
+- 管理员预建账号可以登录，退出和账号切换正常。
+- 项目、任务、日历、每日计划和复盘数据可以保存并刷新恢复。
+- 两台设备登录同一账号后可以读取同一份数据，Realtime 更新可以被接收。
+- PWA 在 HTTPS 下可以安装，首次在线加载后断网仍能打开。
+- AI 状态接口、会话和候选操作按当前环境门禁工作。
+- Web Push 订阅、状态检查和测试通知可用；Cron 派发需要单独验证。
+
+完整清单见 [`docs/cloudflare-deployment.md`](docs/cloudflare-deployment.md)。
+
+## 项目状态
+
+PlanFlow 已具备可本地运行和可部署的完整主流程，但仍处于持续验证和迭代阶段。
+
+| 模块 | 状态 |
+| --- | --- |
+| 项目、阶段、任务、子任务 | 已实现，覆盖主要 CRUD、级联状态和任务工作台 |
+| 日历、每日计划、甘特图 | 已实现；移动端支持触摸拖动和改期 |
+| 复盘、统计、打卡、计时、番茄钟 | 已实现；统计包含当前汇总、周期趋势和周期对比 |
+| 本地模式与 JSON 备份 | 已实现 |
+| Supabase 登录、RLS、云同步 | 已实现 CAS、草稿、冲突合并和 Realtime 路径；真实设备复验仍需持续补充 |
+| AI Chat / 会话历史 | 已实现，包含流式输出、Markdown、上下文和会话保存 |
+| AI Write | 已实现候选、确认、二次确认和业务函数复用；真实模型环境验证仍需补充 |
+| Web Push | 订阅、状态、测试通知和 Cron 派发代码已实现；真实定时送达和跨平台覆盖仍需验证 |
+| PWA / 响应式 | 已实现；完整 iOS/Android 真机矩阵和部分系统手势仍需验证 |
+
+## 已知限制
+
+- 产品定位为个人单用户，不支持多人协作、团队权限、评论或通知中心。
+- 云端以整份项目文档保存，数据量很大时同步和冲突合并的粒度仍然有限。
+- 不提供公开注册；账号由管理员在 Supabase Auth 中创建，密码重置和账号恢复暂由管理员处理。
+- AI 的实际回答质量、结构化输出和流式用量依赖具体服务商与模型。仓库自动化测试主要使用 Mock Provider，真实 DeepSeek 账号下的行为仍需按部署环境验证。
+- AI Write 当前覆盖任务、项目和常驻打卡的候选操作；服务端不直接写数据库，最终执行发生在客户端确认之后。
+- Web Push 受浏览器、操作系统和厂商 Push 服务影响；不同 Android 设备的可用性可能不同。Cron 定时推送尚未形成完整的真实环境验收记录。
+- 移动端和 PWA 已完成主要交互适配，但完整物理 iPhone/Android、系统返回手势、软键盘、安全区和更新流程仍需要真机矩阵验证。
+- 统计趋势由当前项目数据重建，不是事件日志级历史；删除任务、修改日期或清理计时记录会改变历史结果。
+- 任务暂不支持跨阶段移动；看板拖动只允许同阶段排序。
+- 主 JavaScript 包尚未拆分，生产构建可能提示超过 500KB。
+- 中国大陆网络下 Cloudflare Pages、Supabase Auth/Realtime 的可用性和延迟需要按实际运营商网络单独验证。
+
+## 后续方向
+
+- 完成 PWA、双设备 Realtime、Web Push 和中国大陆网络的真实环境验收。
+- 增强 AI 助手的任务拆解、复盘建议和更细粒度的操作覆盖，同时保持候选确认和业务校验边界。
+- 完善 AI 服务端目标校验、审计记录和异常恢复能力。
+- 优化构建拆包、首屏加载和大数据量下的同步性能。
+- 评估统计的历史审计能力，以及账号恢复的管理员工具。
+- 在真实使用反馈稳定后，再评估是否需要引入更复杂的数据关系或协作能力。
+
+## 数据与安全
+
+- 前端只允许使用 Supabase publishable/anon 公钥；`service_role`、VAPID 私钥和 AI Key 只能存在于服务端 Secret。
+- Supabase RLS 是用户数据隔离的关键，不应关闭。
+- AI API Key 由服务端加密保存，浏览器不接触明文 Key。
+- AI 上下文只发送回答所需的本地查询快照；不要把不可信的 AI Provider 配置为服务端点。
+- 所有业务写入走现有校验、权限和同步流程；AI 不能直接操作数据库。
+- `.env`、测试备份、截图中的账号信息和真实用户数据不要提交到仓库。
+- 本地模式清理浏览器存储会导致数据丢失，请定期导出 JSON 备份。
+
+## 目录结构
+
+```text
+src/                React 应用、页面组件和纯逻辑模块
+functions/          Cloudflare Pages Functions（AI、Push、鉴权）
+workers/            Cloudflare Cron Worker 入口
+supabase/           数据库 schema、migration 和 rollback
+public/             PWA manifest、Service Worker、图标和 SPA 回退
+tests/              单元测试、服务端测试和浏览器回归脚本
+docs/               部署、PWA、移动端和路线图文档
+```
+
+## 相关文档
+
+- [Cloudflare 部署清单](docs/cloudflare-deployment.md)
+- [Web Push 规划](docs/pwa-web-push-plan.md)
+- [移动端 UI 审查](docs/mobile-ui-audit.md)
+- [技术路线图](docs/technical-roadmap.md)
+- [测试说明](tests/README.md)
+
+## 说明
+
+PlanFlow 是一个个人项目，功能、接口和数据结构仍可能调整。README 中的“已实现”表示代码路径和本地验证已经存在，不等同于所有真实设备、网络和服务商环境都已验收通过。
