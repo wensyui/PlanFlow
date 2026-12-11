@@ -598,18 +598,19 @@ def test_in_app_navigation_chain(browser, url):
         page.wait_for_selector('[data-storage="panel"]', timeout=8000)
         page.locator('[data-storage="panel"]').get_by_role("button", name="管理数据", exact=True).click()
         page.wait_for_selector(".data-tabs", timeout=8000)
-        assert_route(page, "data-management", 3)
+        assert_route(page, "data-management", 2)
         page.evaluate("history.back()")
         page.wait_for_timeout(400)
-        assert_route(page, "settings", 2)
+        assert_route(page, "settings", 1)
         page.evaluate("history.back()")
         page.wait_for_timeout(400)
-        assert_route(page, "more", 1)
+        assert_route(page, "more", 0)
         page.evaluate("history.back()")
         page.wait_for_timeout(500)
-        assert_route(page, "home", 0)
+        assert_route(page, "more", 0)
+        assert "再按一次退出 PlanFlow" in page.locator(".toast").inner_text()
         assert not errors
-        print("PASS in-app navigation keeps one entry per page")
+        print("PASS in-app navigation uses one root entry and prompts at the primary root")
     finally:
         context.close()
 
@@ -630,7 +631,7 @@ def test_android_chrome_subpage_history(browser, url):
         context.close()
 
 
-def test_android_chrome_native_back(browser, url):
+def test_android_chrome_root_back_prompts(browser, url):
     context, page, errors = mobile_context(browser, android=True, standalone=False)
     try:
         page.goto(url, wait_until="domcontentloaded")
@@ -638,9 +639,10 @@ def test_android_chrome_native_back(browser, url):
         page.wait_for_timeout(400)
         page.evaluate("history.back()")
         page.wait_for_timeout(700)
-        assert not page.url.startswith(url), page.url
+        assert page.url.endswith("#home"), page.url
+        assert "再按一次退出 PlanFlow" in page.locator(".toast").inner_text()
         assert not errors
-        print("PASS Android Chrome tab keeps native history behavior")
+        print("PASS Android Chrome root back prompts before exit")
     finally:
         context.close()
 
@@ -678,7 +680,7 @@ def main():
             test_android_pwa_refresh_keeps_chain(browser, local_url)
             test_in_app_navigation_chain(browser, local_url)
             test_android_chrome_subpage_history(browser, local_url)
-            test_android_chrome_native_back(browser, local_url)
+            test_android_chrome_root_back_prompts(browser, local_url)
             test_review_history_mobile_spacing(browser, local_url)
             test_review_history_desktop_spacing_unchanged(browser, local_url)
             test_android_pwa_review_edit_back(browser, local_url)

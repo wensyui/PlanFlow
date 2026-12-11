@@ -95,11 +95,14 @@ def test_mobile_navigation_history_and_refresh(browser, url):
         page.locator(".mobile-back-btn").click()
         page.wait_for_selector(".mobile-more-list", timeout=5000)
 
-        # Browser back restores the previous primary tab and its nav state.
+        # Primary tabs share one root entry: browser back asks to exit instead
+        # of walking through previously visited primary tabs.
         page.locator('.mobile-bottom-nav button[data-page="projects"]').click()
         page.wait_for_selector(".project-list-toolbar", timeout=5000)
-        page.go_back()
-        page.wait_for_selector(".mobile-more-list", timeout=5000)
+        page.evaluate("history.back()")
+        page.wait_for_timeout(450)
+        assert page.url.endswith("#project-list")
+        assert "再按一次退出 PlanFlow" in page.locator(".toast").inner_text()
         assert page.locator(".mobile-bottom-nav").is_visible()
 
         # Refresh keeps the current page; a directly opened secondary page

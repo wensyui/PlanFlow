@@ -146,7 +146,7 @@ def test_cold_start_secondary_gets_real_parent(browser, url):
         context.close()
 
 
-def test_open_menu_navigation_folds_sentinel(browser, url):
+def test_primary_navigation_folds_menu_and_keeps_root(browser, url):
     context, page, errors = mobile_context(browser)
     try:
         page.goto(url, wait_until="domcontentloaded")
@@ -156,16 +156,22 @@ def test_open_menu_navigation_folds_sentinel(browser, url):
         page.locator(".bell-btn").click()
         page.wait_for_selector(".notification-panel", timeout=5000)
         assert page.evaluate("history.state && history.state.planflowGuard") is True
+        length_with_menu = page.evaluate("history.length")
 
         page.locator('.mobile-bottom-nav button[data-page="calendar"]').click()
         page.wait_for_selector(".calendar-grid", timeout=8000)
         assert page.locator(".notification-panel").count() == 0
+        assert page.evaluate("history.length") == length_with_menu
+        state = page.evaluate("history.state")
+        assert state["planflowPage"] == "calendar" and state["planflowIndex"] == 0, state
+        assert state.get("planflowGuard") is not True
+
         page.evaluate("history.back()")
         page.wait_for_timeout(450)
-        assert page.url.endswith("#checkin")
-        assert page.locator("text=DAILY CHECK-IN").count() == 1
+        assert page.url.endswith("#calendar")
+        assert "再按一次退出 PlanFlow" in page.locator(".toast").inner_text()
         assert not errors
-        print("PASS menu sentinel folds into page navigation; back returns to previous page")
+        print("PASS primary navigation folds menu sentinel and keeps one root history entry")
     finally:
         context.close()
 
@@ -183,7 +189,7 @@ def main():
             test_schedule_quick_swipe_does_not_drag(browser, url)
             test_schedule_long_press_feedback_and_cancel(browser, url)
             test_cold_start_secondary_gets_real_parent(browser, url)
-            test_open_menu_navigation_folds_sentinel(browser, url)
+            test_primary_navigation_folds_menu_and_keeps_root(browser, url)
             browser.close()
         print("ALL P1-4.1 TESTS PASSED")
     finally:

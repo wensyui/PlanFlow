@@ -55,6 +55,7 @@ export function registerMobileBackLayer(close: () => void, priority = 20): () =>
   if (!isMobileUi()) return () => {}
   const layer: BackLayer = { close, priority }
   layers.push(layer)
+  resetMobileRootExitArm()
   historyLog('layer register', { priority, layers: layers.length })
   ensureSentinel()
   return () => removeLayer(layer)
@@ -94,6 +95,7 @@ export function consumeMobileBackPop(event: PopStateEvent): boolean {
   }
   const layer = topIndex >= 0 ? layers[topIndex] : null
   layer?.close()
+  resetMobileRootExitArm()
   if (layers.length > 0) ensureSentinel()
   return true
 }
@@ -101,6 +103,34 @@ export function consumeMobileBackPop(event: PopStateEvent): boolean {
 /** True while the current history entry is the guard sentinel. */
 export function isMobileBackSentinelCurrent(): boolean {
   return isMobileUi() && sentinelPushed && Boolean(window.history.state?.planflowGuard)
+}
+
+const ROOT_EXIT_WINDOW_MS = 2_000
+let rootExitDeadline = 0
+
+/** Clears a pending root exit so page changes cannot inherit an old double-back. */
+export function resetMobileRootExitArm(): void {
+  rootExitDeadline = 0
+}
+
+/**
+ * Handles a back press while a primary page is current. The first press asks
+ * for confirmation; a second press inside the window triggers the caller's
+ * exit attempt. This does not claim the browser actually closed the window.
+ */
+export function consumeMobileRootBack(onPrompt: () => void, onExit: () => void): boolean {
+  if (!isMobileUi()) return false
+  const now = Date.now()
+  if (rootExitDeadline > 0 && now <= rootExitDeadline) {
+    rootExitDeadline = 0
+    historyLog('root back exit', {})
+    onExit()
+    return true
+  }
+  rootExitDeadline = now + ROOT_EXIT_WINDOW_MS
+  historyLog('root back prompt', { windowMs: ROOT_EXIT_WINDOW_MS })
+  onPrompt()
+  return true
 }
 
 /**

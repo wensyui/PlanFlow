@@ -12,7 +12,7 @@ import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSess
 import { PLAN_META_PROJECT_ID } from './types'
 import { cloneDemo } from './data'
 import { isDateString, isDateTimeLocal, localDateString } from './date'
-import { consumeMobileBackPop, prepareMobilePageNavigation, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
+import { consumeMobileBackPop, consumeMobileRootBack, prepareMobilePageNavigation, resetMobileRootExitArm, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
 import { androidStandaloneInfo, isAndroidStandalonePwa, isMobileUi } from './lib/mobileUi'
 import { historyBoot, historyLog } from './lib/historyDebug'
 import { clearAiPageCache } from './lib/ai/aiPageCache'
@@ -63,7 +63,7 @@ import type { CleanupRequest, CleanupResult } from './lib/dataCleanup'
 import { describeStorageEntry, utf8Bytes } from './lib/storageStats'
 import { clearLegacyLocalCleanupLog, stripLegacyCleanupLogs } from './lib/legacyCleanup'
 import { parseStoredProjects, type RestoreOutcome } from './lib/restoreCopy'
-import { PAGE_TITLES, PAGE_PARENTS, isSecondaryPage, pageFromHash, readInitialPage, type AppPage } from './lib/navigation'
+import { PAGE_TITLES, PAGE_PARENTS, isPrimaryPage, isSecondaryPage, pageFromHash, readInitialPage, type AppPage } from './lib/navigation'
 import { createActivePomodoro, nextPhase, normalizePomodoroSettings, phaseLabel, phaseMinutes } from './lib/pomodoro'
 import { activeFocusSeconds, applyFocusSession, removeFocusSession } from './lib/focusCredit'
 import { isDemoOnlyOverdueHistory, mergeImportedOverdueMarks, mergeRestoredOverdueMarks, recordOverdueTasks, resetDemoKeepingHistory } from './lib/overdue'
@@ -591,13 +591,22 @@ function App() {
     // A guard sentinel is only valid while its layer is open. Fold it into the
     // page we are about to show instead of pushing on top of it.
     const from = pageRef.current
+    const targetRoot = isMobileUi() && isPrimaryPage(next)
     const foldGuard = prepareMobilePageNavigation()
-    if (!options.replace) pageIndexRef.current += 1
-    const state = { planflowPage: next, planflowIndex: pageIndexRef.current }
-    const mode = options.replace || foldGuard ? 'replace' : 'push'
-    historyLog('navigate', { from, next, mode, foldGuard, index: pageIndexRef.current })
+    if (targetRoot) pageIndexRef.current = 0
+    else if (!options.replace) pageIndexRef.current += 1
+    const state = {
+      planflowPage: next,
+      planflowIndex: pageIndexRef.current,
+      ...(isMobileUi() ? { planflowRootGuarded: true } : {}),
+    }
+    // Primary mobile pages replace one shared root entry. Secondary pages keep
+    // normal push/pop history so their back button still reaches the parent.
+    const mode = options.replace || targetRoot || foldGuard ? 'replace' : 'push'
+    historyLog('navigate', { from, next, mode, foldGuard, targetRoot, index: pageIndexRef.current })
     if (mode === 'replace') window.history.replaceState(state, '', `#${next}`)
     else window.history.pushState(state, '', `#${next}`)
+    resetMobileRootExitArm()
     pageRef.current = next
     setPageState(next)
     if (!options.replace) window.scrollTo({ top: 0, behavior: 'auto' })
@@ -722,9 +731,17 @@ function App() {
 
   useEffect(() => {
     const initial = pageRef.current
-    const existing = window.history.state as { planflowPage?: AppPage; planflowIndex?: number; [key: string]: unknown } | null
+    const existing = window.history.state as {
+      planflowPage?: AppPage
+      planflowIndex?: number
+      planflowRootGuard?: boolean
+      planflowRootGuarded?: boolean
+      [key: string]: unknown
+    } | null
     const existingState = existing
-      ? Object.fromEntries(Object.entries(existing).filter(([key]) => key !== 'planflowGuard' && key !== 'planflowExit'))
+      ? Object.fromEntries(Object.entries(existing).filter(([key]) => (
+        key !== 'planflowGuard' && key !== 'planflowExit' && key !== 'planflowRootGuard'
+      )))
       : {}
     const samePage = existing?.planflowPage === initial && typeof existing.planflowIndex === 'number'
     let index = samePage ? Number(existing?.planflowIndex) : 0
@@ -751,31 +768,136 @@ function App() {
 
     const coldLaunch = isMobileUi() && index === 0 && navigationType !== 'reload' && parentChain.length > 0
     const needsParent = coldLaunch && (standalonePwa || !externalReferrer)
+
+    // Mobile primary pages share one root entry. Keep one guard entry below it
+    // so the first system back can be intercepted without visiting old tabs.
+    const guardReset = standalonePwa && navigationType === 'navigate' && window.history.length <= 1
+    const alreadyGuarded = existing?.planflowRootGuarded === true
+      && existing?.planflowRootGuard !== true
+      && !guardReset
+    const needsRootGuard = isMobileUi() && !alreadyGuarded && (isPrimaryPage(initial) || needsParent)
     historyLog('mount', {
       initial, index, existingIndex: existing?.planflowIndex ?? null, navigationType, standalonePwa,
       externalReferrer, staleStandaloneIndex, chain: parentChain.join('>'), needsParent,
+      alreadyGuarded, guardReset, needsRootGuard,
     })
-    if (needsParent) {
-      window.history.replaceState({ ...existingState, planflowPage: parentChain[0], planflowIndex: 0 }, '', `#${parentChain[0]}`)
+
+    if (needsRootGuard) {
+      const guardPage = needsParent ? parentChain[0] : initial
+      window.history.replaceState({
+        ...existingState,
+        planflowPage: guardPage,
+        planflowIndex: 0,
+        planflowRootGuard: true,
+        planflowRootGuarded: true,
+      }, '', `#${guardPage}`)
+      if (needsParent) {
+        for (let i = 0; i < parentChain.length; i += 1) {
+          window.history.pushState({
+            ...existingState,
+            planflowPage: parentChain[i],
+            planflowIndex: i,
+            planflowRootGuarded: true,
+          }, '', `#${parentChain[i]}`)
+        }
+        index = parentChain.length
+      } else {
+        index = 0
+      }
+      pageIndexRef.current = index
+      window.history.pushState({
+        ...existingState,
+        planflowPage: initial,
+        planflowIndex: index,
+        planflowRootGuarded: true,
+      }, '', `#${initial}`)
+    } else if (needsParent) {
+      window.history.replaceState({
+        ...existingState,
+        planflowPage: parentChain[0],
+        planflowIndex: 0,
+        planflowRootGuarded: true,
+      }, '', `#${parentChain[0]}`)
       for (let i = 1; i < parentChain.length; i += 1) {
-        window.history.pushState({ planflowPage: parentChain[i], planflowIndex: i }, '', `#${parentChain[i]}`)
+        window.history.pushState({
+          ...existingState,
+          planflowPage: parentChain[i],
+          planflowIndex: i,
+          planflowRootGuarded: true,
+        }, '', `#${parentChain[i]}`)
       }
       index = parentChain.length
       pageIndexRef.current = index
-      window.history.pushState({ planflowPage: initial, planflowIndex: index }, '', `#${initial}`)
+      window.history.pushState({
+        ...existingState,
+        planflowPage: initial,
+        planflowIndex: index,
+        planflowRootGuarded: true,
+      }, '', `#${initial}`)
     } else {
       pageIndexRef.current = index
-      window.history.replaceState({ ...existingState, planflowPage: initial, planflowIndex: index }, '', `#${initial}`)
+      window.history.replaceState({
+        ...existingState,
+        planflowPage: initial,
+        planflowIndex: index,
+        ...(isMobileUi() ? { planflowRootGuarded: true } : {}),
+      }, '', `#${initial}`)
     }
-    historyLog('mount result', { index, chain: parentChain.join('>'), needsParent, staleStandaloneIndex })
+    historyLog('mount result', { index, chain: parentChain.join('>'), needsParent, staleStandaloneIndex, needsRootGuard })
     const onPop = (event: PopStateEvent) => {
-      historyLog('popstate', { page: pageRef.current, index: pageIndexRef.current })
-      if (consumeMobileBackPop(event)) { historyLog('popstate result', { result: 'backGuard' }); return }
+      const rootBeforePop = isMobileUi() && isPrimaryPage(pageRef.current)
       const state = event.state as { planflowPage?: AppPage; planflowIndex?: number } | null
-      const next = state?.planflowPage ?? pageFromHash(window.location.hash)
+      const hashPage = pageFromHash(window.location.hash)
+      // A direct fragment link creates a state-less entry and must be followed.
+      // A real guarded back lands on an app/guard entry with page state.
+      const fragmentNavigation = !state?.planflowPage && hashPage !== pageRef.current
+      const forwardNavigation = typeof state?.planflowIndex === 'number'
+        && state.planflowIndex > pageIndexRef.current
+      historyLog('popstate', {
+        page: pageRef.current, index: pageIndexRef.current, rootBeforePop,
+        fragmentNavigation, forwardNavigation,
+      })
+      if (consumeMobileBackPop(event)) { historyLog('popstate result', { result: 'backGuard' }); return }
+      if (rootBeforePop && !fragmentNavigation && !forwardNavigation) {
+        consumeMobileRootBack(
+          () => notify('再按一次退出 PlanFlow'),
+          () => {
+            try {
+              window.close()
+            } catch {
+              // Fall through to the visible fallback below.
+            }
+            window.setTimeout(() => {
+              if (document.visibilityState !== 'hidden') {
+                notify('浏览器不允许自动关闭，请从最近任务中关闭 PlanFlow')
+              }
+            }, 350)
+          },
+        )
+        pageIndexRef.current = 0
+        window.history.pushState({
+          planflowPage: pageRef.current,
+          planflowIndex: 0,
+          planflowRootGuarded: true,
+        }, '', `#${pageRef.current}`)
+        historyLog('popstate result', { result: 'rootBack' })
+        return
+      }
+      resetMobileRootExitArm()
+      const next = state?.planflowPage ?? hashPage
       pageIndexRef.current = typeof state?.planflowIndex === 'number' ? state.planflowIndex : 0
       pageRef.current = next
       setPageState(next)
+      // Give state-less fragment entries the same markers as normal app
+      // entries so the next back press is not mistaken for a fragment move.
+      if (fragmentNavigation && isMobileUi()) {
+        window.history.replaceState({
+          planflowPage: next,
+          planflowIndex: pageIndexRef.current,
+          planflowRootGuarded: true,
+        }, '', `#${next}`)
+        historyLog('popstate state normalize', { next, index: pageIndexRef.current })
+      }
       window.scrollTo({ top: 0, behavior: 'auto' })
       historyLog('popstate navigate', { next, index: pageIndexRef.current })
     }

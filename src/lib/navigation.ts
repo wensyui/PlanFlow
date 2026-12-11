@@ -38,6 +38,9 @@ export const PAGE_TITLES: Record<AppPage, string> = {
   more: '我的',
 }
 
+/** Mobile bottom-navigation destinations. These share one root history entry. */
+export const PRIMARY_PAGES: AppPage[] = ['home', 'project-list', 'calendar', 'checkin', 'more']
+
 /** Pages reached from 「我的」 or a deeper entry. They hide the primary bottom nav on mobile. */
 export const SECONDARY_PAGES: AppPage[] = [
   'today', 'schedule', 'templates', 'stats', 'reviews', 'settings', 'ai', 'assistant', 'data-management',
@@ -45,6 +48,7 @@ export const SECONDARY_PAGES: AppPage[] = [
 
 /** Fallback parent when a secondary page is opened directly (no in-app history entry). */
 export const PAGE_PARENTS: Partial<Record<AppPage, AppPage>> = {
+  projects: 'project-list',
   today: 'more',
   schedule: 'more',
   templates: 'more',
@@ -54,6 +58,10 @@ export const PAGE_PARENTS: Partial<Record<AppPage, AppPage>> = {
   ai: 'more',
   assistant: 'more',
   'data-management': 'settings',
+}
+
+export function isPrimaryPage(page: AppPage): boolean {
+  return PRIMARY_PAGES.includes(page)
 }
 
 export function isSecondaryPage(page: AppPage): boolean {
