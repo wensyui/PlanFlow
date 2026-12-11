@@ -23,6 +23,21 @@ export async function runScheduled(env: PushCronEnv, fetcher: typeof fetch = fet
     headers: { 'x-planflow-cron-secret': secret, Accept: 'application/json' },
   })
   if (!response.ok) throw new Error(`dispatch failed: HTTP ${response.status}`)
+  // A static SPA fallback or proxy can return HTTP 200 HTML. Only the guarded
+  // dispatch JSON with ok=true may be treated as a successful run.
+  const contentType = (response.headers.get('content-type') || '').toLowerCase()
+  if (!contentType.includes('application/json')) {
+    throw new Error(`dispatch returned non-JSON response: HTTP ${response.status}`)
+  }
+  let body: unknown
+  try {
+    body = await response.json()
+  } catch {
+    throw new Error(`dispatch returned invalid JSON: HTTP ${response.status}`)
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body) || (body as { ok?: unknown }).ok !== true) {
+    throw new Error('dispatch response did not report ok=true')
+  }
   return { status: response.status }
 }
 

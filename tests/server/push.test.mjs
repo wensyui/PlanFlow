@@ -584,11 +584,14 @@ try {
     assert.throws(() => checkRateLimit(key, 2, 60_000), error => error instanceof HttpError && error.status === 429)
   })
 
-  test('Cron Worker calls the guarded dispatch endpoint and rejects bad config', async () => {
+  test('Cron Worker calls the guarded dispatch endpoint and validates JSON success', async () => {
     let captured = null
     const fakeFetch = async (url, init) => {
       captured = { url, init }
-      return new Response(null, { status: 200 })
+      return new Response(JSON.stringify({ ok: true, subscriptions: 0 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+      })
     }
     const result = await runScheduled({ PUSH_DISPATCH_URL: 'https://preview.pages.dev/api/push/dispatch', PUSH_CRON_SECRET: 'cron-secret' }, fakeFetch)
     assert.equal(result.status, 200)
@@ -597,6 +600,18 @@ try {
     await assert.rejects(() => runScheduled({ PUSH_DISPATCH_URL: 'http://insecure.example/dispatch', PUSH_CRON_SECRET: 'x' }, fakeFetch), /HTTPS/)
     await assert.rejects(() => runScheduled({ PUSH_DISPATCH_URL: 'https://preview.pages.dev/api/push/dispatch' }, fakeFetch), /PUSH_CRON_SECRET/)
     await assert.rejects(() => runScheduled({ PUSH_DISPATCH_URL: 'https://preview.pages.dev/api/push/dispatch', PUSH_CRON_SECRET: 'cron-secret' }, async () => new Response(null, { status: 503 })), /HTTP 503/)
+    await assert.rejects(() => runScheduled(
+      { PUSH_DISPATCH_URL: 'https://preview.pages.dev/api/push/dispatch', PUSH_CRON_SECRET: 'cron-secret' },
+      async () => new Response('<!doctype html><html></html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+    ), /non-JSON/)
+    await assert.rejects(() => runScheduled(
+      { PUSH_DISPATCH_URL: 'https://preview.pages.dev/api/push/dispatch', PUSH_CRON_SECRET: 'cron-secret' },
+      async () => new Response('not-json', { status: 200, headers: { 'content-type': 'application/json' } }),
+    ), /invalid JSON/)
+    await assert.rejects(() => runScheduled(
+      { PUSH_DISPATCH_URL: 'https://preview.pages.dev/api/push/dispatch', PUSH_CRON_SECRET: 'cron-secret' },
+      async () => new Response(JSON.stringify({ ok: false }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    ), /ok=true/)
   })
 
   test('Cron secret is required and compared exactly', () => {
