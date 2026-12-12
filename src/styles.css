@@ -3126,3 +3126,15 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
   .ai-plan-task-row > input:first-child { grid-column: 1 / -1; }
   .ai-plan-stage-head small { display: none; }
 }
+
+/* Task ↔ check-in link */
+.checkin-link-row { display: flex; align-items: center; gap: 8px; }
+.checkin-link-row > :first-child { flex: 1; min-width: 0; }
+.checkin-link-row .secondary-btn { flex: none; }
+.task-checkin-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; background: var(--soft); }
+.task-checkin-row > div { display: grid; gap: 2px; min-width: 0; }
+.task-checkin-row b { font-size: 12px; overflow-wrap: anywhere; }
+.task-checkin-row small { color: var(--muted); font-size: 9.5px; }
+.schedule-checkin-btn { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 5px; border: 1px solid #dfe2f0; border-radius: 6px; background: #fff; color: #5f67ca; font-size: 8.5px; font-weight: 700; white-space: nowrap; }
+.schedule-checkin-btn:disabled { color: #a4a8b8; opacity: .65; }
+.schedule-checkin-missing { flex: none; color: #a9554f; font-size: 8.5px; white-space: nowrap; }

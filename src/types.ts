@@ -11,7 +11,8 @@ export interface Task {
   resources: { id: string; title: string; url: string }[];
   actualHours?: number; manualActualHours?: number; focusSeconds?: number; tags?: string[]; completedAt?: string;
   importance?: QuadrantLevel; urgency?: QuadrantLevel;
-  plannedStart?: string; plannedEnd?: string; plannedSlots?: PlannedSlot[]
+  plannedStart?: string; plannedEnd?: string; plannedSlots?: PlannedSlot[];
+  checkinId?: string
 }
 export interface Stage { id: string; title: string; description: string; startDate: string; endDate: string; tasks: Task[] }
 export interface Project {

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { CalendarDays, ChevronDown, ChevronUp, Clock, GripVertical, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
-import type { Project, Stage, Task } from '../types'
+import { CalendarDays, Check, ChevronDown, ChevronUp, Clock, GripVertical, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import type { CheckinRecord, CheckinTask, Project, Stage, Task } from '../types'
 import { localDateTimeString } from '../date'
 import { fmt, statusLabel, taskSlots } from '../lib/plan'
+import { isCheckinActive } from '../lib/checkin'
 import { formatHours } from '../lib/actualHours'
 import { ConfirmDialog, Modal } from './common'
 import { isMobileUi } from '../lib/mobileUi'
@@ -80,7 +81,7 @@ function estimateMinutes(task: Task): number {
   return Math.max(15, Math.min(240, Math.round(hours * 60 / 15) * 15))
 }
 
-export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpenTask}:{projects:Project[];today:string;date:string;onDateChange:(date:string)=>void;onSchedule:(ref:TaskRef,start:string,end:string)=>{ok:boolean;error?:string};onOpenTask:(ref:TaskRef)=>void}) {
+export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpenTask,checkinTasks,checkinRecords,onCheckIn}:{projects:Project[];today:string;date:string;onDateChange:(date:string)=>void;onSchedule:(ref:TaskRef,start:string,end:string)=>{ok:boolean;error?:string};onOpenTask:(ref:TaskRef)=>void;checkinTasks:CheckinTask[];checkinRecords:CheckinRecord[];onCheckIn:(task:CheckinTask)=>void}) {
   const [editRef,setEditRef] = useState<TaskRef|null>(null)
   const [warning,setWarning] = useState('')
   const [collapsedGroups,setCollapsedGroups] = useState<string[]>([])
@@ -115,6 +116,21 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
   const conflicts = conflictPairs(scheduledEntries)
   const todayNow = new Date()
   const nowMinutes = date === today ? todayNow.getHours() * 60 + todayNow.getMinutes() : null
+  function checkinControl(task: Task) {
+    if (!task.checkinId) return null
+    const checkin = checkinTasks.find(item => item.id === task.checkinId)
+    if (!checkin) return <span className="schedule-checkin-missing">关联打卡已删除</span>
+    const active = isCheckinActive(checkin, today)
+    const count = checkinRecords.filter(record => record.taskId === checkin.id && record.date === today).length
+    return <button
+      type="button"
+      className="schedule-checkin-btn"
+      disabled={!active}
+      title={active ? `${checkin.title} · 今日 ${count} 次，点击打卡` : `${checkin.title} · 今天不在有效日期范围`}
+      onClick={event => { event.stopPropagation(); onCheckIn(checkin) }}
+      onPointerDown={event => event.stopPropagation()}
+    ><Check size={11}/> {count > 0 ? `今日打卡 ${count}` : '今日打卡'}</button>
+  }
 
   useEffect(() => {
     const grid = gridRef.current
@@ -457,7 +473,7 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
               const payload = (mode: DragMode) => JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode,start:slot.start,end:slot.end})
               return <div className={`schedule-block ${ref.t.status} ${dragGhost?.taskId===ref.t.id?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={key} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`max(30px, calc(var(--hour-height) * ${durationHours}))`,borderLeftColor:ref.p.color||'#6d75df'}} onClick={()=>openTask(ref)} onPointerDown={editable?event=>startPointerDrag(event,ref,'move'):undefined} draggable={editable} onDragStart={editable?e=>{dragInfoRef.current={ref,mode:'move'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}:undefined} onDragEnd={editable?dragEnd:undefined} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)} data-schedule-task={ref.t.id} data-schedule-slot-start={slot.start}>
                 {editable&&<span className="schedule-resize schedule-resize-start" draggable title="拖动调整开始时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-start':'move',true)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize-start'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize-start');e.dataTransfer.setData('text/plain',payload('resize-start'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>}
-                <div className="schedule-block-main"><b>{ref.t.title}</b><small className="schedule-block-time">{slot.start.slice(11,16)} – {slot.end.slice(11,16)}{slot.start.slice(0,10)!==slot.end.slice(0,10)?' · 跨天':''}</small><small className="schedule-block-project">{ref.p.title}</small></div>
+                <div className="schedule-block-main"><b>{ref.t.title}</b><small className="schedule-block-time">{slot.start.slice(11,16)} – {slot.end.slice(11,16)}{slot.start.slice(0,10)!==slot.end.slice(0,10)?' · 跨天':''}</small><small className="schedule-block-project">{ref.p.title}</small></div>{checkinControl(ref.t)}
                 <span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span>
                 {editable&&<button type="button" className="icon-btn tiny schedule-block-edit" onClick={e=>{e.stopPropagation();setEditRef(ref)}} aria-label={`调整 ${ref.t.title} 的时间`}><Pencil size={12}/></button>}
                 {editable&&<span className="schedule-resize" draggable title="拖动调整结束时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-end':'move',true)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize');e.dataTransfer.setData('text/plain',payload('resize'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>}
@@ -479,7 +495,7 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
         dragEnd()
       }}>
         <div className="panel-heading"><div><h3>待安排任务</h3><p>按项目分组，拖到左侧时间轴安排</p></div><span className="small-count">{unplanned.length} 项</span></div>
-        {unplanned.length===0?<div className="schedule-board-empty"><CalendarDays size={20}/><span>没有待安排任务</span></div>:groups.map(group=><div className="schedule-group" key={group.id}><button type="button" className="schedule-group-head" aria-expanded={!collapsedGroups.includes(group.id)} onClick={()=>setCollapsedGroups(current=>current.includes(group.id)?current.filter(id=>id!==group.id):[...current,group.id])}><span className="schedule-group-dot" style={{background:group.color}}/><b>{group.title}</b><small>{group.items.length} 项</small>{collapsedGroups.includes(group.id)?<ChevronDown size={14}/>:<ChevronUp size={14}/>}</button>{!collapsedGroups.includes(group.id)&&<div className="schedule-group-body">{group.items.map(ref=><div className={`schedule-task-card unscheduled-task ${dragGhost?.taskId===ref.t.id&&dragGhost?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={ref.t.id} data-schedule-task={ref.t.id} onPointerDown={event=>startPointerDrag(event,ref,'assign')} draggable onDragStart={e=>{dragInfoRef.current={ref,mode:'assign'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('assign');e.dataTransfer.setData('text/plain',JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode:'assign'}))}} onDragEnd={dragEnd} onClick={()=>openTask(ref)} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)}><span className="schedule-task-grip" aria-hidden="true"><GripVertical size={14}/></span><div className="schedule-task-main"><b>{ref.t.title}</b><small>{ref.s.title}</small></div><span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span><div className="menu-wrap"><button type="button" className="icon-btn tiny schedule-task-menu-btn" aria-label={`${ref.t.title} 的更多操作`} aria-expanded={menuTaskId===ref.t.id} onClick={e=>{e.stopPropagation();setMenuTaskId(menuTaskId===ref.t.id?null:ref.t.id)}} onPointerDown={e=>e.stopPropagation()}><MoreHorizontal size={15}/></button>{menuTaskId===ref.t.id&&<div className="mini-menu schedule-task-menu"><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);setEditRef(ref)}}><Clock size={13}/> 精确安排</button><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);onOpenTask(ref)}}><Pencil size={13}/> 打开任务</button></div>}</div></div>)}</div>}</div>)}
+        {unplanned.length===0?<div className="schedule-board-empty"><CalendarDays size={20}/><span>没有待安排任务</span></div>:groups.map(group=><div className="schedule-group" key={group.id}><button type="button" className="schedule-group-head" aria-expanded={!collapsedGroups.includes(group.id)} onClick={()=>setCollapsedGroups(current=>current.includes(group.id)?current.filter(id=>id!==group.id):[...current,group.id])}><span className="schedule-group-dot" style={{background:group.color}}/><b>{group.title}</b><small>{group.items.length} 项</small>{collapsedGroups.includes(group.id)?<ChevronDown size={14}/>:<ChevronUp size={14}/>}</button>{!collapsedGroups.includes(group.id)&&<div className="schedule-group-body">{group.items.map(ref=><div className={`schedule-task-card unscheduled-task ${dragGhost?.taskId===ref.t.id&&dragGhost?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={ref.t.id} data-schedule-task={ref.t.id} onPointerDown={event=>startPointerDrag(event,ref,'assign')} draggable onDragStart={e=>{dragInfoRef.current={ref,mode:'assign'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('assign');e.dataTransfer.setData('text/plain',JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode:'assign'}))}} onDragEnd={dragEnd} onClick={()=>openTask(ref)} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)}><span className="schedule-task-grip" aria-hidden="true"><GripVertical size={14}/></span><div className="schedule-task-main"><b>{ref.t.title}</b><small>{ref.s.title}</small></div><span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span>{checkinControl(ref.t)}<div className="menu-wrap"><button type="button" className="icon-btn tiny schedule-task-menu-btn" aria-label={`${ref.t.title} 的更多操作`} aria-expanded={menuTaskId===ref.t.id} onClick={e=>{e.stopPropagation();setMenuTaskId(menuTaskId===ref.t.id?null:ref.t.id)}} onPointerDown={e=>e.stopPropagation()}><MoreHorizontal size={15}/></button>{menuTaskId===ref.t.id&&<div className="mini-menu schedule-task-menu"><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);setEditRef(ref)}}><Clock size={13}/> 精确安排</button><button type="button" onClick={e=>{e.stopPropagation();setMenuTaskId(null);onOpenTask(ref)}}><Pencil size={13}/> 打开任务</button></div>}</div></div>)}</div>}</div>)}
       </section>
     </div>
     {dragGhost&&<div className="schedule-drag-ghost" style={{left:`${dragGhost.x}px`,top:`${dragGhost.y}px`}}>{dragGhost.title}</div>}

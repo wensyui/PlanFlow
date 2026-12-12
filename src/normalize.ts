@@ -39,7 +39,7 @@ interface Ctx {
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const PROJECT_KEYS = new Set(['id', 'title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate', 'stages', 'isDemo', 'pinned', 'notes', 'isTemplate', 'isSystem', 'planflowMeta'])
 const STAGE_KEYS = new Set(['id', 'title', 'description', 'startDate', 'endDate', 'tasks'])
-const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'manualActualHours', 'focusSeconds', 'tags', 'completedAt', 'importance', 'urgency', 'plannedStart', 'plannedEnd', 'plannedSlots'])
+const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'manualActualHours', 'focusSeconds', 'tags', 'completedAt', 'importance', 'urgency', 'plannedStart', 'plannedEnd', 'plannedSlots', 'checkinId'])
 const SUBTASK_KEYS = new Set(['id', 'title', 'done', 'description', 'children'])
 const NOTE_KEYS = new Set(['id', 'date', 'content', 'updatedAt'])
 const RESOURCE_KEYS = new Set(['id', 'title', 'url'])
@@ -618,6 +618,11 @@ function normalizeTask(raw: Obj, index: number, stageIndex: number, ctx: Ctx, la
   } else if (raw.plannedSlots !== undefined) {
     repair(ctx, `${label} 的 plannedSlots 不是列表，已忽略`)
   }
+  let checkinId = ''
+  if (raw.checkinId !== undefined) {
+    if (typeof raw.checkinId === 'string') checkinId = raw.checkinId.trim()
+    else repair(ctx, `${label} 的 checkinId 不是文本，已忽略`)
+  }
   return {
     ...extras,
     id: uniqueId(raw.id, `auto-p${stageIndex}-t${index}`, ctx, label),
@@ -644,6 +649,7 @@ function normalizeTask(raw: Obj, index: number, stageIndex: number, ctx: Ctx, la
     ...(raw.plannedStart !== undefined ? { plannedStart: asDateTime(raw.plannedStart, ctx, label, 'plannedStart') } : {}),
     ...(raw.plannedEnd !== undefined ? { plannedEnd: asDateTime(raw.plannedEnd, ctx, label, 'plannedEnd') } : {}),
     ...(plannedSlots.length > 0 ? { plannedSlots } : {}),
+    ...(checkinId ? { checkinId } : {}),
   } as Task
 }
 

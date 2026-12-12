@@ -32,6 +32,7 @@ try {
     path.join(root, 'src', 'lib', 'overdue.ts'),
     path.join(root, 'src', 'lib', 'meta.ts'),
     path.join(root, 'src', 'lib', 'checkin.ts'),
+    path.join(root, 'src', 'lib', 'ai', 'checkinWrites.ts'),
     path.join(root, 'src', 'lib', 'checklist.ts'),
     path.join(root, 'src', 'lib', 'reorder.ts'),
     path.join(root, 'src', 'lib', 'timer.ts'),
@@ -83,8 +84,9 @@ try {
   const { mergeProjectDocuments, mergeKeepingBoth, duplicateProject } = require(path.join(outDir, 'merge.js'))
   const { decideRemoteUpdate } = require(path.join(outDir, 'syncDecision.js'))
   const { readDraft, writeDraft, clearDraft, readAck, writeAck, readEmergencyDraft, writeEmergencyDraft, CLOUD_DRAFT_PREFIX } = require(path.join(outDir, 'cloudDraft.js'))
-  const { effectiveQuadrant, greetingForHour, intervalError, safeResourceHref, taskTimeError } = require(path.join(outDir, 'lib', 'plan.js'))
+  const { effectiveQuadrant, greetingForHour, intervalError, safeResourceHref, taskSlots, taskTimeError } = require(path.join(outDir, 'lib', 'plan.js'))
   const { checkinDayInfo, checkinRange, countRecords, isCheckinActive } = require(path.join(outDir, 'lib', 'checkin.js'))
+  const { createCheckinTaskInDocument, deleteCheckinTaskFromDocument } = require(path.join(outDir, 'lib', 'ai', 'checkinWrites.js'))
   const { addSubtaskNode, allSubtasksDone, countSubtasks, moveSubtaskNode, removeSubtaskNode, subtaskBoxState, taskBoxState, toggleSubtaskTree, updateSubtaskTitle } = require(path.join(outDir, 'lib', 'checklist.js'))
   const { moveItemBy, moveItemTo } = require(path.join(outDir, 'lib', 'reorder.js'))
   const { resolveActiveTimers } = require(path.join(outDir, 'lib', 'timer.js'))
@@ -957,6 +959,45 @@ try {
       assert.equal(manualActualHours({ id: 'task', actualHours: 3, manualActualHours: 1 }, [entry]), 1)
       assert.equal(manualActualHours({ id: 'task', actualHours: 2, focusSeconds: 1800 }, []), 1.5)
       assert.equal(totalActualHours(1, 1, 1800), 2.5)
+    }],
+    ['task check-in links normalize and keep multi-date planned slots', () => {
+      const input = demo()
+      const task = input[0].stages[0].tasks[0]
+      task.checkinId = 'checkin-1'
+      task.plannedSlots = [
+        { start: '2026-12-02T09:00', end: '2026-12-02T09:30' },
+        { start: '2026-12-03T14:00', end: '2026-12-03T14:45' },
+      ]
+      const normalized = normalizeProjects(input)
+      const linked = normalized.projects[0].stages[0].tasks[0]
+      assert.equal(linked.checkinId, 'checkin-1')
+      assert.deepEqual(linked.plannedSlots, task.plannedSlots)
+      assert.equal(taskSlots(linked).length, 2)
+      assert.equal(normalized.report.changed, false)
+      const oldData = normalizeProjects([demo()[0]])
+      assert.equal(oldData.projects[0].stages[0].tasks[0].checkinId, undefined)
+    }],
+    ['check-in creation uses defaults and deletion clears task links without deleting tasks', () => {
+      const base = demo()
+      const task = base[0].stages[0].tasks[0]
+      task.checkinId = 'checkin-1'
+      const withMeta = upsertPlanMeta(base, {
+        ...defaultPlanMeta(),
+        checkinTasks: [{ id: 'checkin-1', title: '阅读', description: '', startDate: '', endDate: '', createdAt: '2026-12-01T00:00:00.000Z' }],
+        checkinRecords: [{ id: 'record-1', taskId: 'checkin-1', date: '2026-12-02', checkedAt: '2026-12-02T08:00:00.000Z' }],
+      })
+      const created = createCheckinTaskInDocument(withMeta, { title: '写作', description: '', startDate: '', endDate: '' }, 'checkin-2')
+      assert.equal(created.ok, true)
+      assert.equal(getPlanMeta(created.value.projects).checkinTasks.find(item => item.id === 'checkin-2').startDate, '')
+      const deleted = deleteCheckinTaskFromDocument(withMeta, 'checkin-1')
+      assert.equal(deleted.ok, true)
+      assert.equal(getPlanMeta(deleted.value.projects).checkinTasks.length, 0)
+      assert.equal(getPlanMeta(deleted.value.projects).checkinRecords.length, 0)
+      const kept = deleted.value.projects.flatMap(project => project.stages.flatMap(stage => stage.tasks)).find(item => item.id === task.id)
+      assert.ok(kept)
+      assert.equal(kept.checkinId, undefined)
+      const copy = duplicateProject(withMeta[0], (() => { let next = 0; return () => `copy-${++next}` })(), '（副本）')
+      assert.equal(copy.stages[0].tasks[0].checkinId, undefined)
     }],
     ['check-in date rule stores local date plus timezone audit fields', () => {
       const result = normalizeProjects([demo()[0], { id: '__planflow_meta__', title: 'meta', description: '', category: '系统', color: '#6d75df', priority: 'low', status: 'archived', startDate: '', endDate: '', stages: [], isSystem: true, planflowMeta: { ...defaultPlanMeta(), checkinTasks: [{ id: 'c', title: '阅读', description: '', startDate: '', endDate: '', createdAt: '2026-12-01T00:00:00Z' }], checkinRecords: [{ id: 'r', taskId: 'c', date: '2026-12-03', checkedAt: '2026-12-03T15:30:00Z', timezoneOffsetMinutes: 480, timeZone: 'Asia/Shanghai' }] } }])

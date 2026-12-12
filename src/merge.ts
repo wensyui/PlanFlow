@@ -360,6 +360,7 @@ export function duplicateProject(
     stage.id = uniqueId(makeId, used)
     for (const task of stage.tasks) {
       task.id = uniqueId(makeId, used)
+      delete task.checkinId
       regenerateSubtaskIds(task.subtasks, makeId, used)
       for (const note of task.notes) note.id = uniqueId(makeId, used)
       for (const resource of task.resources) resource.id = uniqueId(makeId, used)

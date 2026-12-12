@@ -112,6 +112,18 @@ export function deleteCheckinTaskFromDocument(
     checkinRecords: current.checkinRecords.filter(record => record.taskId !== taskId),
     checkinSummaries: (current.checkinSummaries ?? []).filter(summary => summary.taskId !== taskId),
   }, tombstones, now))
+  const detached = next.map(project => ({
+    ...project,
+    stages: project.stages.map(stage => ({
+      ...stage,
+      tasks: stage.tasks.map(taskEntry => {
+        if (taskEntry.checkinId !== taskId) return taskEntry
+        const withoutLink = { ...taskEntry }
+        delete withoutLink.checkinId
+        return withoutLink
+      }),
+    })),
+  }))
 
-  return { ok: true, value: { projects: next, task, recordCount: records.length } }
+  return { ok: true, value: { projects: detached, task, recordCount: records.length } }
 }

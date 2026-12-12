@@ -20,7 +20,7 @@ node tests/unit.test.mjs
 - 备份提醒周期、复盘自动汇总、账号切换识别、导航页面元数据
 - 云同步/keep-both/合并 no-op 相关纯逻辑
 
-当前基线：**97 个用例通过**（2026-12-10）。
+当前基线：**100 个用例通过**（2026-12-12）。
 
 测试脚本使用项目内已安装的 `typescript` 将纯逻辑模块编译到系统临时目录，运行后清理。
 
@@ -164,6 +164,7 @@ python tests/e2e/phase38_p1_4_1_mobile.py
 python tests/e2e/phase39_p1_4_2_fixes.py
 python tests/e2e/phase41_schedule_plan.py
 python tests/e2e/phase42_plan_create.py
+python tests/e2e/phase43_checkin_link.py
 python tests/e2e/ui_smoke.py
 ```
 
@@ -182,6 +183,8 @@ python tests/e2e/ui_smoke.py
 > `phase41_schedule_plan.py` 使用 Mock Supabase 和 Mock AI SSE，验证智能每日计划的预览、多任务/不连续时段/单任务拆分、批量确认、取消、已有时间块冲突和一次性写入；不调用真实 DeepSeek，不验证真实网络时延。
 
 > `phase42_plan_create.py` 使用 Mock Supabase 和 Mock AI SSE，验证 `plan.create` 的计划树预览、项目/阶段/任务/子任务编辑、一次性创建新项目、取消不写入，以及既有项目不受影响；不调用真实 DeepSeek。
+
+> `phase43_checkin_link.py` 使用 Mock Supabase，验证任务关联已有打卡、解除关联、创建并关联打卡、每日计划打卡入口、跨日期多时段展示、删除任务保留打卡，以及删除打卡自动清理任务关联；不调用真实 AI。
 
 > `phase36_ai_assistant.py` 的扩展用例验证 AI 助手二次进入优先展示缓存、后台刷新、清空会话后缓存不复活，以及 60 条历史仍完整加载。
 

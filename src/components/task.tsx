@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   Activity, BookOpen, CalendarDays, Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleHelp, Clock, Flag, Minus,
-  Link as LinkIcon, ListTodo, Pause, Pencil, Play, Plus, RefreshCw, Sparkles, Square, Tag, Target, Timer, Trash2, X,
+  Link as LinkIcon, ListTodo, Pause, Pencil, Play, Plus, RefreshCw, Repeat, Sparkles, Square, Tag, Target, Timer, Trash2, X,
 } from 'lucide-react'
-import type { ActiveTimer, FocusSession, Project, Stage, Status, Task, TimeEntry } from '../types'
+import type { ActiveTimer, CheckinTask, FocusSession, Project, Stage, Status, Task, TimeEntry } from '../types'
 import { fmt, priorityLabel, safeResourceHref, statusLabel, taskTimeError, uid } from '../lib/plan'
 import { countSubtasks, subtaskBoxState, taskBoxState } from '../lib/checklist'
 import { formatHours, manualActualHours, timedHours } from '../lib/actualHours'
@@ -22,8 +22,12 @@ export function TaskLine({p,s,t,today,onOpen,onDone,accentColor}:{p:Project;s:St
   </div>
 }
 
-export function TaskModal({task,tagOptions,dateBounds,manualActualHours: manualHours=0,onClose,onSubmit}:{task?:Task;tagOptions:string[];dateBounds?:{projectStart:string;projectEnd:string;stageStart:string;stageEnd:string};manualActualHours?:number;onClose:()=>void;onSubmit:(form:HTMLFormElement)=>void}) {
+export function TaskModal({task,tagOptions,dateBounds,manualActualHours: manualHours=0,checkinTasks=[],checkinLinks,allowCheckin=false,onClose,onSubmit}:{task?:Task;tagOptions:string[];dateBounds?:{projectStart:string;projectEnd:string;stageStart:string;stageEnd:string};manualActualHours?:number;checkinTasks?:CheckinTask[];checkinLinks?:ReadonlyMap<string,string>;allowCheckin?:boolean;onClose:()=>void;onSubmit:(form:HTMLFormElement)=>void}) {
   const [error,setError]=useState('')
+  const [checkinId,setCheckinId]=useState(task?.checkinId??'')
+  const [createCheckin,setCreateCheckin]=useState(false)
+  useEffect(()=>{setCheckinId(task?.checkinId??'');setCreateCheckin(false)},[task?.id])
+  const checkinMissing=Boolean(checkinId)&&!checkinTasks.some(item=>item.id===checkinId)
   const {formRef,confirmOpen,requestClose,discardAndClose,cancelDiscard}=useMobileFormGuard(onClose)
   const submit=(form:HTMLFormElement)=>{
     const fd=new FormData(form)
@@ -47,6 +51,19 @@ export function TaskModal({task,tagOptions,dateBounds,manualActualHours: manualH
     <div className="form-two"><label>预计耗时（小时）<input name="hours" type="number" min="0" step="0.5" defaultValue={task?.estimatedHours||2}/></label><label>手工实际耗时（小时）<input name="manualActualHours" type="number" min="0" step="0.25" defaultValue={manualHours}/></label></div>
     <div className="form-two"><label>计划开始<input name="plannedStart" type="datetime-local" defaultValue={task?.plannedStart}/></label><label>计划结束<input name="plannedEnd" type="datetime-local" defaultValue={task?.plannedEnd}/></label></div>
     <p className="form-hint">计划开始/结束用于“每日计划”的小时时间轴；必须同时填写，且结束时间晚于开始时间。手工实际耗时是未计时的补录时间，计时记录会额外累计。</p>
+    {allowCheckin&&<div className="form-field checkin-link-field">
+      <span className="form-field-label">关联打卡 <small>一个任务最多关联一个打卡</small></span>
+      <div className="checkin-link-row">
+        <Select name="checkinId" value={createCheckin?'__new__':checkinId} onChange={e=>{const value=e.target.value;if(value==='__new__'){setCheckinId('');setCreateCheckin(true)}else{setCheckinId(value);setCreateCheckin(false)}}}>
+          <option value="">不关联</option>
+          {checkinMissing&&<option value={checkinId}>关联打卡已删除</option>}
+          {checkinTasks.map(item=>{const linkedToOther=item.id!==task?.checkinId&&Boolean(checkinLinks?.has(item.id));return <option key={item.id} value={item.id} disabled={linkedToOther}>{item.title}{linkedToOther?`（已关联任务：${checkinLinks?.get(item.id)}）`:''}</option>})}
+          <option value="__new__">创建并关联新打卡</option>
+        </Select>
+        {!createCheckin&&<button type="button" className="secondary-btn small" onClick={()=>{setCheckinId('');setCreateCheckin(true)}}>创建并关联打卡</button>}
+      </div>
+      {createCheckin?<p className="form-hint">保存任务时将使用任务标题创建打卡「{task?.title||'当前任务标题'}」，默认长期有效；选择“不关联”可取消。</p>:<p className="form-hint">删除打卡会解除关联，但不会删除任务；打卡记录不会改变任务完成状态。</p>}
+    </div>}
     <div className="form-two"><label>重要程度<Select name="importance" defaultValue={task?.importance??''}><option value="">未设置（按优先级与截止日期）</option><option value="high">重要</option><option value="low">不重要</option></Select></label><label>紧急程度<Select name="urgency" defaultValue={task?.urgency??''}><option value="">未设置（按优先级与截止日期）</option><option value="high">紧急</option><option value="low">不紧急</option></Select></label></div>
     <p className="form-hint">未显式设置时：中/高优先级视为重要；高优先级或 3 天内到期视为紧急。</p>
     <div className="form-field"><span className="form-field-label">标签 <small>可搜索已有标签，也可直接创建</small></span><TagEditor initial={task?.tags??[]} options={tagOptions}/></div>
@@ -96,7 +113,7 @@ function SubtaskTree({nodes,depth,onToggle,onEdit,onDelete,onMove,onAdd}:{nodes:
   </div>})}</>
 }
 
-export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,onAddNote,onAddSubtask,onDeleteSubtask,onEditSubtask,onMoveSubtask,onDeleteNote,onEditNote,onEdit,onDelete,activeTimer,timerSeconds,timeEntries,focusSessions,onTimerStart,onTimerPause,onTimerResume,onTimerFinish,onFocusStart,onDeleteTimeEntry,onDeleteFocusSession}:{project:Project;stage:Stage;task:Task;onClose:()=>void;onToggleSubtask:(id:string,done:boolean)=>void;onStatus:(s:Status)=>void;onAddNote:(content:string)=>void;onAddSubtask:(title:string,parentId?:string)=>void;onDeleteSubtask:(id:string)=>void;onEditSubtask:(id:string,title:string)=>void;onMoveSubtask:(id:string,direction:-1|1)=>void;onDeleteNote:(id:string)=>void;onEditNote:(id:string,date:string,content:string)=>void;onEdit:()=>void;onDelete:()=>void;activeTimer:ActiveTimer|null;timerSeconds:number;timeEntries:TimeEntry[];focusSessions:FocusSession[];onTimerStart:()=>void;onTimerPause:()=>void;onTimerResume:()=>void;onTimerFinish:()=>void;onFocusStart:()=>void;onDeleteTimeEntry:(entry:TimeEntry)=>void;onDeleteFocusSession:(session:FocusSession)=>void}) {
+export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,onAddNote,onAddSubtask,onDeleteSubtask,onEditSubtask,onMoveSubtask,onDeleteNote,onEditNote,onEdit,onDelete,activeTimer,timerSeconds,timeEntries,focusSessions,onTimerStart,onTimerPause,onTimerResume,onTimerFinish,onFocusStart,onDeleteTimeEntry,onDeleteFocusSession,checkinTask,checkinTodayCount,checkinActive,onCheckIn}:{project:Project;stage:Stage;task:Task;onClose:()=>void;onToggleSubtask:(id:string,done:boolean)=>void;onStatus:(s:Status)=>void;onAddNote:(content:string)=>void;onAddSubtask:(title:string,parentId?:string)=>void;onDeleteSubtask:(id:string)=>void;onEditSubtask:(id:string,title:string)=>void;onMoveSubtask:(id:string,direction:-1|1)=>void;onDeleteNote:(id:string)=>void;onEditNote:(id:string,date:string,content:string)=>void;onEdit:()=>void;onDelete:()=>void;activeTimer:ActiveTimer|null;timerSeconds:number;timeEntries:TimeEntry[];focusSessions:FocusSession[];onTimerStart:()=>void;onTimerPause:()=>void;onTimerResume:()=>void;onTimerFinish:()=>void;onFocusStart:()=>void;onDeleteTimeEntry:(entry:TimeEntry)=>void;onDeleteFocusSession:(session:FocusSession)=>void;checkinTask?:CheckinTask|null;checkinTodayCount?:number;checkinActive?:boolean;onCheckIn?:(task:CheckinTask)=>void}) {
   const counts=countSubtasks(task.subtasks)
   const completed=counts.done
   const subtaskPercent=counts.total?Math.round(completed/counts.total*100):task.status==='done'?100:0
@@ -147,6 +164,13 @@ export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,
           {task.tags?.map(tag=><span className="task-tag" key={tag}><Tag size={11}/>{tag}</span>)}
         </div>
         <div className="drawer-progress"><div><b>执行进度</b><span>{completed}/{counts.total} 项子任务 · {subtaskPercent}%</span></div><Progress value={subtaskPercent}/></div>
+        {task.checkinId&&<section className="detail-section task-checkin-section">
+          <div className="detail-heading"><h3><Repeat size={17}/> 关联打卡</h3><span>{checkinTask?`今日 ${checkinTodayCount??0} 次`:'关联已失效'}</span></div>
+          {checkinTask?<div className="task-checkin-row">
+            <div><b>{checkinTask.title}</b><small>{checkinActive?'今天可打卡':'今天不在该打卡的有效日期范围'}</small></div>
+            <button type="button" className="primary-btn small" disabled={!checkinActive} onClick={()=>onCheckIn?.(checkinTask)}><Check size={13}/> 打卡 +1</button>
+          </div>:<p className="muted-paragraph">关联的打卡已删除；编辑任务可解除关联或重新选择。</p>}
+        </section>}
         <section className="detail-section timer-section"><div className="detail-heading"><h3><Timer size={17}/> 任务计时</h3><span>{taskEntries.length} 条记录</span></div>{timerIsThis&&activeTimer?<div className="task-timer-active"><div><b>{formatDuration(timerSeconds)}</b><small>{activeTimer.runningSince?'正在计时':'已暂停'}</small></div><div className="timer-actions">{activeTimer.runningSince?<button className="secondary-btn small" onClick={onTimerPause}><Pause size={13}/> 暂停</button>:<button className="primary-btn small" onClick={onTimerResume}><Play size={13}/> 继续</button>}<button className="danger-btn small" onClick={onTimerFinish}><Square size={12}/> 结束</button></div></div>:<div className="task-timer-idle"><button className="secondary-btn small" onClick={onTimerStart}><Timer size={14}/> 开始计时</button><button className="secondary-btn small" onClick={onFocusStart}><Sparkles size={14}/> 开始专注</button></div>}{taskEntries.slice(0,5).map(entry=><div className="timer-history-row" key={entry.id}><span>{fmt(entry.endedAt.slice(0,10))}</span><b>{formatDuration(entry.seconds)}</b><small>{new Date(entry.startedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})} – {new Date(entry.endedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}</small><button type="button" className="icon-btn tiny danger-icon" onClick={()=>onDeleteTimeEntry(entry)} aria-label="删除这条计时记录"><Trash2 size={12}/></button></div>)}</section>
 
         {taskFocusSessions.length>0&&<section className="detail-section task-focus-section" data-task-focus>
