@@ -3087,3 +3087,42 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
 @media (max-width: 767px) {
   .review-history-head + .review-history-list { margin-top: 12px; }
 }
+
+/* AI plan.create preview */
+.ai-plan-preview { gap: 14px; }
+.ai-plan-project { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.ai-plan-project label { display: grid; gap: 4px; color: var(--muted); font-size: 8.5px; font-weight: 700; }
+.ai-plan-project input,
+.ai-plan-stage-head input,
+.ai-plan-task input,
+.ai-plan-task select,
+.ai-plan-subtask input {
+  width: 100%; min-width: 0; border: 1px solid #e2e4ef; border-radius: 6px;
+  background: #fff; color: #4d5268; padding: 6px 7px; font-size: 10px; outline: none;
+}
+.ai-plan-project input:focus,
+.ai-plan-stage-head input:focus,
+.ai-plan-task input:focus,
+.ai-plan-task select:focus,
+.ai-plan-subtask input:focus { border-color: #aeb2eb; box-shadow: 0 0 0 3px #6d75df12; }
+.ai-plan-tree { display: grid; gap: 10px; }
+.ai-plan-stage { display: grid; gap: 8px; border: 1px solid #eceef4; border-radius: 10px; padding: 10px; background: #fcfcff; }
+.ai-plan-stage-head { display: flex; align-items: center; gap: 8px; }
+.ai-plan-index { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #eef0ff; color: #5f67ca; font-size: 9px; font-weight: 700; }
+.ai-plan-stage-head input { flex: 1; font-weight: 700; }
+.ai-plan-stage-head small { flex: none; display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 8.5px; }
+.ai-plan-task { display: grid; gap: 6px; border-top: 1px dashed #e8eaf3; padding-top: 8px; }
+.ai-plan-task-row { display: grid; grid-template-columns: minmax(0, 2fr) 122px 96px 76px; gap: 6px; }
+.ai-plan-hours { display: flex; align-items: center; gap: 4px; }
+.ai-plan-hours span { flex: none; color: var(--muted); font-size: 9px; }
+.ai-plan-task-subtasks { display: grid; gap: 5px; padding-left: 10px; border-left: 2px solid #eef0ff; }
+.ai-plan-subtask-label { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 8.5px; font-weight: 700; }
+.ai-plan-subtasks { display: grid; gap: 5px; }
+.ai-plan-subtask { display: grid; gap: 5px; }
+.ai-plan-subtask .ai-plan-subtasks { margin-left: 14px; padding-left: 8px; border-left: 1px solid #eceef4; }
+@media (max-width: 767px) {
+  .ai-plan-project { grid-template-columns: minmax(0, 1fr); }
+  .ai-plan-task-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ai-plan-task-row > input:first-child { grid-column: 1 / -1; }
+  .ai-plan-stage-head small { display: none; }
+}

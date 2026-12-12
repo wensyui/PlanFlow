@@ -26,9 +26,10 @@ import {
   validateProjectFields,
   type ProjectFields,
 } from '../projectWrites'
-import type { AiActionProposal, AiActionType, AiScheduleWindow } from './protocol'
+import type { AiActionProposal, AiActionType, AiPlanFields, AiScheduleWindow } from './protocol'
 import { resolveAiAction } from './targets'
 import { buildSchedulePlan, type ScheduleBlockView } from '../../schedulePlan'
+import { buildPlanProject, collectProjectIds, summarizeAiPlan, validateAiPlan, type AiPlanSummary } from '../planBuilder'
 import { AI_WRITE_OPERATION_TTL_MS } from '../writeProtocol'
 
 export type AiActionCandidateStatus = 'preview' | 'applying' | 'applied' | 'failed' | 'cancelled' | 'expired'
@@ -61,6 +62,18 @@ export interface ScheduleActionCandidate {
   requiresSecondConfirm: boolean
 }
 
+export interface PlanActionCandidate {
+  kind: 'plan'
+  operationId: string
+  type: 'plan.create'
+  plan: AiPlanFields
+  summary: AiPlanSummary
+  expectedDocumentFingerprint: string
+  createdAt: string
+  expiresAt: string
+  requiresSecondConfirm: boolean
+}
+
 export interface ProjectActionCandidate {
   kind: 'project'
   operationId: string
@@ -81,6 +94,7 @@ export type AiActionCandidate =
   | { kind: 'checkin_task'; candidate: CheckinActionCandidate }
   | { kind: 'project'; candidate: ProjectActionCandidate }
   | { kind: 'schedule'; candidate: ScheduleActionCandidate }
+  | { kind: 'plan'; candidate: PlanActionCandidate }
 
 export interface BuildActionOptions {
   permissions: ReadonlySet<'plan:write'>
@@ -98,6 +112,8 @@ export interface ExecuteActionOptions {
   newTaskId?: string
   newProjectId?: string
   newStageId?: string
+  /** Client-side ID source for plan.create; every generated ID is checked for collisions. */
+  idFactory?: () => string
 }
 
 function fail(error: string, code: AiWriteErrorCode = 'invalid_proposal'): { ok: false; code: AiWriteErrorCode; error: string } {
@@ -190,6 +206,40 @@ export function buildAiActionCandidate(
   options: BuildActionOptions,
 ): AiWriteResult<AiActionCandidate> {
   if (!options.permissions?.has('plan:write')) return fail('缺少 plan:write 权限')
+  if (actionInput.type === 'plan.create') {
+    const changes = actionInput.changes
+    if (!changes.title || !changes.startDate || !changes.stages) {
+      return fail('计划参数不完整')
+    }
+    const plan: AiPlanFields = {
+      title: changes.title,
+      startDate: changes.startDate,
+      endDate: changes.endDate ?? '',
+      stages: changes.stages,
+    }
+    const issue = validateAiPlan(plan)
+    if (issue) return fail(issue)
+    const now = parsedNow(options.now)
+    const operationId = options.operationId?.trim()
+      || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `op-${Date.now().toString(36)}`)
+    return {
+      ok: true,
+      value: {
+        kind: 'plan',
+        candidate: {
+          kind: 'plan',
+          operationId,
+          type: 'plan.create',
+          plan,
+          summary: summarizeAiPlan(plan),
+          expectedDocumentFingerprint: fingerprintProjects(projects),
+          createdAt: now,
+          expiresAt: new Date(Date.parse(now) + ttlOf(options.ttlMs)).toISOString(),
+          requiresSecondConfirm: false,
+        },
+      },
+    }
+  }
   if (actionInput.type === 'schedule.plan') {
     const changes = actionInput.changes
     if (!changes.date || !changes.windows || !changes.blocks) {
@@ -355,6 +405,7 @@ export interface AiActionEditFields {
   dueDate?: string
   priority?: string
   status?: string
+  plan?: AiPlanFields
 }
 
 function candidateOperationId(candidate: AiActionCandidate): string {
@@ -364,6 +415,7 @@ function candidateOperationId(candidate: AiActionCandidate): string {
 /** Current values shown by the editable candidate card. */
 export function aiActionCandidateFields(candidate: AiActionCandidate): AiActionEditFields {
   if (candidate.kind === 'schedule') return {}
+  if (candidate.kind === 'plan') return { plan: candidate.candidate.plan }
   if (candidate.kind === 'task') {
     const after = candidate.candidate.after
     return after ? {
@@ -398,13 +450,14 @@ export function aiActionCandidateFields(candidate: AiActionCandidate): AiActionE
 
 function actionTypeOf(candidate: AiActionCandidate): AiActionType {
   if (candidate.kind === 'schedule') return 'schedule.plan'
+  if (candidate.kind === 'plan') return 'plan.create'
   if (candidate.kind === 'checkin_task' || candidate.kind === 'project') return candidate.candidate.type
   const type = candidate.candidate.type
   return type === 'create_task' ? 'task.create' : type === 'update_task' ? 'task.update' : 'task.delete'
 }
 
 function actionTargetOf(candidate: AiActionCandidate): AiActionProposal['target'] {
-  if (candidate.kind === 'schedule') return {}
+  if (candidate.kind === 'schedule' || candidate.kind === 'plan') return {}
   if (candidate.kind === 'task') {
     const target = candidate.candidate.target
     return {
@@ -428,6 +481,17 @@ function editChanges(
   fields: AiActionEditFields,
 ): AiActionProposal['changes'] {
   if (type.endsWith('.delete')) return {}
+  if (type === 'plan.create') {
+    const plan = fields.plan
+    return plan
+      ? {
+          title: plan.title,
+          startDate: plan.startDate,
+          endDate: plan.endDate,
+          stages: plan.stages,
+        }
+      : {}
+  }
   const changes: AiActionProposal['changes'] = {}
   if (fields.title !== undefined) changes.title = fields.title
   if (type.startsWith('checkin_task.') || type.startsWith('project.')) {
@@ -497,6 +561,21 @@ export function executeAiActionCandidate(
   if (isAiWriteFailure(validation)) return validation
   const now = parsedNow(options.now)
   const today = parsedToday(options.today)
+
+  if (candidate.kind === 'plan') {
+    const data = candidate.candidate
+    let built: ReturnType<typeof buildPlanProject>
+    try {
+      built = buildPlanProject(data.plan, {
+        existingIds: collectProjectIds(projects),
+        ...(options.idFactory ? { idFactory: options.idFactory } : {}),
+      })
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : '计划生成失败')
+    }
+    if (built.ok === false) return fail(built.error)
+    return { ok: true, value: { projects: [built.project, ...projects], resultId: built.project.id } }
+  }
 
   if (candidate.kind === 'schedule') {
     const data = candidate.candidate

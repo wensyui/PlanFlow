@@ -4,6 +4,10 @@ export {
   type AiActionChanges,
   type AiScheduleBlock,
   type AiScheduleWindow,
+  type AiPlanFields,
+  type AiPlanStageInput,
+  type AiPlanSubtaskInput,
+  type AiPlanTaskInput,
   type AiActionProposal,
   type AiActionTarget,
   type AiActionType,
@@ -20,5 +24,6 @@ export {
   type CheckinActionCandidate,
   type ProjectActionCandidate,
   type ScheduleActionCandidate,
+  type PlanActionCandidate,
 } from './candidate'
 export { AiActionSession, type AiActionConfirmOptions, type AiActionConfirmed } from './session'

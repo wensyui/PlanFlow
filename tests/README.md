@@ -46,7 +46,7 @@ node tests/ai-features.test.mjs
 node tests/ai-intent.test.mjs
 ```
 
-覆盖 `chat` / `query` / `operation` 确定性路由，包括今天任务、项目进度、打卡查询、创建任务、修改截止日期、删除打卡、解释型问题和普通聊天。基线 **15/15 场景通过**（2026-12-10）。
+覆盖 `chat` / `query` / `operation` 确定性路由，包括今天任务、项目进度、打卡查询、创建任务、修改截止日期、删除打卡、智能任务拆解、解释型问题和普通聊天。基线 **29/29 场景通过**（2026-12-11）。
 
 ## AI 命令层测试
 
@@ -79,7 +79,7 @@ node tests/ai-write-operations.test.mjs
 node tests/ai-actions.test.mjs
 ```
 
-覆盖 `plan:write` 显式权限、创建/修改/删除候选与 before/after、operationId 客户端生成、字段越权、目标锁定、全文档/任务指纹 stale、10 分钟过期、重复执行、apply 失败不误标成功、删除清理（活动计时/番茄钟、专注关联、历史标签）和深冻结只读。基线 **15/15 通过**（2026-12-09）；不调用 updateProjects、不访问网络。`ai-actions.test.mjs` **7/7** 覆盖任务/项目/常驻打卡候选、`12/15` 按可信年份归一化、打卡创建不补日期、删除打卡一次更新清理任务/全部记录/汇总/tombstone、项目 create/update、候选字段手动编辑后重新校验、stale 与 operationId 防重（2026-12-10）。
+覆盖 `plan:write` 显式权限、创建/修改/删除候选与 before/after、operationId 客户端生成、字段越权、目标锁定、全文档/任务指纹 stale、10 分钟过期、重复执行、apply 失败不误标成功、删除清理（活动计时/番茄钟、专注关联、历史标签）和深冻结只读。基线 **15/15 通过**（2026-12-09）；不调用 updateProjects、不访问网络。`ai-actions.test.mjs` **20/20** 覆盖任务/项目/常驻打卡候选、`12/15` 按可信年份归一化、打卡创建不补日期、删除打卡一次更新清理任务/全部记录/汇总/tombstone、项目 create/update、`plan.create` 计划树字段/日期/数量/深度校验、客户端唯一 ID、整批失败不写入、候选字段手动编辑后重新校验、stale 与 operationId 防重（2026-12-11）。
 
 ## 服务端 Mock 测试
 
@@ -163,6 +163,7 @@ python tests/e2e/phase37_p1_4_mobile.py
 python tests/e2e/phase38_p1_4_1_mobile.py
 python tests/e2e/phase39_p1_4_2_fixes.py
 python tests/e2e/phase41_schedule_plan.py
+python tests/e2e/phase42_plan_create.py
 python tests/e2e/ui_smoke.py
 ```
 
@@ -179,6 +180,8 @@ python tests/e2e/ui_smoke.py
 > `phase37_p1_4_mobile.py` 覆盖 P1-4 移动端交互：日历触摸拖拽改期、看板长按跨列改状态与同阶段排序、单 sentinel 返回层级（弹窗/嵌套 Select/抽屉）、未保存表单确认、输入框优先失焦、AI 输入页返回，以及桌面 HTML5 拖拽和 Esc 不变。桌面端功能路径不应因该套件产生改动；Android/iOS 真机仍需单独验收。
 
 > `phase41_schedule_plan.py` 使用 Mock Supabase 和 Mock AI SSE，验证智能每日计划的预览、多任务/不连续时段/单任务拆分、批量确认、取消、已有时间块冲突和一次性写入；不调用真实 DeepSeek，不验证真实网络时延。
+
+> `phase42_plan_create.py` 使用 Mock Supabase 和 Mock AI SSE，验证 `plan.create` 的计划树预览、项目/阶段/任务/子任务编辑、一次性创建新项目、取消不写入，以及既有项目不受影响；不调用真实 DeepSeek。
 
 > `phase36_ai_assistant.py` 的扩展用例验证 AI 助手二次进入优先展示缓存、后台刷新、清空会话后缓存不复活，以及 60 条历史仍完整加载。
 

@@ -2591,6 +2591,7 @@ function App() {
       newTaskId: uid(),
       newProjectId: uid(),
       newStageId: uid(),
+      idFactory: uid,
       apply: next => {
         updateProjects(() => next)
         return { cloud: supabase && userRef.current.id ? 'pending' : 'local' }

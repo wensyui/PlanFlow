@@ -10,6 +10,7 @@ export const AI_ACTION_TYPES = [
   'checkin_task.delete',
   'project.create',
   'project.update',
+  'plan.create',
   'schedule.plan',
 ] as const
 
@@ -30,6 +31,40 @@ export interface AiScheduleWindow {
   start: string
   end: string
 }
+
+export interface AiPlanSubtaskInput {
+  title: string
+  subtasks?: AiPlanSubtaskInput[]
+}
+
+export interface AiPlanTaskInput {
+  title: string
+  dueDate?: string
+  priority?: Priority
+  estimatedHours?: number
+  subtasks?: AiPlanSubtaskInput[]
+}
+
+export interface AiPlanStageInput {
+  title: string
+  tasks: AiPlanTaskInput[]
+}
+
+/** Normalized plan.create input; dates are always YYYY-MM-DD or empty. */
+export interface AiPlanFields {
+  title: string
+  startDate: string
+  endDate: string
+  stages: AiPlanStageInput[]
+}
+
+export const AI_PLAN_MAX_STAGES = 8
+export const AI_PLAN_MAX_TASKS = 60
+export const AI_PLAN_MAX_TASKS_PER_STAGE = 30
+export const AI_PLAN_MAX_SUBTASKS = 120
+export const AI_PLAN_MAX_SUBTASK_DEPTH = 3
+export const AI_PLAN_MAX_SUBTASK_CHILDREN = 20
+export const AI_PLAN_MAX_HOURS = 1_000
 
 export interface AiScheduleBlock {
   projectId: string
@@ -54,6 +89,7 @@ export interface AiActionChanges {
   availableStart?: string
   availableEnd?: string
   blocks?: AiScheduleBlock[]
+  stages?: AiPlanStageInput[]
 }
 
 export interface AiActionProposal {
@@ -196,6 +232,131 @@ function readScheduleChanges(value: unknown): AiActionChanges {
   return { date, windows, blocks }
 }
 
+interface PlanCounters {
+  tasks: number
+  subtasks: number
+}
+
+function readPlanSubtask(
+  value: unknown,
+  depth: number,
+  counters: PlanCounters,
+): AiPlanSubtaskInput {
+  if (depth > AI_PLAN_MAX_SUBTASK_DEPTH) {
+    throw new Error(`子任务最多 ${AI_PLAN_MAX_SUBTASK_DEPTH} 层`)
+  }
+  if (!isPlainObject(value)) throw new Error('子任务格式无效')
+  for (const key of Object.keys(value)) {
+    if (!['title', 'subtasks'].includes(key)) throw new Error(`子任务包含不允许的字段：${key.slice(0, 30)}`)
+  }
+  const title = readText(value, 'title')
+  if (!title) throw new Error('子任务标题不能为空')
+  counters.subtasks += 1
+  if (counters.subtasks > AI_PLAN_MAX_SUBTASKS) {
+    throw new Error(`一次最多创建 ${AI_PLAN_MAX_SUBTASKS} 个子任务`)
+  }
+  const subtasks: AiPlanSubtaskInput[] = []
+  if (value.subtasks !== undefined) {
+    if (!Array.isArray(value.subtasks)) throw new Error('子任务列表格式无效')
+    if (value.subtasks.length > AI_PLAN_MAX_SUBTASK_CHILDREN) {
+      throw new Error(`每个子任务最多包含 ${AI_PLAN_MAX_SUBTASK_CHILDREN} 个下级子任务`)
+    }
+    for (const raw of value.subtasks) subtasks.push(readPlanSubtask(raw, depth + 1, counters))
+  }
+  return { title, ...(subtasks.length ? { subtasks } : {}) }
+}
+
+function readPlanTask(value: unknown, counters: PlanCounters, today: string): AiPlanTaskInput {
+  if (!isPlainObject(value)) throw new Error('任务格式无效')
+  for (const key of Object.keys(value)) {
+    if (!['title', 'dueDate', 'priority', 'estimatedHours', 'subtasks'].includes(key)) {
+      throw new Error(`计划任务包含不允许的字段：${key.slice(0, 30)}`)
+    }
+  }
+  const title = readText(value, 'title')
+  if (!title) throw new Error('任务标题不能为空')
+  const dueDate = value.dueDate !== undefined ? (normalizeDate(value.dueDate, today) ?? '') : ''
+  const priorityRaw = readText(value, 'priority', 10)
+  if (priorityRaw !== undefined && !PRIORITIES.includes(priorityRaw as Priority)) throw new Error('优先级无效')
+  let estimatedHours: number | undefined
+  if (value.estimatedHours !== undefined && value.estimatedHours !== null) {
+    if (typeof value.estimatedHours !== 'number' || !Number.isFinite(value.estimatedHours)) {
+      throw new Error('预计耗时必须是数字')
+    }
+    if (value.estimatedHours < 0 || value.estimatedHours > AI_PLAN_MAX_HOURS) {
+      throw new Error(`预计耗时必须在 0-${AI_PLAN_MAX_HOURS} 小时之间`)
+    }
+    estimatedHours = value.estimatedHours
+  }
+  const subtasks: AiPlanSubtaskInput[] = []
+  if (value.subtasks !== undefined) {
+    if (!Array.isArray(value.subtasks)) throw new Error('子任务列表格式无效')
+    if (value.subtasks.length > AI_PLAN_MAX_SUBTASK_CHILDREN) {
+      throw new Error(`每个任务最多包含 ${AI_PLAN_MAX_SUBTASK_CHILDREN} 个一级子任务`)
+    }
+    for (const raw of value.subtasks) subtasks.push(readPlanSubtask(raw, 1, counters))
+  }
+  return {
+    title,
+    ...(dueDate ? { dueDate } : {}),
+    ...(priorityRaw ? { priority: priorityRaw as Priority } : {}),
+    ...(estimatedHours !== undefined ? { estimatedHours } : {}),
+    ...(subtasks.length ? { subtasks } : {}),
+  }
+}
+
+function readPlanChanges(value: unknown, today: string): AiActionChanges {
+  if (!isPlainObject(value)) throw new Error('changes 必须是对象')
+  for (const key of Object.keys(value)) {
+    if (!['title', 'startDate', 'endDate', 'stages'].includes(key)) {
+      throw new Error(`changes 包含不允许的字段：${key.slice(0, 30)}`)
+    }
+  }
+  const title = readText(value, 'title')
+  if (!title) throw new Error('项目标题不能为空')
+  const startDate = normalizeDate(value.startDate, today)
+  if (!startDate) throw new Error('项目开始日期不能为空')
+  const endDate = value.endDate !== undefined ? (normalizeDate(value.endDate, today) ?? '') : ''
+  if (endDate && endDate < startDate) throw new Error('项目结束日期不能早于开始日期')
+  if (!Array.isArray(value.stages) || value.stages.length === 0) {
+    throw new Error('计划至少需要一个阶段')
+  }
+  if (value.stages.length > AI_PLAN_MAX_STAGES) {
+    throw new Error(`一次最多创建 ${AI_PLAN_MAX_STAGES} 个阶段`)
+  }
+  const counters: PlanCounters = { tasks: 0, subtasks: 0 }
+  const stages: AiPlanStageInput[] = []
+  for (const rawStage of value.stages) {
+    if (!isPlainObject(rawStage)) throw new Error('阶段格式无效')
+    for (const key of Object.keys(rawStage)) {
+      if (!['title', 'tasks'].includes(key)) throw new Error(`阶段包含不允许的字段：${key.slice(0, 30)}`)
+    }
+    const stageTitle = readText(rawStage, 'title')
+    if (!stageTitle) throw new Error('阶段标题不能为空')
+    if (!Array.isArray(rawStage.tasks) || rawStage.tasks.length === 0) {
+      throw new Error(`阶段「${stageTitle}」至少需要一个任务`)
+    }
+    if (rawStage.tasks.length > AI_PLAN_MAX_TASKS_PER_STAGE) {
+      throw new Error(`每个阶段最多 ${AI_PLAN_MAX_TASKS_PER_STAGE} 个任务`)
+    }
+    counters.tasks += rawStage.tasks.length
+    if (counters.tasks > AI_PLAN_MAX_TASKS) {
+      throw new Error(`一次最多创建 ${AI_PLAN_MAX_TASKS} 个任务`)
+    }
+    const tasks: AiPlanTaskInput[] = []
+    for (const rawTask of rawStage.tasks) {
+      const task = readPlanTask(rawTask, counters, today)
+      if (task.dueDate) {
+        if (task.dueDate < startDate) throw new Error(`任务「${task.title}」的截止日期不能早于项目开始日期`)
+        if (endDate && task.dueDate > endDate) throw new Error(`任务「${task.title}」的截止日期不能晚于项目结束日期`)
+      }
+      tasks.push(task)
+    }
+    stages.push({ title: stageTitle, tasks })
+  }
+  return { title, startDate, endDate, stages }
+}
+
 function readChanges(
   value: unknown,
   type: AiActionType,
@@ -268,6 +429,7 @@ export function parseAiActionProposal(
       'checkin_task.delete': ['checkinTaskId', 'checkinTaskTitle'],
       'project.create': [],
       'project.update': ['projectId', 'projectTitle'],
+      'plan.create': [],
       'schedule.plan': [],
     }
     const changeAllowed: Record<AiActionType, readonly string[]> = {
@@ -279,6 +441,7 @@ export function parseAiActionProposal(
       'checkin_task.delete': [],
       'project.create': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
       'project.update': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
+      'plan.create': ['title', 'startDate', 'endDate', 'stages'],
       'schedule.plan': ['date', 'windows', 'availableStart', 'availableEnd', 'blocks'],
     }
     const target = readTarget(value.target, targetAllowed[type])
@@ -294,6 +457,10 @@ export function parseAiActionProposal(
     }
     if (type === 'schedule.plan') {
       const changes = readScheduleChanges(value.changes ?? {})
+      return { ok: true, value: { type, target, changes } }
+    }
+    if (type === 'plan.create') {
+      const changes = readPlanChanges(value.changes ?? {}, today)
       return { ok: true, value: { type, target, changes } }
     }
     const changes = readChanges(value.changes ?? {}, type, today)

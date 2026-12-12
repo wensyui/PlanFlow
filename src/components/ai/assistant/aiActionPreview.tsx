@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, Trash2 } from 'lucide-react'
 import type { AiActionCandidate, AiActionEditFields } from '../../../lib/ai/actions'
 
-type FlatActionCandidate = Exclude<AiActionCandidate, { kind: 'schedule' }>
+type FlatActionCandidate = Exclude<AiActionCandidate, { kind: 'schedule' | 'plan' }>
 
 export type AiActionPreviewStatus = 'preview' | 'applying' | 'applied' | 'failed' | 'cancelled' | 'expired'
 
@@ -209,7 +209,8 @@ export function AiActionPreview({
       </div>
       {view.fields.map(field => {
         const before = view.before ? displayValue(field, view.before[field]) : '—'
-        const current = draft[field as keyof AiActionEditFields] ?? ''
+        const rawCurrent = draft[field as keyof AiActionEditFields]
+        const current = typeof rawCurrent === 'string' ? rawCurrent : ''
         const after = view.after
           ? (editable ? current : displayValue(field, view.after[field]))
           : '—（删除）'

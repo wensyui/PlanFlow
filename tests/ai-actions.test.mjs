@@ -25,6 +25,7 @@ try {
     path.join(root, 'src', 'lib', 'ai', 'writeProtocol.ts'),
     path.join(root, 'src', 'lib', 'ai', 'writeOperations.ts'),
     path.join(root, 'src', 'lib', 'ai', 'writeSession.ts'),
+    path.join(root, 'src', 'lib', 'ai', 'planBuilder.ts'),
     path.join(root, 'src', 'lib', 'ai', 'actions', 'protocol.ts'),
     path.join(root, 'src', 'lib', 'ai', 'actions', 'targets.ts'),
     path.join(root, 'src', 'lib', 'ai', 'checkinWrites.ts'),
@@ -47,6 +48,7 @@ try {
   const { AiActionSession } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'session.js'))
   const { getPlanMeta, upsertPlanMeta, defaultPlanMeta } = require(path.join(outDir, 'src', 'lib', 'meta.js'))
   const { findScheduleConflict } = require(path.join(outDir, 'src', 'lib', 'schedulePlan.js'))
+  const { buildPlanProject } = require(path.join(outDir, 'src', 'lib', 'ai', 'planBuilder.js'))
 
   const NOW = '2026-12-09T10:00:00.000Z'
   const TODAY = '2026-12-09'
@@ -426,6 +428,249 @@ try {
     assert.equal(first.ok, true)
     const duplicate = session.confirm(built.value, projects, options({
       operationId: 'schedule-op-1',
+      apply: () => { applies += 1 },
+    }))
+    assert.equal(duplicate.ok, false)
+    assert.equal(duplicate.code, 'duplicate')
+    assert.equal(applies, 1)
+  })
+
+  function planChanges(overrides = {}) {
+    return {
+      title: '考研复习计划',
+      startDate: '2026-12-15',
+      endDate: '2027-03-01',
+      stages: [
+        {
+          title: '基础阶段',
+          tasks: [
+            {
+              title: '数学基础', dueDate: '2026-12-31', priority: 'high', estimatedHours: 20,
+              subtasks: [{ title: '高数', subtasks: [{ title: '极限', subtasks: [{ title: '极限习题' }] }] }],
+            },
+            { title: '英语单词', dueDate: '2026-12-30', priority: 'medium', estimatedHours: 10 },
+          ],
+        },
+        {
+          title: '强化阶段',
+          tasks: [{ title: '真题训练', dueDate: '2027-02-20', priority: 'high', estimatedHours: 30, subtasks: [{ title: '数学真题' }] }],
+        },
+      ],
+      ...overrides,
+    }
+  }
+
+  function planAction(overrides = {}) {
+    return parseAiActionProposal({
+      type: 'plan.create',
+      target: {},
+      changes: planChanges(overrides),
+    }, { today: TODAY })
+  }
+
+  function planIds() {
+    let next = 0
+    return () => `plan-id-${++next}`
+  }
+
+  function allPlanIds(project) {
+    const ids = [project.id]
+    const walk = nodes => nodes.forEach(node => { ids.push(node.id); walk(node.children ?? []) })
+    for (const stage of project.stages) {
+      ids.push(stage.id)
+      for (const task of stage.tasks) { ids.push(task.id); walk(task.subtasks) }
+    }
+    return ids
+  }
+
+  test('plan.create protocol validates tree shape, dates and quantity limits', () => {
+    const valid = planAction()
+    assert.equal(valid.ok, true)
+    assert.equal(valid.value.changes.stages.length, 2)
+    assert.equal(valid.value.changes.stages[0].tasks[0].subtasks[0].subtasks[0].subtasks[0].title, '极限习题')
+
+    const cases = [
+      ['unknown top field', { title: '计划', stages: planChanges().stages, startDate: '2026-12-15', endDate: '2027-03-01', owner: 'x' }],
+      ['missing title', { startDate: '2026-12-15', endDate: '2027-03-01', stages: planChanges().stages }],
+      ['missing start', { title: '计划', endDate: '2027-03-01', stages: planChanges().stages }],
+      ['reversed dates', { title: '计划', startDate: '2027-03-01', endDate: '2026-12-15', stages: planChanges().stages }],
+      ['no stages', { title: '计划', startDate: '2026-12-15', endDate: '2027-03-01', stages: [] }],
+      ['nine stages', {
+        title: '计划', startDate: '2026-12-15', endDate: '2027-03-01',
+        stages: Array.from({ length: 9 }, (_, index) => ({ title: `阶段${index}`, tasks: [{ title: '任务' }] })),
+      }],
+      ['thirty-one tasks', {
+        title: '计划', startDate: '2026-12-15', endDate: '2027-03-01',
+        stages: [{ title: '阶段', tasks: Array.from({ length: 31 }, (_, index) => ({ title: `任务${index}` })) }],
+      }],
+      ['sixty-one tasks', {
+        title: '计划', startDate: '2026-12-15', endDate: '2027-03-01',
+        stages: Array.from({ length: 3 }, (_, index) => ({
+          title: `阶段${index}`, tasks: Array.from({ length: 21 }, (_, taskIndex) => ({ title: `任务${taskIndex}` })),
+        })),
+      }],
+      ['four subtask levels', {
+        title: '计划', startDate: '2026-12-15', endDate: '2027-03-01',
+        stages: [{ title: '阶段', tasks: [{ title: '任务', subtasks: [{ title: '一级', subtasks: [{ title: '二级', subtasks: [{ title: '三级', subtasks: [{ title: '四级' }] }] }] }] }] }],
+      }],
+      ['too many subtasks', {
+        title: '计划', startDate: '2026-12-15', endDate: '2027-03-01',
+        stages: [{
+          title: '阶段',
+          tasks: [{
+            title: '任务',
+            subtasks: Array.from({ length: 20 }, (_, index) => ({
+              title: `子任务${index}`, subtasks: Array.from({ length: 6 }, (_, child) => ({ title: `下级${child}` })),
+            })),
+          }],
+        }],
+      }],
+      ['due date before start', {
+        title: '计划', startDate: '2026-12-15', endDate: '2027-03-01',
+        stages: [{ title: '阶段', tasks: [{ title: '任务', dueDate: '2026-12-01' }] }],
+      }],
+      ['due date after end', {
+        title: '计划', startDate: '2026-12-15', endDate: '2027-03-01',
+        stages: [{ title: '阶段', tasks: [{ title: '任务', dueDate: '2027-04-01' }] }],
+      }],
+      ['invalid hours', {
+        title: '计划', startDate: '2026-12-15', endDate: '2027-03-01',
+        stages: [{ title: '阶段', tasks: [{ title: '任务', estimatedHours: 1001 }] }],
+      }],
+      ['unknown task field', {
+        title: '计划', startDate: '2026-12-15', endDate: '2027-03-01',
+        stages: [{ title: '阶段', tasks: [{ title: '任务', projectId: 'p1' }] }],
+      }],
+    ]
+    for (const [label, changes] of cases) {
+      const parsed = parseAiActionProposal({ type: 'plan.create', target: {}, changes }, { today: TODAY })
+      assert.equal(parsed.ok, false, label)
+    }
+    assert.equal(planAction({ endDate: '' }).ok, true)
+  })
+
+  test('plan.create builds and executes one complete project tree', () => {
+    const projects = projectsWithMeta()
+    const snapshot = JSON.stringify(projects)
+    const action = planAction()
+    assert.equal(action.ok, true)
+    const built = buildAiActionCandidate(projects, action.value, options({ operationId: 'plan-op-1' }))
+    assert.equal(built.ok, true)
+    assert.equal(built.value.kind, 'plan')
+    assert.deepEqual(built.value.candidate.summary, { stages: 2, tasks: 3, subtasks: 4 })
+    assert.equal(JSON.stringify(projects), snapshot)
+
+    const executed = executeAiActionCandidate(built.value, projects, options({ idFactory: planIds() }))
+    assert.equal(executed.ok, true)
+    assert.equal(JSON.stringify(projects), snapshot, 'execution mutated the input document')
+    assert.equal(executed.value.projects.length, projects.length + 1)
+    assert.equal(executed.value.projects[0].id, executed.value.resultId)
+    const created = executed.value.projects[0]
+    assert.equal(created.title, '考研复习计划')
+    assert.equal(created.startDate, '2026-12-15')
+    assert.equal(created.endDate, '2027-03-01')
+    assert.equal(created.stages.length, 2)
+    const math = created.stages[0].tasks[0]
+    assert.equal(math.title, '数学基础')
+    assert.equal(math.status, 'todo')
+    assert.equal(math.startDate, '2026-12-15')
+    assert.equal(math.dueDate, '2026-12-31')
+    assert.equal(math.priority, 'high')
+    assert.equal(math.estimatedHours, 20)
+    assert.equal(math.subtasks[0].title, '高数')
+    assert.equal(math.subtasks[0].children[0].title, '极限')
+    assert.equal(math.subtasks[0].children[0].children[0].title, '极限习题')
+    const ids = allPlanIds(created)
+    assert.equal(new Set(ids).size, ids.length, 'generated IDs must be unique')
+    assert.equal(executed.value.projects[1].id, 'p1')
+  })
+
+  test('plan.create edits rebuild validation and apply the edited tree', () => {
+    const projects = projectsWithMeta()
+    const built = buildAiActionCandidate(projects, planAction().value, options({ operationId: 'plan-op-edit' }))
+    assert.equal(built.ok, true)
+    const plan = JSON.parse(JSON.stringify(built.value.candidate.plan))
+    plan.title = '考研复习计划（已调整）'
+    plan.startDate = '2026-12-16'
+    plan.endDate = '2027-03-10'
+    plan.stages[0].title = '基础阶段（已调整）'
+    plan.stages[0].tasks[0].title = '数学基础（已调整）'
+    plan.stages[0].tasks[0].dueDate = '2027-01-05'
+    plan.stages[0].tasks[0].priority = 'low'
+    plan.stages[0].tasks[0].estimatedHours = 42
+    plan.stages[0].tasks[0].subtasks[0].title = '高等数学'
+    plan.stages[0].tasks[0].subtasks[0].subtasks[0].subtasks[0].title = '极限习题（已调整）'
+
+    const edited = editAiActionCandidate(built.value, { plan }, projects, options({
+      now: built.value.candidate.createdAt,
+      operationId: built.value.candidate.operationId,
+    }))
+    assert.equal(edited.ok, true)
+    const executed = executeAiActionCandidate(edited.value, projects, options({ idFactory: planIds() }))
+    assert.equal(executed.ok, true)
+    const created = executed.value.projects[0]
+    assert.equal(created.title, '考研复习计划（已调整）')
+    assert.equal(created.stages[0].title, '基础阶段（已调整）')
+    assert.equal(created.stages[0].tasks[0].title, '数学基础（已调整）')
+    assert.equal(created.stages[0].tasks[0].dueDate, '2027-01-05')
+    assert.equal(created.stages[0].tasks[0].priority, 'low')
+    assert.equal(created.stages[0].tasks[0].estimatedHours, 42)
+    assert.equal(created.stages[0].tasks[0].subtasks[0].title, '高等数学')
+    assert.equal(created.stages[0].tasks[0].subtasks[0].children[0].children[0].title, '极限习题（已调整）')
+    assert.equal(built.value.candidate.plan.title, '考研复习计划')
+
+    const invalid = editAiActionCandidate(built.value, {
+      plan: { ...plan, startDate: '2027-04-01', endDate: '2027-03-01' },
+    }, projects, options({ now: built.value.candidate.createdAt, operationId: built.value.candidate.operationId }))
+    assert.equal(invalid.ok, false)
+  })
+
+  test('plan.create rejects every invalid tree before generating or writing anything', () => {
+    const base = planChanges()
+    const invalidPlans = [
+      { ...base, startDate: '2026-13-01' },
+      { ...base, startDate: '2027-03-01', endDate: '2026-12-15' },
+      { ...base, stages: [] },
+      {
+        ...base,
+        stages: [{ title: '阶段', tasks: [{ title: '任务', dueDate: '2026-12-01' }] }],
+      },
+      {
+        ...base,
+        stages: [{ title: '阶段', tasks: [{ title: '任务', subtasks: [{ title: '一', subtasks: [{ title: '二', subtasks: [{ title: '三', subtasks: [{ title: '四' }] }] }] }] }] }],
+      },
+      {
+        ...base,
+        stages: [{ title: '阶段', tasks: Array.from({ length: 31 }, (_, index) => ({ title: `任务${index}` })) }],
+      },
+    ]
+    const projects = projectsWithMeta()
+    const snapshot = JSON.stringify(projects)
+    for (const plan of invalidPlans) {
+      const built = buildPlanProject(plan, { idFactory: planIds(), existingIds: new Set(['p1', 's1', 't1']) })
+      assert.equal(built.ok, false)
+      assert.equal(JSON.stringify(projects), snapshot)
+    }
+  })
+
+  test('plan.create detects stale documents and duplicate confirmation', () => {
+    const projects = projectsWithMeta()
+    const built = buildAiActionCandidate(projects, planAction().value, options({ operationId: 'plan-op-2' }))
+    assert.equal(built.ok, true)
+    const changed = projects.map(project => project.id === 'p1' ? { ...project, title: '已变化' } : project)
+    const stale = executeAiActionCandidate(built.value, changed, options({ idFactory: planIds() }))
+    assert.equal(stale.ok, false)
+    assert.equal(stale.code, 'stale')
+
+    const session = new AiActionSession()
+    let applies = 0
+    const first = session.confirm(built.value, projects, options({
+      idFactory: planIds(),
+      apply: () => { applies += 1 },
+    }))
+    assert.equal(first.ok, true)
+    const duplicate = session.confirm(built.value, projects, options({
+      idFactory: planIds(),
       apply: () => { applies += 1 },
     }))
     assert.equal(duplicate.ok, false)

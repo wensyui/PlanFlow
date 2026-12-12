@@ -464,6 +464,46 @@ try {
     assert.equal(operation.data.operation.changes.dueDate, '2026-12-10')
   })
 
+  test('a nested plan.create tree passes through the auto gateway unchanged', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      {
+        type: 'text',
+        delta: JSON.stringify({
+          action: {
+            type: 'plan.create',
+            target: {},
+            changes: {
+              title: '考研复习计划',
+              startDate: '2026-12-15',
+              endDate: '2027-03-01',
+              stages: [{
+                title: '基础阶段',
+                tasks: [{
+                  title: '数学基础', dueDate: '2026-12-31', priority: 'high', estimatedHours: 20,
+                  subtasks: [{ title: '高数', subtasks: [{ title: '极限' }] }],
+                }],
+              }],
+            },
+          },
+          clarification: '',
+        }),
+      },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(
+      userId,
+      { question: '帮我制定一个考研复习计划', feature: 'auto', clientMessageId: 'c-plan' },
+      makeDeps(store, provider),
+    )
+    assert.equal(events[0].data.intent, 'operation')
+    assert.match(provider.calls[0].request.messages[0].content, /子任务最多 3 层/)
+    const operation = events.find(item => item.event === 'operation')
+    assert.ok(operation)
+    assert.equal(operation.data.operation.type, 'plan.create')
+    assert.equal(operation.data.operation.changes.stages[0].tasks[0].subtasks[0].subtasks[0].title, '极限')
+  })
+
   test('answered or cancelled history is not re-processed by a later query', async () => {
     const store = new MockStore(await makeConfig())
     const conversationStore = new MockConversationStore()

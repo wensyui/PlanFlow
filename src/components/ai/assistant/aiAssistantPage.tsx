@@ -37,10 +37,12 @@ import {
   parseAiActionProposal,
   type AiActionCandidate,
   type AiActionEditFields,
+  type AiPlanFields,
 } from '../../../lib/ai/actions'
 import { isAiWriteFailure } from '../../../lib/ai/writeProtocol'
 import { AiOperationPreview } from '../aiOperationPreview'
 import { AiActionPreview, type AiActionPreviewStatus } from './aiActionPreview'
+import { AiPlanPreview } from './aiPlanPreview'
 import { AiSchedulePreview } from './aiSchedulePreview'
 import { AiMarkdown } from './aiMarkdown'
 import { labErrorMessage } from '../../../lib/ai/labSession'
@@ -306,7 +308,18 @@ function AssistantOperation({
       onReset={() => setDismissed(true)}
     />
   }
-  if (built.kind === 'action' && built.candidate.kind !== 'schedule') {
+  if (built.kind === 'action' && built.candidate.kind === 'plan') {
+    return <AiPlanPreview
+      candidate={built.candidate.candidate}
+      status={status}
+      error={error}
+      cloud={cloud}
+      onConfirm={(plan: AiPlanFields) => confirm({ plan })}
+      onCancel={() => { setStatus('cancelled'); setError(''); onPersistState(message, 'cancelled') }}
+      onReset={() => setDismissed(true)}
+    />
+  }
+  if (built.kind === 'action' && built.candidate.kind !== 'schedule' && built.candidate.kind !== 'plan') {
     return <AiActionPreview
       candidate={built.candidate}
       status={status}
