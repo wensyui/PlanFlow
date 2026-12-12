@@ -150,7 +150,7 @@ function commandParams(
       return {
         date: /\d{4}-\d{2}-\d{2}/.test(text) ? text.match(/\d{4}-\d{2}-\d{2}/)![0] : relativeDate(text, today),
         includeUnscheduled: /(安排|排期|排进|排到|日程|计划|时间表|未安排|空闲)/.test(text),
-        limit: 15,
+        limit: /(帮我安排|安排到|排进|排到|排期|空闲|^安排)/.test(text) ? 40 : 15,
       }
     case 'query_reminders':
       return { today, importantWindowDays: 3, limit: 10 }

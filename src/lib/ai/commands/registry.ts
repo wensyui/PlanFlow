@@ -1,6 +1,6 @@
 import type { Priority, ProjectStatus, Status } from '../../../types'
 import { dateToDayNumber, isDateString } from '../../../date'
-import { allTasks, doneCount } from '../../plan'
+import { allTasks, doneCount, taskSlots } from '../../plan'
 import { isCheckinActive } from '../../checkin'
 import { getPlanMeta } from '../../meta'
 import { countOverdueMarks } from '../../overdue'
@@ -38,8 +38,8 @@ import {
   projectTaskRefs,
   readProjects,
   taskDate,
-  taskInterval,
   taskView,
+  taskIntervals,
   type DailyPlanEntry,
   type ProjectTaskRef,
   type TaskView,
@@ -374,10 +374,19 @@ function runDailyPlanQuery(context: AiCommandContext, params: DailyPlanQueryPara
   const scheduled: DailyPlanEntry[] = []
   const unscheduled: TaskView[] = []
   for (const ref of refs) {
-    const interval = taskInterval(ref.task)
-    if (interval && interval.start < bounds.end && interval.end > bounds.start) {
-      scheduled.push(dailyPlanEntry(ref, interval))
-    } else if (!interval) {
+    const intervals = taskIntervals(ref.task)
+    const visible = intervals.filter(interval => interval.start < bounds.end && interval.end > bounds.start)
+    if (visible.length > 0) {
+      for (const interval of visible) {
+        const entry = dailyPlanEntry(ref, interval)
+        const slot = taskSlots(ref.task).find(item => new Date(item.start).getTime() === interval.start && new Date(item.end).getTime() === interval.end)
+        if (slot) {
+          entry.plannedStart = slot.start
+          entry.plannedEnd = slot.end
+        }
+        scheduled.push(entry)
+      }
+    } else if (intervals.length === 0) {
       unscheduled.push(taskView(ref))
     }
   }

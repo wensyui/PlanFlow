@@ -419,6 +419,24 @@ try {
     assert.ok(plan.data.scheduled.some(item => item.taskId === 't4' && item.plannedStart))
   })
 
+  test('daily-plan context expands a task with multiple planned slots', () => {
+    const projects = buildProjects('proj-split')
+    const task = projects[0].stages[0].tasks.find(item => item.id === 't4')
+    task.plannedStart = ''
+    task.plannedEnd = ''
+    task.plannedSlots = [
+      { start: `${TODAY}T09:00`, end: `${TODAY}T09:30` },
+      { start: `${TODAY}T14:00`, end: `${TODAY}T14:45` },
+    ]
+    const built = buildChatContext(projects, '帮我看看今天的安排', { today: TODAY, now: FIXED_NOW })
+    const plan = built.context.commands.find(block => block.source === 'query_daily_plan')
+    const entries = plan.data.scheduled.filter(item => item.taskId === 't4')
+    assert.deepEqual(entries.map(item => [item.plannedStart, item.plannedEnd]), [
+      [`${TODAY}T09:00`, `${TODAY}T09:30`],
+      [`${TODAY}T14:00`, `${TODAY}T14:45`],
+    ])
+  })
+
   test('current query selects only current data, not a prior write target', () => {
     const built = buildChatContext(projectsA, '今天有什么任务', { today: TODAY, now: FIXED_NOW })
     assert.ok(built.commands.includes('query_tasks'))

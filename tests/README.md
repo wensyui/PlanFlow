@@ -178,7 +178,7 @@ python tests/e2e/ui_smoke.py
 
 > `phase37_p1_4_mobile.py` 覆盖 P1-4 移动端交互：日历触摸拖拽改期、看板长按跨列改状态与同阶段排序、单 sentinel 返回层级（弹窗/嵌套 Select/抽屉）、未保存表单确认、输入框优先失焦、AI 输入页返回，以及桌面 HTML5 拖拽和 Esc 不变。桌面端功能路径不应因该套件产生改动；Android/iOS 真机仍需单独验收。
 
-> `phase41_schedule_plan.py` 使用 Mock Supabase 和 Mock AI SSE，验证智能每日计划的预览、批量确认、取消、已有时间块冲突和一次性写入；不调用真实 DeepSeek，不验证真实网络时延。
+> `phase41_schedule_plan.py` 使用 Mock Supabase 和 Mock AI SSE，验证智能每日计划的预览、多任务/不连续时段/单任务拆分、批量确认、取消、已有时间块冲突和一次性写入；不调用真实 DeepSeek，不验证真实网络时延。
 
 > `phase36_ai_assistant.py` 的扩展用例验证 AI 助手二次进入优先展示缓存、后台刷新、清空会话后缓存不复活，以及 60 条历史仍完整加载。
 

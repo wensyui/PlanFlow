@@ -1,5 +1,7 @@
 import type { Project, Task } from '../types'
 import { isDateString, isDateTimeLocal } from '../date'
+import { taskSlots } from './plan'
+import type { AiScheduleWindow } from './ai/actions/protocol'
 import { AI_SCHEDULE_MAX_BLOCKS } from './ai/actions/protocol'
 
 export interface ScheduleBlockInput {
@@ -12,8 +14,7 @@ export interface ScheduleBlockInput {
 
 export interface SchedulePlanInput {
   date: string
-  availableStart: string
-  availableEnd: string
+  windows: AiScheduleWindow[]
   blocks: ScheduleBlockInput[]
 }
 
@@ -50,9 +51,14 @@ function findTaskRef(projects: readonly Project[], block: ScheduleBlockInput): T
   return project && stage && task ? { project, stage, task } : null
 }
 
+function overlaps(a: { start: string; end: string }, b: { start: string; end: string }): boolean {
+  return a.start < b.end && b.start < a.end
+}
+
 /**
  * Shared conflict rule for manual scheduling and AI batch scheduling. The
- * target task itself is ignored; every other scheduled task is checked.
+ * target task itself is ignored; every slot of every other scheduled task is
+ * checked, including multi-slot tasks.
  */
 export function findScheduleConflict(
   projects: readonly Project[],
@@ -60,16 +66,14 @@ export function findScheduleConflict(
   start: string,
   end: string,
 ): string | null {
-  const startMs = new Date(start).getTime()
-  const endMs = new Date(end).getTime()
   for (const project of projects) {
     for (const stage of project.stages) {
       for (const task of stage.tasks) {
-        if (task.id === target.id || !task.plannedStart || !task.plannedEnd) continue
-        const otherStart = new Date(task.plannedStart).getTime()
-        const otherEnd = new Date(task.plannedEnd).getTime()
-        if (startMs < otherEnd && otherStart < endMs) {
-          return `与「${task.title}」时间冲突（${task.plannedStart.replace('T', ' ')} – ${task.plannedEnd.replace('T', ' ')}）`
+        if (task.id === target.id) continue
+        for (const slot of taskSlots(task)) {
+          if (overlaps(slot, { start, end })) {
+            return `与「${task.title}」时间冲突（${slot.start.replace('T', ' ')} – ${slot.end.replace('T', ' ')}）`
+          }
         }
       }
     }
@@ -82,6 +86,7 @@ function clockValid(value: string): boolean {
 }
 
 function replaceTaskPlan(projects: Project[], ref: TaskRef, start: string, end: string): Project[] {
+  const slots = [...taskSlots(ref.task), { start, end }]
   return projects.map(project => project.id !== ref.project.id
     ? project
     : {
@@ -90,9 +95,13 @@ function replaceTaskPlan(projects: Project[], ref: TaskRef, start: string, end: 
           ? stage
           : {
               ...stage,
-              tasks: stage.tasks.map(task => task.id === ref.task.id
-                ? { ...task, plannedStart: start, plannedEnd: end }
-                : task),
+              tasks: stage.tasks.map(task => {
+                if (task.id !== ref.task.id) return task
+                const next = { ...task, plannedStart: slots[0].start, plannedEnd: slots[0].end }
+                if (slots.length > 1) next.plannedSlots = slots
+                else delete next.plannedSlots
+                return next
+              }),
             }),
       })
 }
@@ -103,18 +112,20 @@ function replaceTaskPlan(projects: Project[], ref: TaskRef, start: string, end: 
  */
 export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePlanInput): SchedulePlanResult {
   if (!isDateString(plan.date)) return { ok: false, error: '计划日期格式无效' }
-  if (!clockValid(plan.availableStart) || !clockValid(plan.availableEnd)) {
-    return { ok: false, error: '可用时间格式无效，请使用 HH:mm' }
-  }
-  const availableStart = `${plan.date}T${plan.availableStart}`
-  const availableEnd = `${plan.date}T${plan.availableEnd}`
-  if (availableStart >= availableEnd) return { ok: false, error: '可用结束时间必须晚于开始时间' }
+  if (!Array.isArray(plan.windows) || plan.windows.length === 0) return { ok: false, error: '请提供至少一个可用时间窗口' }
+  if (plan.windows.length > 8) return { ok: false, error: '一次最多提供 8 个可用时间窗口' }
+  const windows = plan.windows.map(window => {
+    if (!clockValid(window.start) || !clockValid(window.end)) return null
+    if (window.start >= window.end) return null
+    return { start: `${plan.date}T${window.start}`, end: `${plan.date}T${window.end}` }
+  })
+  if (windows.some(window => window === null)) return { ok: false, error: '可用时间格式无效，请使用 HH:mm 且结束晚于开始' }
   if (!Array.isArray(plan.blocks) || plan.blocks.length === 0) return { ok: false, error: '没有可排期的任务' }
   if (plan.blocks.length > AI_SCHEDULE_MAX_BLOCKS) {
-    return { ok: false, error: `一次最多排期 ${AI_SCHEDULE_MAX_BLOCKS} 个任务` }
+    return { ok: false, error: `一次最多排期 ${AI_SCHEDULE_MAX_BLOCKS} 个任务块` }
   }
 
-  const seen = new Set<string>()
+  const batchTaskIds = new Set<string>()
   let next = [...projects]
   const views: ScheduleBlockView[] = []
 
@@ -124,10 +135,10 @@ export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePl
     if (!ref) return { ok: false, error: '任务不存在或项目不可排期' }
     const { task } = ref
     if (task.status === 'done') return { ok: false, error: `任务「${task.title}」已完成，不能排期` }
-    if (task.plannedStart || task.plannedEnd) {
+    const alreadyPlanned = taskSlots(task).length > 0
+    if (alreadyPlanned && !batchTaskIds.has(task.id)) {
       return { ok: false, error: `任务「${task.title}」已有排期，当前版本不覆盖已有计划` }
     }
-    if (seen.has(task.id)) return { ok: false, error: '同一任务在批量计划中重复出现' }
     if (!isDateTimeLocal(block.start) || !isDateTimeLocal(block.end)) {
       return { ok: false, error: `任务「${task.title}」的开始或结束时间格式无效` }
     }
@@ -135,13 +146,16 @@ export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePl
     if (block.start.slice(0, 10) !== plan.date || block.end.slice(0, 10) !== plan.date) {
       return { ok: false, error: `任务「${task.title}」的时间必须位于计划日期 ${plan.date}` }
     }
-    if (block.start < availableStart || block.end > availableEnd) {
-      return { ok: false, error: `任务「${task.title}」超出可用时间 ${plan.availableStart}–${plan.availableEnd}` }
+    if (!windows.some(window => block.start >= window!.start && block.end <= window!.end)) {
+      return { ok: false, error: `任务「${task.title}」超出可用时间窗口` }
+    }
+    if (taskSlots(task).some(slot => overlaps(slot, block))) {
+      return { ok: false, error: `任务「${task.title}」的多个时间块不能重叠` }
     }
     const conflict = findScheduleConflict(currentLive, ref.task, block.start, block.end)
     if (conflict) return { ok: false, error: conflict }
 
-    seen.add(task.id)
+    batchTaskIds.add(task.id)
     next = replaceTaskPlan(next, ref, block.start, block.end)
     views.push({
       ...block,

@@ -712,6 +712,25 @@ try {
       const second = normalizeProjects(JSON.parse(JSON.stringify(first.projects)))
       assert.equal(second.report.changed, false)
     }],
+    ['multi-slot task schedules normalize and validate without collapsing slots', () => {
+      const input = demo()
+      const task = input[0].stages[0].tasks[0]
+      task.plannedStart = '2026-12-02T09:00'
+      task.plannedEnd = '2026-12-02T09:30'
+      task.plannedSlots = [
+        { start: '2026-12-02T09:00', end: '2026-12-02T09:30' },
+        { start: '2026-12-02T14:00', end: '2026-12-02T14:45' },
+      ]
+      const normalized = normalizeProjects(input)
+      const slots = normalized.projects[0].stages[0].tasks[0].plannedSlots
+      assert.deepEqual(slots, task.plannedSlots)
+      assert.equal(normalized.report.changed, false)
+      assert.equal(taskTimeError({ startDate: '', dueDate: '', plannedSlots: slots }), null)
+      assert.equal(taskTimeError({
+        startDate: '', dueDate: '',
+        plannedSlots: [{ start: '2026-12-02T14:30', end: '2026-12-02T14:00' }],
+      }), '计划结束时间必须晚于计划开始时间')
+    }],
     ['plan meta round-trips through the reserved project record', () => {
       const base = demo()
       const meta = { ...defaultPlanMeta(), reviews: [{ id: 'r1', weekStart: '2026-11-30', done: 'done', unfinished: '', reasons: '', next: '', createdAt: '2026-12-02T00:00:00.000Z' }] }

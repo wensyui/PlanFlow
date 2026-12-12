@@ -2832,7 +2832,10 @@ function App() {
     })
     const manualHours = Math.max(0, Number(fd.get('manualActualHours') || 0))
     const timed = old ? timedHours(planMeta.timeEntries, old.id) : 0
-    const t: Task = { ...(old || emptyTask()), title: String(fd.get('title') || '').trim(), description: String(fd.get('description') || ''), priority: fd.get('priority') as Priority, status: (fd.get('status') as Status) || 'todo', startDate: String(fd.get('startDate') || ''), dueDate: String(fd.get('dueDate') || ''), plannedStart: String(fd.get('plannedStart') || ''), plannedEnd: String(fd.get('plannedEnd') || ''), estimatedHours: Number(fd.get('hours') || 0), manualActualHours: manualHours, actualHours: totalActualHours(manualHours, timed, old?.focusSeconds ?? 0), tags, resources, completionCriteria: String(fd.get('criteria') || ''), steps: parseLines('steps'), cautions: parseLines('cautions') }
+    const plannedStart = String(fd.get('plannedStart') || '')
+    const plannedEnd = String(fd.get('plannedEnd') || '')
+    const t: Task = { ...(old || emptyTask()), title: String(fd.get('title') || '').trim(), description: String(fd.get('description') || ''), priority: fd.get('priority') as Priority, status: (fd.get('status') as Status) || 'todo', startDate: String(fd.get('startDate') || ''), dueDate: String(fd.get('dueDate') || ''), plannedStart, plannedEnd, estimatedHours: Number(fd.get('hours') || 0), manualActualHours: manualHours, actualHours: totalActualHours(manualHours, timed, old?.focusSeconds ?? 0), tags, resources, completionCriteria: String(fd.get('criteria') || ''), steps: parseLines('steps'), cautions: parseLines('cautions') }
+    if (!(old?.plannedSlots?.length && old.plannedStart === plannedStart && old.plannedEnd === plannedEnd)) delete t.plannedSlots
     const importance = String(fd.get('importance') || '') as QuadrantLevel | ''
     const urgency = String(fd.get('urgency') || '') as QuadrantLevel | ''
     if (importance) t.importance = importance
@@ -3647,6 +3650,7 @@ function App() {
         const next = { ...task }
         delete next.plannedStart
         delete next.plannedEnd
+        delete next.plannedSlots
         return next
       })
       notify('已清除任务计划时间')
@@ -3658,7 +3662,7 @@ function App() {
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return { ok: false, error: '结束时间必须晚于开始时间' }
     const conflict = findScheduleConflict(liveProjects, ref.t, start, end)
     if (conflict) return { ok: false, error: conflict }
-    patchTask(ref.p.id, ref.s.id, ref.t.id, task => ({ ...task, plannedStart: start, plannedEnd: end }))
+    patchTask(ref.p.id, ref.s.id, ref.t.id, task => { const next = { ...task, plannedStart: start, plannedEnd: end }; delete next.plannedSlots; return next })
     notify('任务已加入每日计划')
     return { ok: true }
   }

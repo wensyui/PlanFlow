@@ -3,6 +3,7 @@ export {
   parseAiActionProposal,
   type AiActionChanges,
   type AiScheduleBlock,
+  type AiScheduleWindow,
   type AiActionProposal,
   type AiActionTarget,
   type AiActionType,

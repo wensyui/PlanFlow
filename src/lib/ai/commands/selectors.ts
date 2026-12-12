@@ -1,6 +1,6 @@
 import type { Priority, Project, Stage, Status, Task } from '../../../types'
 import { isDateString } from '../../../date'
-import { allTasks, doneCount, progress, stageProgress } from '../../plan'
+import { allTasks, doneCount, progress, stageProgress, taskSlots } from '../../plan'
 import { countSubtasks } from '../../checklist'
 import { AI_COMMAND_MAX_TAGS, AI_COMMAND_MAX_TAG_TEXT, AI_COMMAND_MAX_TEXT } from './types'
 
@@ -174,12 +174,18 @@ export function compareTaskViews(a: TaskView, b: TaskView): number {
  * Identical to SchedulePage's interval rule: local-date-time strings parsed by
  * the browser's local timezone; invalid or inverted ranges count as unplanned.
  */
+export function taskIntervals(task: Task): { start: number; end: number }[] {
+  const result: { start: number; end: number }[] = []
+  for (const slot of taskSlots(task)) {
+    const start = new Date(slot.start).getTime()
+    const end = new Date(slot.end).getTime()
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) result.push({ start, end })
+  }
+  return result
+}
+
 export function taskInterval(task: Task): { start: number; end: number } | null {
-  if (!task.plannedStart || !task.plannedEnd) return null
-  const start = new Date(task.plannedStart).getTime()
-  const end = new Date(task.plannedEnd).getTime()
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null
-  return { start, end }
+  return taskIntervals(task)[0] ?? null
 }
 
 /** Identical to SchedulePage's local-day bounds; never UTC date truncation. */

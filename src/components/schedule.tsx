@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CalendarDays, ChevronDown, ChevronUp, Clock, GripVertical, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import type { Project, Stage, Task } from '../types'
 import { localDateTimeString } from '../date'
-import { fmt, statusLabel } from '../lib/plan'
+import { fmt, statusLabel, taskSlots } from '../lib/plan'
 import { formatHours } from '../lib/actualHours'
 import { ConfirmDialog, Modal } from './common'
 import { isMobileUi } from '../lib/mobileUi'
@@ -28,12 +28,12 @@ function pad(value: number) {
   return String(value).padStart(2, '0')
 }
 
-function taskInterval(task: Task): { start: number; end: number } | null {
-  if (!task.plannedStart || !task.plannedEnd) return null
-  const start = new Date(task.plannedStart).getTime()
-  const end = new Date(task.plannedEnd).getTime()
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null
-  return { start, end }
+function taskIntervals(task: Task): { start: number; end: number; slot: { start: string; end: string } }[] {
+  return taskSlots(task).flatMap(slot => {
+    const start = new Date(slot.start).getTime()
+    const end = new Date(slot.end).getTime()
+    return Number.isFinite(start) && Number.isFinite(end) && end > start ? [{ start, end, slot }] : []
+  })
 }
 
 function dateBounds(date: string) {
@@ -41,15 +41,13 @@ function dateBounds(date: string) {
   return { start, end: start + 86400000 }
 }
 
-function conflictPairs(refs: TaskRef[]) {
+function conflictPairs(entries: { ref: TaskRef; start: number; end: number }[]) {
   const result: string[] = []
-  for (let i = 0; i < refs.length; i += 1) {
-    const left = taskInterval(refs[i].t)
-    if (!left) continue
-    for (let j = i + 1; j < refs.length; j += 1) {
-      const right = taskInterval(refs[j].t)
-      if (!right) continue
-      if (left.start < right.end && right.start < left.end) result.push(`${refs[i].t.title} ↔ ${refs[j].t.title}`)
+  for (let i = 0; i < entries.length; i += 1) {
+    const left = entries[i]
+    for (let j = i + 1; j < entries.length; j += 1) {
+      const right = entries[j]
+      if (left.start < right.end && right.start < left.end) result.push(`${left.ref.t.title} ↔ ${right.ref.t.title}`)
     }
   }
   return result
@@ -60,9 +58,9 @@ function findOverlap(refs: TaskRef[], current: Task, start: string, end: string)
   const endMs = new Date(end).getTime()
   for (const ref of refs) {
     if (ref.t.id === current.id) continue
-    const interval = taskInterval(ref.t)
-    if (!interval) continue
-    if (startMs < interval.end && interval.start < endMs) return ref.t
+    for (const interval of taskIntervals(ref.t)) {
+      if (startMs < interval.end && interval.start < endMs) return ref.t
+    }
   }
   return null
 }
@@ -109,21 +107,20 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
   const all = projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({p,s,t}))))
   const active = all.filter(ref=>ref.t.status!=='done')
   const bounds = dateBounds(date)
-  const scheduled = active.filter(ref=>{
-    const interval=taskInterval(ref.t)
-    return interval && interval.start < bounds.end && interval.end > bounds.start
-  })
-  const unplanned = active.filter(ref=>!taskInterval(ref.t))
+  const scheduledEntries = active.flatMap(ref => taskIntervals(ref.t)
+    .filter(interval => interval.start < bounds.end && interval.end > bounds.start)
+    .map(interval => ({ ref, start: interval.start, end: interval.end, slot: interval.slot, multi: taskSlots(ref.t).length > 1 })))
+  const unplanned = active.filter(ref=>taskIntervals(ref.t).length === 0)
   const groups = groupByProject(unplanned)
-  const conflicts = conflictPairs(scheduled)
+  const conflicts = conflictPairs(scheduledEntries)
   const todayNow = new Date()
   const nowMinutes = date === today ? todayNow.getHours() * 60 + todayNow.getMinutes() : null
 
   useEffect(() => {
     const grid = gridRef.current
     if (!grid) return
-    const firstHour = scheduled.length
-      ? Math.max(0, Math.min(...scheduled.map(ref => new Date(ref.t.plannedStart!).getHours())) - 1)
+    const firstHour = scheduledEntries.length
+      ? Math.max(0, Math.min(...scheduledEntries.map(entry => new Date(entry.slot.start).getHours())) - 1)
       : 7
     const hourHeight = Number.parseFloat(getComputedStyle(grid).getPropertyValue('--hour-height')) || 56
     grid.scrollTop = Math.max(0, firstHour * hourHeight)
@@ -444,24 +441,26 @@ export function SchedulePage({projects,today,date,onDateChange,onSchedule,onOpen
     {conflicts.length>0&&<div className="conflict-warning">检测到 {conflicts.length} 处时间冲突：{conflicts.join('；')}</div>}
     <div ref={layoutRef} className="schedule-layout" style={panelHeight ? ({ '--schedule-height': `${panelHeight}px` } as React.CSSProperties) : undefined}>
       <section className="panel schedule-panel">
-        <div className="panel-heading schedule-timeline-head"><div><h3>时间轴</h3></div><span className="small-count">{scheduled.length} 项</span></div>
+        <div className="panel-heading schedule-timeline-head"><div><h3>时间轴</h3></div><span className="small-count">{scheduledEntries.length} 项</span></div>
         <div className="schedule-grid" ref={gridRef} data-schedule-grid onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropPreview(null)}}>
           {Array.from({length:24},(_,hour)=><div className={`schedule-hour ${pointerPreview&&pointerPreview.inside&&Math.floor(pointerPreview.minutes/60)===hour?'drag-target':''}`} key={hour} onDragOver={e=>dragPreview(e,hour)} onDrop={e=>handleDrop(e,timeAt(e,hour).value)}><span className="schedule-hour-label">{pad(hour)}:00</span><div className="schedule-hour-line"/></div>)}
           {dropPreview&&<div className="schedule-drop-preview" style={{top:`${dropPreview.top}px`}}>{dropPreview.label}</div>}
           <div className="schedule-blocks" onDragOver={e=>{e.preventDefault();showPreview(timeAtY(e))}} onDrop={e=>handleDrop(e,timeAtY(e).value)}>
-            {scheduled.map(ref=>{
-              const interval=taskInterval(ref.t)!
-              const start=Math.max(interval.start,bounds.start)
-              const end=Math.min(interval.end,bounds.end)
+            {scheduledEntries.map(entry=>{
+              const { ref, multi, slot } = entry
+              const start=Math.max(entry.start,bounds.start)
+              const end=Math.min(entry.end,bounds.end)
               const topHours=(start-bounds.start)/3600000
               const durationHours=(end-start)/3600000
-              const payload = (mode: DragMode) => JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode,start:ref.t.plannedStart,end:ref.t.plannedEnd})
-              return <div className={`schedule-block ${ref.t.status} ${dragGhost?.taskId===ref.t.id?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={ref.t.id} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`max(30px, calc(var(--hour-height) * ${durationHours}))`,borderLeftColor:ref.p.color||'#6d75df'}} onClick={()=>openTask(ref)} onPointerDown={event=>startPointerDrag(event,ref,'move')} draggable onDragStart={e=>{dragInfoRef.current={ref,mode:'move'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}} onDragEnd={dragEnd} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)} data-schedule-task={ref.t.id}>
-                <span className="schedule-resize schedule-resize-start" draggable title="拖动调整开始时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-start':'move',true)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize-start'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize-start');e.dataTransfer.setData('text/plain',payload('resize-start'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
-                <div className="schedule-block-main"><b>{ref.t.title}</b><small className="schedule-block-time">{ref.t.plannedStart?.slice(11,16)} – {ref.t.plannedEnd?.slice(11,16)}{ref.t.plannedStart&&ref.t.plannedEnd&&ref.t.plannedStart.slice(0,10)!==ref.t.plannedEnd.slice(0,10)?' · 跨天':''}</small><small className="schedule-block-project">{ref.p.title}</small></div>
+              const editable = !multi
+              const key = `${ref.t.id}-${slot.start}-${slot.end}`
+              const payload = (mode: DragMode) => JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode,start:slot.start,end:slot.end})
+              return <div className={`schedule-block ${ref.t.status} ${dragGhost?.taskId===ref.t.id?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={key} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`max(30px, calc(var(--hour-height) * ${durationHours}))`,borderLeftColor:ref.p.color||'#6d75df'}} onClick={()=>openTask(ref)} onPointerDown={editable?event=>startPointerDrag(event,ref,'move'):undefined} draggable={editable} onDragStart={editable?e=>{dragInfoRef.current={ref,mode:'move'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}:undefined} onDragEnd={editable?dragEnd:undefined} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&openTask(ref)} data-schedule-task={ref.t.id} data-schedule-slot-start={slot.start}>
+                {editable&&<span className="schedule-resize schedule-resize-start" draggable title="拖动调整开始时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-start':'move',true)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize-start'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize-start');e.dataTransfer.setData('text/plain',payload('resize-start'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>}
+                <div className="schedule-block-main"><b>{ref.t.title}</b><small className="schedule-block-time">{slot.start.slice(11,16)} – {slot.end.slice(11,16)}{slot.start.slice(0,10)!==slot.end.slice(0,10)?' · 跨天':''}</small><small className="schedule-block-project">{ref.p.title}</small></div>
                 <span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span>
-                <button type="button" className="icon-btn tiny schedule-block-edit" onClick={e=>{e.stopPropagation();setEditRef(ref)}} aria-label={`调整 ${ref.t.title} 的时间`}><Pencil size={12}/></button>
-                <span className="schedule-resize" draggable title="拖动调整结束时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-end':'move',true)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize');e.dataTransfer.setData('text/plain',payload('resize'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
+                {editable&&<button type="button" className="icon-btn tiny schedule-block-edit" onClick={e=>{e.stopPropagation();setEditRef(ref)}} aria-label={`调整 ${ref.t.title} 的时间`}><Pencil size={12}/></button>}
+                {editable&&<span className="schedule-resize" draggable title="拖动调整结束时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-end':'move',true)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize'};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize');e.dataTransfer.setData('text/plain',payload('resize'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>}
               </div>
             })}
             {pointerPreview&&pointerPreview.inside&&<div className="schedule-pointer-preview" style={{top:`calc(var(--hour-height) * ${pointerPreview.minutes/60})`}}><span>{pointerPreview.label}</span></div>}

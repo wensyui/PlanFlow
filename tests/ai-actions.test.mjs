@@ -313,6 +313,53 @@ try {
     assert.equal(tasks.find(task => task.id === 's4').plannedStart, '2026-12-09T10:00')
   })
 
+  test('schedule.plan supports multiple tasks and non-contiguous windows', () => {
+    const projects = scheduleProjects()
+    const action = scheduleAction([
+      block('s1', '2026-12-09T09:00', '2026-12-09T09:45'),
+      block('s2', '2026-12-09T14:00', '2026-12-09T15:00'),
+    ], { windows: [{ start: '09:00', end: '10:00' }, { start: '14:00', end: '16:00' }] })
+    assert.equal(action.ok, true)
+    const built = buildAiActionCandidate(projects, action.value, options())
+    assert.equal(built.ok, true)
+    const executed = executeAiActionCandidate(built.value, projects, options())
+    assert.equal(executed.ok, true)
+    const tasks = executed.value.projects[0].stages[0].tasks
+    assert.equal(tasks.find(task => task.id === 's1').plannedStart, '2026-12-09T09:00')
+    assert.equal(tasks.find(task => task.id === 's2').plannedStart, '2026-12-09T14:00')
+  })
+
+  test('schedule.plan supports one task split across non-contiguous blocks', () => {
+    const projects = scheduleProjects()
+    const action = scheduleAction([
+      block('s1', '2026-12-09T09:00', '2026-12-09T09:30'),
+      block('s1', '2026-12-09T14:00', '2026-12-09T14:30'),
+    ], { windows: [{ start: '09:00', end: '10:00' }, { start: '14:00', end: '16:00' }] })
+    assert.equal(action.ok, true)
+    const built = buildAiActionCandidate(projects, action.value, options())
+    assert.equal(built.ok, true)
+    const executed = executeAiActionCandidate(built.value, projects, options())
+    assert.equal(executed.ok, true)
+    const task = executed.value.projects[0].stages[0].tasks.find(item => item.id === 's1')
+    assert.deepEqual(task.plannedSlots, [
+      { start: '2026-12-09T09:00', end: '2026-12-09T09:30' },
+      { start: '2026-12-09T14:00', end: '2026-12-09T14:30' },
+    ])
+    assert.equal(task.plannedStart, '2026-12-09T09:00')
+    assert.equal(task.plannedEnd, '2026-12-09T09:30')
+  })
+
+  test('schedule.plan rejects overlapping blocks for the same task', () => {
+    const projects = scheduleProjects()
+    const action = scheduleAction([
+      block('s1', '2026-12-09T09:00', '2026-12-09T10:00'),
+      block('s1', '2026-12-09T09:30', '2026-12-09T10:30'),
+    ], { windows: [{ start: '09:00', end: '11:00' }] })
+    const built = buildAiActionCandidate(projects, action.value, options())
+    assert.equal(built.ok, false)
+    assert.match(built.error, /不能重叠/)
+  })
+
   test('schedule.plan rejects every invalid batch before writing', () => {
     const cases = [
       ['missing', [block('missing', '2026-12-09T09:00', '2026-12-09T09:30')]],
@@ -323,7 +370,6 @@ try {
       ['batch overlap', [block('s1', '2026-12-09T09:00', '2026-12-09T10:00'), block('s2', '2026-12-09T09:30', '2026-12-09T10:30')]],
       ['existing conflict', [block('s2', '2026-12-09T10:30', '2026-12-09T11:00')]],
       ['wrong date', [block('s1', '2026-12-10T09:00', '2026-12-10T09:30')]],
-      ['duplicate', [block('s1', '2026-12-09T09:00', '2026-12-09T09:30'), block('s1', '2026-12-09T09:30', '2026-12-09T10:00')]],
     ]
     for (const [label, blocks] of cases) {
       const projects = scheduleProjects()
@@ -350,13 +396,6 @@ try {
       changes: {
         date: '2026-12-09', availableStart: '09:00', availableEnd: '12:00',
         blocks: Array.from({ length: 21 }, () => block('s1', '2026-12-09T09:00', '2026-12-09T09:30')),
-      },
-    }, { today: TODAY }).ok, false)
-    assert.equal(parseAiActionProposal({
-      type: 'schedule.plan',
-      changes: {
-        date: '2026-12-09', availableStart: '09:00', availableEnd: '12:00',
-        blocks: [block('s1', '2026-12-09T09:00', '2026-12-09T09:30'), block('s1', '2026-12-09T09:30', '2026-12-09T10:00')],
       },
     }, { today: TODAY }).ok, false)
   })

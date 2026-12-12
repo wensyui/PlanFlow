@@ -39,7 +39,7 @@ interface Ctx {
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const PROJECT_KEYS = new Set(['id', 'title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate', 'stages', 'isDemo', 'pinned', 'notes', 'isTemplate', 'isSystem', 'planflowMeta'])
 const STAGE_KEYS = new Set(['id', 'title', 'description', 'startDate', 'endDate', 'tasks'])
-const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'manualActualHours', 'focusSeconds', 'tags', 'completedAt', 'importance', 'urgency', 'plannedStart', 'plannedEnd'])
+const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'manualActualHours', 'focusSeconds', 'tags', 'completedAt', 'importance', 'urgency', 'plannedStart', 'plannedEnd', 'plannedSlots'])
 const SUBTASK_KEYS = new Set(['id', 'title', 'done', 'description', 'children'])
 const NOTE_KEYS = new Set(['id', 'date', 'content', 'updatedAt'])
 const RESOURCE_KEYS = new Set(['id', 'title', 'url'])
@@ -603,6 +603,21 @@ function normalizeTask(raw: Obj, index: number, stageIndex: number, ctx: Ctx, la
   if (!Array.isArray(raw.resources)) {
     repair(ctx, `${label} 的 resources 缺失或不是列表，已重置`)
   }
+  const plannedSlots: { start: string; end: string }[] = []
+  if (Array.isArray(raw.plannedSlots)) {
+    raw.plannedSlots.forEach((item, index) => {
+      if (!isPlainObject(item)) {
+        repair(ctx, `${label} 的计划时段 ${index + 1} 不是对象，已忽略`)
+        return
+      }
+      const start = asDateTime(item.start, ctx, label, `plannedSlots[${index}].start`)
+      const end = asDateTime(item.end, ctx, label, `plannedSlots[${index}].end`)
+      if (start && end) plannedSlots.push({ start, end })
+      else repair(ctx, `${label} 的计划时段 ${index + 1} 不完整，已忽略`)
+    })
+  } else if (raw.plannedSlots !== undefined) {
+    repair(ctx, `${label} 的 plannedSlots 不是列表，已忽略`)
+  }
   return {
     ...extras,
     id: uniqueId(raw.id, `auto-p${stageIndex}-t${index}`, ctx, label),
@@ -628,6 +643,7 @@ function normalizeTask(raw: Obj, index: number, stageIndex: number, ctx: Ctx, la
     ...(raw.urgency !== undefined ? { urgency: asEnum(raw.urgency, QUADRANT_LEVELS, 'low', ctx, label, 'urgency') } : {}),
     ...(raw.plannedStart !== undefined ? { plannedStart: asDateTime(raw.plannedStart, ctx, label, 'plannedStart') } : {}),
     ...(raw.plannedEnd !== undefined ? { plannedEnd: asDateTime(raw.plannedEnd, ctx, label, 'plannedEnd') } : {}),
+    ...(plannedSlots.length > 0 ? { plannedSlots } : {}),
   } as Task
 }
 

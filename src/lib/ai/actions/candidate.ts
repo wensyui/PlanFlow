@@ -26,7 +26,7 @@ import {
   validateProjectFields,
   type ProjectFields,
 } from '../projectWrites'
-import type { AiActionProposal, AiActionType } from './protocol'
+import type { AiActionProposal, AiActionType, AiScheduleWindow } from './protocol'
 import { resolveAiAction } from './targets'
 import { buildSchedulePlan, type ScheduleBlockView } from '../../schedulePlan'
 import { AI_WRITE_OPERATION_TTL_MS } from '../writeProtocol'
@@ -53,8 +53,7 @@ export interface ScheduleActionCandidate {
   operationId: string
   type: 'schedule.plan'
   date: string
-  availableStart: string
-  availableEnd: string
+  windows: AiScheduleWindow[]
   blocks: ScheduleBlockView[]
   expectedDocumentFingerprint: string
   createdAt: string
@@ -193,13 +192,12 @@ export function buildAiActionCandidate(
   if (!options.permissions?.has('plan:write')) return fail('缺少 plan:write 权限')
   if (actionInput.type === 'schedule.plan') {
     const changes = actionInput.changes
-    if (!changes.date || !changes.availableStart || !changes.availableEnd || !changes.blocks) {
+    if (!changes.date || !changes.windows || !changes.blocks) {
       return fail('排期参数不完整')
     }
     const built = buildSchedulePlan(projects, {
       date: changes.date,
-      availableStart: changes.availableStart,
-      availableEnd: changes.availableEnd,
+      windows: changes.windows,
       blocks: changes.blocks,
     })
     if (built.ok === false) return fail(built.error)
@@ -216,8 +214,7 @@ export function buildAiActionCandidate(
           operationId,
           type: 'schedule.plan',
           date: changes.date,
-          availableStart: changes.availableStart,
-          availableEnd: changes.availableEnd,
+          windows: changes.windows,
           blocks: built.blocks,
           expectedDocumentFingerprint: fingerprintProjects(projects),
           createdAt: now,
@@ -505,8 +502,7 @@ export function executeAiActionCandidate(
     const data = candidate.candidate
     const built = buildSchedulePlan(projects, {
       date: data.date,
-      availableStart: data.availableStart,
-      availableEnd: data.availableEnd,
+      windows: data.windows,
       blocks: data.blocks.map(block => ({
         projectId: block.projectId,
         stageId: block.stageId,

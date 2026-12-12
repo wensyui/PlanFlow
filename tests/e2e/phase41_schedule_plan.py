@@ -55,8 +55,7 @@ def operation(blocks, proposal_id):
             "target": {},
             "changes": {
                 "date": DATE,
-                "availableStart": "09:00",
-                "availableEnd": "12:00",
+                "windows": [{"start": "09:00", "end": "10:00"}, {"start": "14:00", "end": "16:00"}],
                 "blocks": blocks,
             },
         },
@@ -84,6 +83,17 @@ def planned_at(task_id):
     return check
 
 
+def planned_slots(task_id):
+    def check(projects):
+        for project in projects:
+            for stage in project["stages"]:
+                for task in stage["tasks"]:
+                    if task["id"] == task_id:
+                        return task.get("plannedSlots") or []
+        return []
+    return check
+
+
 def test_schedule_preview_confirm_cancel_and_conflict(browser, url, state):
     context, page = new_page(browser, [], [])
     try:
@@ -93,27 +103,31 @@ def test_schedule_preview_confirm_cancel_and_conflict(browser, url, state):
         page.wait_for_selector("text=服务端已启用", timeout=10000)
 
         state.update(operation([
-            block("sched-p1-t1", "09:00", "09:45"),
-            block("sched-p1-t4", "11:00", "11:30"),
+            block("sched-p1-t1", "09:00", "09:30"),
+            block("sched-p1-t1", "14:00", "14:30"),
+            block("sched-p1-t4", "15:00", "15:30"),
         ], "op-schedule-1"))
-        page.locator(".ai-assistant-composer textarea").fill("帮我安排 2026-12-12 上午 9 点到 12 点的任务")
+        page.locator(".ai-assistant-composer textarea").fill("帮我安排 2026-12-12 上午和下午的任务")
         page.get_by_role("button", name="发送").click()
         page.wait_for_selector("[data-ai-schedule-preview]", timeout=15000)
         preview = page.locator("[data-ai-schedule-preview]").last
         text = preview.inner_text()
         assert "智能每日计划" in text and DATE in text, text
-        assert "09:00–12:00" in text, text
+        assert "09:00–10:00、14:00–16:00" in text, text
         assert "待排期任务一" in text and "智能排期项目" in text, text
-        assert "09:00–09:45" in text and "11:00–11:30" in text, text
+        assert "09:00–09:30" in text and "14:00–14:30" in text and "15:00–15:30" in text, text
         assert "预计" in text, text
 
         preview.get_by_role("button", name="确认排期").click()
         page.wait_for_selector('[data-ai-operation-state="applied"]', timeout=10000)
-        assert wait_cloud(lambda projects: planned_at("sched-p1-t1")(projects) == (f"{DATE}T09:00", f"{DATE}T09:45"))
-        assert wait_cloud(lambda projects: planned_at("sched-p1-t4")(projects) == (f"{DATE}T11:00", f"{DATE}T11:30"))
+        assert wait_cloud(lambda projects: planned_slots("sched-p1-t1")(projects) == [
+            {"start": f"{DATE}T09:00", "end": f"{DATE}T09:30"},
+            {"start": f"{DATE}T14:00", "end": f"{DATE}T14:30"},
+        ])
+        assert wait_cloud(lambda projects: planned_at("sched-p1-t4")(projects) == (f"{DATE}T15:00", f"{DATE}T15:30"))
 
         # Cancel a second valid batch and verify no task is written.
-        state.update(operation([block("sched-p1-t5", "11:45", "12:00")], "op-schedule-2"))
+        state.update(operation([block("sched-p1-t5", "15:45", "16:00")], "op-schedule-2"))
         page.locator(".ai-assistant-composer textarea").fill("帮我重新安排待排期任务二")
         page.get_by_role("button", name="发送").click()
         page.wait_for_selector("[data-ai-schedule-preview]", timeout=15000)
@@ -123,7 +137,7 @@ def test_schedule_preview_confirm_cancel_and_conflict(browser, url, state):
         assert planned_at("sched-p1-t5")(STATE["data"]["ai-user"]) == ("", "")
 
         # Existing block conflict must fail before a preview/write.
-        state.update(operation([block("sched-p1-t2", "10:30", "11:30")], "op-schedule-3"))
+        state.update(operation([block("sched-p1-t2", "14:45", "15:45")], "op-schedule-3"))
         page.locator(".ai-assistant-composer textarea").fill("再安排一次冲突时段")
         page.get_by_role("button", name="发送").click()
         page.wait_for_selector(".ai-op-empty.error", timeout=15000)

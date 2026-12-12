@@ -38,7 +38,7 @@ export function AiSchedulePreview({
         <div className="eyebrow">DAILY PLAN · CANDIDATE · NOT APPLIED</div>
         <h3>智能每日计划</h3>
         <p className="ai-op-target">
-          <CalendarDays size={14}/> {candidate.date} · 可用 {candidate.availableStart}–{candidate.availableEnd}
+          <CalendarDays size={14}/> {candidate.date} · 可用 {candidate.windows.map(window => `${window.start}–${window.end}`).join('、')}
         </p>
       </div>
       <span className={`ai-op-badge ${expired ? 'danger' : ''}`}>{expired ? '已过期' : '待确认'}</span>

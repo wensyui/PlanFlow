@@ -1,4 +1,4 @@
-import type { Priority, Project, ProjectStatus, QuadrantLevel, Stage, Status, Task } from '../types'
+import type { PlannedSlot, Priority, Project, ProjectStatus, QuadrantLevel, Stage, Status, Task } from '../types'
 import { dateToDayNumber, formatMonthDay, localDateString } from '../date'
 import { valuesEqual } from '../stableJson'
 
@@ -13,6 +13,11 @@ export const allTasks = (project: Project) => project.stages.flatMap(stage => st
 export const doneCount = (project: Project) => allTasks(project).filter(task => task.status === 'done').length
 export const progress = (project: Project) => allTasks(project).length ? Math.round(doneCount(project) / allTasks(project).length * 100) : 0
 export const stageProgress = (stage: Stage) => stage.tasks.length ? Math.round(stage.tasks.filter(task => task.status === 'done').length / stage.tasks.length * 100) : 0
+
+export function taskSlots(task: Pick<Task, 'plannedStart' | 'plannedEnd' | 'plannedSlots'>): PlannedSlot[] {
+  if (task.plannedSlots?.length) return task.plannedSlots
+  return task.plannedStart && task.plannedEnd ? [{ start: task.plannedStart, end: task.plannedEnd }] : []
+}
 
 export const emptyTask = (): Task => ({
   id: uid(), title: '', description: '', status: 'todo', priority: 'medium',
@@ -69,12 +74,22 @@ function outsideRange(value: string, min: string | undefined, max: string | unde
 }
 
 /** Task date/time pairs must be coherent before saving. Date-only fields may share a day. */
-export function taskTimeError(task: { startDate: string; dueDate: string; plannedStart?: string; plannedEnd?: string }, bounds?: DateBounds): string | null {
+export function taskTimeError(task: {
+  startDate: string
+  dueDate: string
+  plannedStart?: string
+  plannedEnd?: string
+  plannedSlots?: PlannedSlot[]
+}, bounds?: DateBounds): string | null {
   if (task.startDate && task.dueDate && task.startDate > task.dueDate) return '开始日期不能晚于截止日期'
+  const slots = taskSlots(task)
   const hasStart = Boolean(task.plannedStart)
   const hasEnd = Boolean(task.plannedEnd)
-  if (hasStart !== hasEnd) return '计划开始和计划结束必须同时填写，或同时留空'
-  if (hasStart && hasEnd && task.plannedStart! >= task.plannedEnd!) return '计划结束时间必须晚于计划开始时间'
+  if (!slots.length && hasStart !== hasEnd) return '计划开始和计划结束必须同时填写，或同时留空'
+  for (const slot of slots) {
+    if (!slot.start || !slot.end) return '计划开始和计划结束必须同时填写，或同时留空'
+    if (slot.start >= slot.end) return '计划结束时间必须晚于计划开始时间'
+  }
   if (bounds) {
     for (const [value, label] of [[task.startDate, '任务开始日期'], [task.dueDate, '任务截止日期']] as const) {
       if (!value) continue
@@ -83,13 +98,17 @@ export function taskTimeError(task: { startDate: string; dueDate: string; planne
       const stageIssue = outsideRange(value, bounds.stageStart, bounds.stageEnd, `${label}（阶段范围）`)
       if (stageIssue) return stageIssue
     }
-    for (const [value, label] of [[task.plannedStart, '计划开始日期'], [task.plannedEnd, '计划结束日期']] as const) {
-      if (!value) continue
-      const date = value.slice(0, 10)
-      const projectIssue = outsideRange(date, bounds.projectStart, bounds.projectEnd, `${label}（项目范围）`)
+    for (const slot of slots) {
+      const date = slot.start.slice(0, 10)
+      const projectIssue = outsideRange(date, bounds.projectStart, bounds.projectEnd, '计划开始日期（项目范围）')
       if (projectIssue) return projectIssue
-      const stageIssue = outsideRange(date, bounds.stageStart, bounds.stageEnd, `${label}（阶段范围）`)
+      const stageIssue = outsideRange(date, bounds.stageStart, bounds.stageEnd, '计划开始日期（阶段范围）')
       if (stageIssue) return stageIssue
+      const endDate = slot.end.slice(0, 10)
+      const endProjectIssue = outsideRange(endDate, bounds.projectStart, bounds.projectEnd, '计划结束日期（项目范围）')
+      if (endProjectIssue) return endProjectIssue
+      const endStageIssue = outsideRange(endDate, bounds.stageStart, bounds.stageEnd, '计划结束日期（阶段范围）')
+      if (endStageIssue) return endStageIssue
     }
   }
   return null

@@ -630,8 +630,7 @@ try {
             target: {},
             changes: {
               date: '2026-12-10',
-              availableStart: '09:00',
-              availableEnd: '12:00',
+              windows: [{ start: '09:00', end: '12:00' }],
               blocks: [{
                 projectId: 'p1', stageId: 's1', taskId: 't1',
                 start: '2026-12-10T09:00', end: '2026-12-10T09:45',

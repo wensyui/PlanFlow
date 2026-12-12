@@ -77,7 +77,7 @@ const AI_AUTO_OPERATION_PROMPT = [
   '可用操作类型：task.create / task.update / task.delete / checkin_task.create / checkin_task.update / checkin_task.delete / project.create / project.update / schedule.plan。',
   'target 可用字段：taskId、taskTitle、projectId、projectTitle、stageId、stageTitle、checkinTaskId、checkinTaskTitle；优先使用上下文中的 ID，没有 ID 时可用唯一标题。',
   'changes 可用字段：title、description、category、color、startDate、endDate、dueDate、priority、status。日期必须输出 YYYY-MM-DD，并根据上方“用户本地日期”换算“今天/明天/后天/本周/12月15日”等相对日期。',
-  'schedule.plan 的 target 必须是 {}；changes 必须是 {"date":"YYYY-MM-DD","availableStart":"HH:mm","availableEnd":"HH:mm","blocks":[{"projectId":"...","stageId":"...","taskId":"...","start":"YYYY-MM-DDTHH:mm","end":"YYYY-MM-DDTHH:mm"}]}；只能使用上下文中未完成、尚未排期任务的 ID；一次最多 20 个；日期或连续可用窗口不明确时必须追问，不得猜测。',
+  'schedule.plan 的 target 必须是 {}；changes 必须是 {"date":"YYYY-MM-DD","windows":[{"start":"HH:mm","end":"HH:mm"}],"blocks":[{"projectId":"...","stageId":"...","taskId":"...","start":"YYYY-MM-DDTHH:mm","end":"YYYY-MM-DDTHH:mm"}]}；windows 可以是多个不连续时段，blocks 可以安排多个任务，也可以把同一任务拆成多个不重叠时间块；只能使用上下文中未完成、尚未排期任务的 ID；用户未指定任务时，可从这些任务中选择，但不得编造；一次最多 20 个时间块；日期或可用时间窗口不明确时必须追问，不得猜测，不得要求用户把多个时段改成连续窗口。',
   'task.create 必须有 title；task.update / task.delete 必须有 taskId 或 taskTitle；checkin_task.update / delete 必须有 checkinTaskId 或 checkinTaskTitle；project.update 必须有 projectId 或 projectTitle。',
   '常驻打卡只能使用 checkin_task.*，绝不能创建成普通任务。用户说“没有开始和截止日期”时省略 startDate/endDate，不要补默认日期。',
   '上下文数据中 tasks 是普通任务，checkins 是常驻打卡；两者的 ID 和标题不能混用。',

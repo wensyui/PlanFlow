@@ -26,6 +26,11 @@ export interface AiActionTarget {
   checkinTaskTitle?: string
 }
 
+export interface AiScheduleWindow {
+  start: string
+  end: string
+}
+
 export interface AiScheduleBlock {
   projectId: string
   stageId: string
@@ -45,6 +50,7 @@ export interface AiActionChanges {
   priority?: Priority
   status?: Status | ProjectStatus
   date?: string
+  windows?: AiScheduleWindow[]
   availableStart?: string
   availableEnd?: string
   blocks?: AiScheduleBlock[]
@@ -66,7 +72,7 @@ const TARGET_KEYS = new Set([
 const CHANGE_KEYS = new Set([
   'title', 'description', 'category', 'color', 'startDate', 'endDate',
   'dueDate', 'priority', 'status',
-  'date', 'availableStart', 'availableEnd', 'blocks',
+  'date', 'windows', 'availableStart', 'availableEnd', 'blocks',
 ])
 const PRIORITIES: readonly Priority[] = ['high', 'medium', 'low']
 const TASK_STATUSES: readonly Status[] = ['todo', 'doing', 'done', 'paused']
@@ -130,24 +136,41 @@ function readTarget(value: unknown, allowed: readonly string[]): AiActionTarget 
 function readScheduleChanges(value: unknown): AiActionChanges {
   if (!isPlainObject(value)) throw new Error('changes 必须是对象')
   for (const key of Object.keys(value)) {
-    if (!['date', 'availableStart', 'availableEnd', 'blocks'].includes(key)) {
+    if (!['date', 'windows', 'availableStart', 'availableEnd', 'blocks'].includes(key)) {
       throw new Error(`changes 包含不允许的字段：${key.slice(0, 30)}`)
     }
   }
   const date = readText(value, 'date', 10)
-  const availableStart = readText(value, 'availableStart', 5)
-  const availableEnd = readText(value, 'availableEnd', 5)
   if (!date || !isDateString(date)) throw new Error('计划日期格式无效')
   const clock = /^([01]\d|2[0-3]):[0-5]\d$/
-  if (!availableStart || !clock.test(availableStart) || !availableEnd || !clock.test(availableEnd)) {
-    throw new Error('可用时间格式无效，请使用 HH:mm')
+  let windows: { start: string; end: string }[] = []
+  if (value.windows !== undefined) {
+    if (!Array.isArray(value.windows) || value.windows.length === 0) throw new Error('可用时间窗口不能为空')
+    if (value.windows.length > 8) throw new Error('一次最多提供 8 个可用时间窗口')
+    for (const rawWindow of value.windows) {
+      if (!isPlainObject(rawWindow)) throw new Error('可用时间窗口格式无效')
+      for (const key of Object.keys(rawWindow)) {
+        if (!['start', 'end'].includes(key)) throw new Error(`可用时间窗口包含不允许的字段：${key.slice(0, 30)}`)
+      }
+      const start = readText(rawWindow, 'start', 5)
+      const end = readText(rawWindow, 'end', 5)
+      if (!start || !clock.test(start) || !end || !clock.test(end)) throw new Error('可用时间格式无效，请使用 HH:mm')
+      if (start >= end) throw new Error('可用窗口结束时间必须晚于开始时间')
+      windows.push({ start, end })
+    }
+  } else {
+    const availableStart = readText(value, 'availableStart', 5)
+    const availableEnd = readText(value, 'availableEnd', 5)
+    if (!availableStart || !clock.test(availableStart) || !availableEnd || !clock.test(availableEnd)) {
+      throw new Error('可用时间格式无效，请使用 HH:mm')
+    }
+    if (availableStart >= availableEnd) throw new Error('可用结束时间必须晚于开始时间')
+    windows = [{ start: availableStart, end: availableEnd }]
   }
-  if (availableStart >= availableEnd) throw new Error('可用结束时间必须晚于开始时间')
   const rawBlocks = value.blocks
   if (!Array.isArray(rawBlocks) || rawBlocks.length === 0) throw new Error('排期任务不能为空')
-  if (rawBlocks.length > SCHEDULE_MAX_BLOCKS) throw new Error(`一次最多排期 ${SCHEDULE_MAX_BLOCKS} 个任务`)
+  if (rawBlocks.length > SCHEDULE_MAX_BLOCKS) throw new Error(`一次最多排期 ${SCHEDULE_MAX_BLOCKS} 个时间块`)
   const blocks: AiScheduleBlock[] = []
-  const seen = new Set<string>()
   for (const raw of rawBlocks) {
     if (!isPlainObject(raw)) throw new Error('排期时间块格式无效')
     for (const key of Object.keys(raw)) {
@@ -168,11 +191,9 @@ function readScheduleChanges(value: unknown): AiActionChanges {
     if (start.slice(0, 10) !== date || end.slice(0, 10) !== date) {
       throw new Error('排期时间必须位于计划日期')
     }
-    if (seen.has(taskId)) throw new Error('同一任务在批量计划中重复出现')
-    seen.add(taskId)
     blocks.push({ projectId, stageId, taskId, start, end })
   }
-  return { date, availableStart, availableEnd, blocks }
+  return { date, windows, blocks }
 }
 
 function readChanges(
@@ -258,7 +279,7 @@ export function parseAiActionProposal(
       'checkin_task.delete': [],
       'project.create': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
       'project.update': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
-      'schedule.plan': ['date', 'availableStart', 'availableEnd', 'blocks'],
+      'schedule.plan': ['date', 'windows', 'availableStart', 'availableEnd', 'blocks'],
     }
     const target = readTarget(value.target, targetAllowed[type])
     if (['task.update', 'task.delete'].includes(type) && !target.taskId && !target.taskTitle) {

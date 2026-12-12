@@ -3,6 +3,7 @@ export type Priority = 'high' | 'medium' | 'low'
 export type ProjectStatus = 'todo' | 'active' | 'paused' | 'done' | 'archived'
 export type QuadrantLevel = 'high' | 'low'
 export interface Subtask { id: string; title: string; done: boolean; description?: string; children?: Subtask[] }
+export interface PlannedSlot { start: string; end: string }
 export interface Task {
   id: string; title: string; description: string; status: Status; priority: Priority;
   startDate: string; dueDate: string; estimatedHours: number; completionCriteria: string;
@@ -10,7 +11,7 @@ export interface Task {
   resources: { id: string; title: string; url: string }[];
   actualHours?: number; manualActualHours?: number; focusSeconds?: number; tags?: string[]; completedAt?: string;
   importance?: QuadrantLevel; urgency?: QuadrantLevel;
-  plannedStart?: string; plannedEnd?: string
+  plannedStart?: string; plannedEnd?: string; plannedSlots?: PlannedSlot[]
 }
 export interface Stage { id: string; title: string; description: string; startDate: string; endDate: string; tasks: Task[] }
 export interface Project {

@@ -29,6 +29,7 @@ export function buildProjectFromTemplate(
       delete next.completedAt
       delete next.plannedStart
       delete next.plannedEnd
+      delete next.plannedSlots
       delete next.actualHours
       delete next.manualActualHours
       delete next.focusSeconds
