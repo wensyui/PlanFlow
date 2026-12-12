@@ -453,8 +453,8 @@ def test_schedule_mobile_cross_day(browser, url):
         page.locator('.mobile-more-list button[data-page="schedule"]').click()
         page.wait_for_selector(".unscheduled-panel", timeout=5000)
         first = page.locator(".unscheduled-task").first
-        first.locator(".schedule-task-menu-btn").click()
-        first.get_by_role("button", name="精确安排").click()
+        assert first.locator(".schedule-task-menu-btn").count() == 0
+        first.click()
         page.wait_for_selector(".modal", timeout=5000)
         page.locator(".modal input[type=date]").fill("2026-12-02")
         page.locator(".modal input[type=time]").fill("09:00")

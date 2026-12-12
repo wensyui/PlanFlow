@@ -43,6 +43,11 @@ def project_fixture():
                  {"start": f"{DATE}T17:00", "end": f"{DATE}T18:00"},
                  {"start": f"{DATE}T19:00", "end": f"{DATE}T20:00"},
              ]),
+        task("p44-t4", "待排打卡任务", checkinId="checkin-b"),
+        task("p44-t5", "这是一个很长的待安排任务名称用于验证自然换行"),
+        task("p44-t6", "这是一个很长的已排期任务名称用于验证自然换行",
+             plannedStart=f"{DATE}T21:00", plannedEnd=f"{DATE}T22:00",
+             plannedSlots=[{"start": f"{DATE}T21:00", "end": f"{DATE}T22:00"}]),
     ]
     tasks.extend(task(f"p44-u{index:02d}", f"待排任务 {index:02d}") for index in range(1, 21))
     project = {
@@ -64,6 +69,9 @@ def project_fixture():
             "pomodoroSettings": {"focusMinutes": 25, "shortBreakMinutes": 5, "longBreakMinutes": 15, "longBreakEvery": 4},
             "checkinTasks": [{
                 "id": "checkin-a", "title": "阅读", "description": "", "startDate": "", "endDate": "",
+                "createdAt": "2026-12-01T00:00:00Z",
+            }, {
+                "id": "checkin-b", "title": "运动", "description": "", "startDate": "", "endDate": "",
                 "createdAt": "2026-12-01T00:00:00Z",
             }],
             "checkinRecords": [], "tombstones": [], "hourlySummaries": [], "checkinSummaries": [], "overdueMarks": [],
@@ -135,6 +143,7 @@ def test_desktop_slots(browser, url):
         open_schedule(page, url)
         assert page.locator('.schedule-block[data-schedule-task="p44-t1"]').count() == 2
         assert page.locator('.schedule-block[data-schedule-task="p44-t1"].has-checkin').count() == 2
+        assert page.locator('.unscheduled-task .schedule-task-menu-btn').count() > 0
 
         # A scheduled task remains in the repeat pool and can be dragged in again.
         repeat = page.locator('.scheduled-repeat-task', has_text="旧单段任务").first
@@ -247,30 +256,133 @@ def test_desktop_slots(browser, url):
 
 
 def test_mobile_layout(browser, url):
-    context, page, errors = mobile_context(browser)
+    context, page, errors = mobile_context(browser, 320)
     try:
         seed_local_projects(page, url, project_fixture())
         page.goto(f"{url}/#schedule", wait_until="domcontentloaded")
         wait_app(page)
         controls = page.locator(".schedule-date-controls")
         assert page.locator(".schedule-date-summary").is_visible()
-        assert "expanded" not in (controls.get_attribute("class") or "")
+        assert page.locator('input[aria-label="计划日期"]').count() == 1
         page.locator('input[aria-label="计划日期"]').fill(DATE)
         page.wait_for_timeout(300)
         assert "expanded" not in (controls.get_attribute("class") or "")
         assert page.locator('.schedule-block[data-schedule-task="p44-t1"]').count() == 2
         assert page.locator('.schedule-block[data-schedule-task="p44-t1"].has-checkin').count() == 2
         assert page.locator('.schedule-block[data-schedule-task="p44-t1"] .schedule-checkin-btn').first.is_visible()
-        add_button = page.locator('.schedule-block[data-schedule-task="p44-t1"] .schedule-block-add').first
-        assert add_button.is_visible()
-        add_button.click()
+
+        # Date remains a compact selector; previous/next still switch dates.
+        page.get_by_role("button", name="前一天").click()
+        page.wait_for_timeout(150)
+        assert page.locator('input[aria-label="计划日期"]').input_value() == "2026-12-11"
+        page.get_by_role("button", name="后一天").click()
+        page.wait_for_timeout(150)
+        assert page.locator('input[aria-label="计划日期"]').input_value() == DATE
+
+        # The mobile timeline has no add control or draggable splitter.
+        assert not page.locator(".schedule-splitter").is_visible()
+        assert not page.locator('.schedule-block[data-schedule-task="p44-t1"] .schedule-block-add').first.is_visible()
+        title_metrics = page.evaluate("""() => {
+          const block = document.querySelector('.schedule-block[data-schedule-task="p44-t1"]');
+          const title = block.querySelector('.schedule-block-main b');
+          const br = block.getBoundingClientRect();
+          const tr = title.getBoundingClientRect();
+          const handles = [...block.querySelectorAll('.schedule-resize')].map(el => el.getBoundingClientRect());
+          const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+          return {
+            text: title.innerText,
+            width: tr.width,
+            height: tr.height,
+            scrollWidth: title.scrollWidth,
+            clientWidth: title.clientWidth,
+            scrollHeight: title.scrollHeight,
+            clientHeight: title.clientHeight,
+            inside: tr.left >= br.left - 0.5 && tr.right <= br.right + 0.5 && tr.top >= br.top - 0.5 && tr.bottom <= br.bottom + 0.5,
+            overlaps: handles.some(rect => overlap(tr, rect)),
+          };
+        }""")
+        assert title_metrics["text"] == "多段任务", title_metrics
+        assert title_metrics["width"] > 0 and title_metrics["height"] > 0, title_metrics
+        assert title_metrics["scrollWidth"] <= title_metrics["clientWidth"] + 1, title_metrics
+        assert title_metrics["scrollHeight"] <= title_metrics["clientHeight"] + 1, title_metrics
+        assert title_metrics["inside"], title_metrics
+        assert not title_metrics["overlaps"], title_metrics
+
+        # The pending board no longer renders a check-in button or its text.
+        panel = page.locator(".unscheduled-panel")
+        board_checkin = panel.locator(".unscheduled-task", has_text="待排打卡任务").first
+        assert board_checkin.count() == 1
+        assert board_checkin.locator(".schedule-checkin-btn, .schedule-checkin-missing").count() == 0
+        assert "今日打卡" not in board_checkin.inner_text()
+
+        # Pending task names wrap naturally; the mobile menu is gone and tapping opens exact scheduling.
+        long_pending = panel.locator(".unscheduled-task", has_text="这是一个很长的待安排任务名称用于验证自然换行").first
+        assert long_pending.count() == 1
+        assert long_pending.locator(".schedule-task-menu-btn").count() == 0
+        pending_text_style = long_pending.locator(".schedule-task-main b").evaluate("""el => ({
+          whiteSpace: getComputedStyle(el).whiteSpace,
+          textOverflow: getComputedStyle(el).textOverflow,
+          overflow: getComputedStyle(el).overflow,
+          lineClamp: getComputedStyle(el).webkitLineClamp,
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+        })""")
+        assert pending_text_style["whiteSpace"] == "normal", pending_text_style
+        assert pending_text_style["textOverflow"] == "clip", pending_text_style
+        assert pending_text_style["overflow"] == "visible", pending_text_style
+        assert pending_text_style["lineClamp"] in ("none", "normal"), pending_text_style
+        assert pending_text_style["scrollHeight"] <= pending_text_style["clientHeight"] + 1, pending_text_style
+        long_pending.click()
         page.wait_for_selector(".modal", timeout=5000)
-        page.get_by_role("button", name="保存安排").click()
+        assert "安排任务时间段" in page.locator(".modal").inner_text()
+        assert page.locator(".task-drawer").count() == 0
+        page.locator(".modal").get_by_role("button", name="取消").click()
         page.wait_for_selector(".modal", state="detached", timeout=5000)
-        assert len(stored_task(page, "p44-t1")["plannedSlots"]) == 3
+
+        # Scheduled repeat-task names also wrap naturally.
+        repeat_name = page.locator('.scheduled-repeat-task', has_text="这是一个很长的已排期任务名称用于验证自然换行").first.locator(".schedule-task-main b")
+        repeat_style = repeat_name.evaluate("""el => ({
+          whiteSpace: getComputedStyle(el).whiteSpace,
+          textOverflow: getComputedStyle(el).textOverflow,
+          overflow: getComputedStyle(el).overflow,
+          lineClamp: getComputedStyle(el).webkitLineClamp,
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+        })""")
+        assert repeat_style["whiteSpace"] == "normal", repeat_style
+        assert repeat_style["textOverflow"] == "clip", repeat_style
+        assert repeat_style["overflow"] == "visible", repeat_style
+        assert repeat_style["lineClamp"] in ("none", "normal"), repeat_style
+        assert repeat_style["scrollHeight"] <= repeat_style["clientHeight"] + 1, repeat_style
+
+        # Timeline blocks keep opening task details.
+        page.locator('.schedule-block[data-schedule-task="p44-t1"]').first.click()
+        page.wait_for_selector(".task-drawer", timeout=5000)
+        page.locator('.task-drawer button[aria-label="关闭任务详情"]').click()
+        page.wait_for_selector(".task-drawer", state="detached", timeout=5000)
+
+        # The board collapses from its title arrow to give the timeline full width.
+        timeline = page.locator(".schedule-panel")
+        expanded_width = timeline.bounding_box()["width"]
+        collapse = page.get_by_role("button", name="收起待安排任务")
+        assert collapse.is_visible()
+        assert page.locator(".schedule-board-toggle").count() == 1
+        assert not page.locator(".schedule-board-toggle").is_visible()
+        collapse_style = collapse.evaluate("el => ({border: getComputedStyle(el).borderTopWidth, background: getComputedStyle(el).backgroundColor, radius: getComputedStyle(el).borderRadius})")
+        assert collapse_style == {"border": "0px", "background": "rgba(0, 0, 0, 0)", "radius": "0px"}, collapse_style
+        collapse.click()
+        page.wait_for_timeout(150)
+        assert not panel.is_visible()
+        collapsed_width = timeline.bounding_box()["width"]
+        assert collapsed_width > expanded_width + 40, (expanded_width, collapsed_width)
+        expand = page.get_by_role("button", name="展开待安排任务")
+        assert expand.is_visible()
+        expand.click()
+        page.wait_for_timeout(150)
+        assert panel.is_visible()
+        assert abs(timeline.bounding_box()["width"] - expanded_width) <= 2
 
         # The unscheduled groups must be scrollable all the way to the last card.
-        panel = page.locator(".unscheduled-panel")
         metrics = panel.evaluate("el => ({scrollHeight: el.scrollHeight, clientHeight: el.clientHeight})")
         assert metrics["scrollHeight"] > metrics["clientHeight"], metrics
         last = page.locator(".unscheduled-task").last
@@ -280,7 +392,7 @@ def test_mobile_layout(browser, url):
         assert panel_box and last_box
         assert last_box["y"] < panel_box["y"] + panel_box["height"] + 1
         assert not errors
-        print("PASS mobile collapsed date bar, check-in style and full board scroll")
+        print("PASS mobile compact date, board arrow, exact schedule, natural names and detail click")
     finally:
         context.close()
 

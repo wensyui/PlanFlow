@@ -111,7 +111,7 @@ def test_touch_schedule_and_layout(browser, url):
             assert geometry["boardLeft"] >= geometry["timelineRight"] - 1, geometry
             assert abs(geometry["boardTop"] - geometry["timelineTop"]) <= 2, geometry
             assert geometry["boardWidth"] > geometry["timelineWidth"], geometry
-            assert 0.28 <= geometry["timelineWidth"] / geometry["layoutWidth"] <= 0.37, geometry
+            assert 0.40 <= geometry["timelineWidth"] / geometry["layoutWidth"] <= 0.50, geometry
             assert geometry["gridScroll"] > geometry["gridClient"], geometry
             assert overflow(page) <= 1
 

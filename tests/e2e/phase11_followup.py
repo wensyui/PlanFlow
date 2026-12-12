@@ -182,7 +182,7 @@ def test_mobile_followup_layout(browser, url):
         assert geometry["boardLeft"] >= geometry["timelineRight"] - 1, geometry
         assert abs(geometry["boardTop"] - geometry["timelineTop"]) <= 2, geometry
         assert geometry["boardWidth"] > geometry["timelineWidth"], geometry
-        assert 0.28 <= geometry["ratio"] <= 0.38, geometry
+        assert 0.40 <= geometry["ratio"] <= 0.50, geometry
         assert overflow(page) <= 1
 
         assert not errors, errors
@@ -227,13 +227,14 @@ def test_mobile_widths_and_ace_viewport(browser, url):
             assert overflow(page) <= 1, (label, "pomodoro", overflow(page))
             page.locator(".modal [data-modal-close]").click()
 
-            # Schedule modal with two-column date/time controls.
+            # Clicking a mobile pending task opens exact scheduling directly.
             page.goto(f"{url}/#schedule", wait_until="domcontentloaded")
             wait_app(page)
             first_task = page.locator(".unscheduled-task").first
-            first_task.locator(".schedule-task-menu-btn").click()
-            first_task.get_by_role("button", name="精确安排").click()
+            assert first_task.locator(".schedule-task-menu-btn").count() == 0
+            first_task.click()
             page.wait_for_selector(".modal", timeout=5000)
+            assert "安排任务时间段" in page.locator(".modal").inner_text()
             assert page.locator(".modal").evaluate("el => el.scrollWidth - el.clientWidth") <= 1, (label, "schedule modal")
             assert overflow(page) <= 1, (label, "schedule modal page")
             page.locator(".modal [data-modal-close]").click()
