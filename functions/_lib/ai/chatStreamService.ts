@@ -343,6 +343,7 @@ async function recordSuccessUsage(
   usage: AIProviderUsage,
   pricing: AiModelPricingRow | null,
   invalidOutput: boolean,
+  invalidOutputCode: string | null = null,
 ): Promise<boolean> {
   const price = pricing
     ? {
@@ -377,7 +378,7 @@ async function recordSuccessUsage(
     output_cost_cny: cost.outputCostCny,
     total_cost_cny: cost.totalCostCny,
     cost_status: cost.costStatus,
-    error_code: invalidOutput ? 'invalid_ai_output' : null,
+    error_code: invalidOutput ? (invalidOutputCode || 'invalid_ai_output') : null,
   }
   try {
     await input.store.insertUsageEvent(event)
@@ -438,20 +439,43 @@ function clipHistoryContent(content: string): string {
     : content
 }
 
+const OPERATION_STATE_LABELS: Record<string, string> = {
+  pending: '待确认',
+  applied: '已应用',
+  cancelled: '已取消',
+  failed: '已失败',
+  expired: '已过期',
+}
+
+/** Operation replies have empty text; keep a short marker so the next turn sees a completed pair. */
+function historyContentOf(row: AiChatMessageRow): string {
+  const content = typeof row.content === 'string' ? row.content : ''
+  if (content.trim()) return content
+  if (row.role !== 'assistant' || !isPlainObject(row.operation)) return ''
+  const record = row.operation
+  const action = isPlainObject(record.operation) ? record.operation : record
+  const type = typeof action.type === 'string' ? action.type : ''
+  const state = typeof record.state === 'string' ? record.state : 'pending'
+  const stateLabel = OPERATION_STATE_LABELS[state] ?? '待确认'
+  return `[操作候选${type ? `：${type}` : ''}，状态：${stateLabel}]`
+}
+
 /** Keeps the newest whole turns within the server's existing message limits. */
 function trimStoredHistory(rows: AiChatMessageRow[], excludedIds: Set<string>): AIMessage[] {
   const candidates = rows
     .filter(row => !excludedIds.has(row.id))
-    .filter(row => (row.role === 'user' || row.role === 'assistant') && row.content.trim())
+    .filter(row => row.role === 'user' || row.role === 'assistant')
+    .map(row => ({ row, content: historyContentOf(row) }))
+    .filter(item => item.content)
     .slice(-(AI_CHAT_MAX_MESSAGES - 1))
   const kept: AIMessage[] = []
   let chars = 0
   const maxChars = Math.max(0, AI_CHAT_MAX_TOTAL_CHARS - AI_CHAT_MAX_MESSAGE_CHARS)
   for (let index = candidates.length - 1; index >= 0; index -= 1) {
-    const row = candidates[index]
-    const content = clipHistoryContent(row.content)
+    const item = candidates[index]
+    const content = clipHistoryContent(item.content)
     if (kept.length > 0 && chars + content.length > maxChars) break
-    kept.unshift({ role: row.role, content })
+    kept.unshift({ role: item.row.role, content })
     chars += content.length
   }
   return kept
@@ -524,7 +548,9 @@ function replayAssistantEvents(
     event: 'error',
     data: {
       code,
-      message: code === 'request_cancelled' ? '该回答已停止' : '该回答未完整结束',
+      message: code === 'invalid_ai_output_length'
+        ? 'AI 输出因长度上限被截断，请缩小计划后重试'
+        : code === 'request_cancelled' ? '该回答已停止' : '该回答未完整结束',
       retryable: true,
       partial: Boolean(reply.content),
     },
@@ -690,12 +716,15 @@ export async function* runAiChatStream(
   let usage = emptyUsage()
   const bufferResponse = effectiveFeature === 'mutate'
     || (effectiveFeature === 'auto' && effectiveIntent === 'operation')
+  const outputTokenLimit = effectiveIntent === 'operation'
+    ? Math.max(values.maxOutputTokens, MAX_MUTATE_OUTPUT_TOKENS)
+    : values.maxOutputTokens
 
   try {
     const request = {
       messages,
       responseFormat: bufferResponse ? 'json' as const : 'text' as const,
-      maxOutputTokens: values.maxOutputTokens,
+      maxOutputTokens: outputTokenLimit,
       temperature: values.temperature,
       signal: deps.signal,
     }
@@ -742,31 +771,48 @@ export async function* runAiChatStream(
   const latencyMs = Math.max(0, Date.now() - startedAt)
   let actualFeature: 'query' | 'mutate' = effectiveFeature === 'mutate' ? 'mutate' : 'query'
   let invalidOutput = false
+  let invalidOutputCode: string | null = null
   let invalidOutputMessage = 'AI 未返回有效的结构化操作'
   let proposal: { proposalId: string; operation: unknown } | null = null
   let clarificationAnswer = ''
+  const truncated = finishReason === 'length'
 
   if (effectiveFeature === 'auto' && effectiveIntent === 'operation') {
     actualFeature = 'mutate'
-    const parsed = parseOperationIntentOutput(answer, timeContext.today)
-    if (!parsed.ok) {
+    if (truncated) {
       invalidOutput = true
-      invalidOutputMessage = `AI 返回的操作无效：${(parsed as { error?: string }).error || '参数无效'}`
-    } else if (parsed.action) {
-      proposal = { proposalId: crypto.randomUUID(), operation: parsed.action }
+      invalidOutputCode = 'invalid_ai_output_length'
+      invalidOutputMessage = 'AI 输出因长度上限被截断，请缩小计划后重试'
     } else {
-      clarificationAnswer = parsed.clarification
-      answer = parsed.clarification
+      const parsed = parseOperationIntentOutput(answer, timeContext.today)
+      if (!parsed.ok) {
+        invalidOutput = true
+        invalidOutputCode = 'invalid_ai_output'
+        invalidOutputMessage = `AI 返回的操作无效：${(parsed as { error?: string }).error || '参数无效'}`
+      } else if (parsed.action) {
+        proposal = { proposalId: crypto.randomUUID(), operation: parsed.action }
+      } else {
+        clarificationAnswer = parsed.clarification
+        answer = parsed.clarification
+      }
     }
   } else if (effectiveFeature === 'mutate') {
-    const mutation = parseMutationOutput(answer)
-    if (!mutation.ok) {
+    if (truncated) {
       invalidOutput = true
-    } else if (mutation.operation) {
-      proposal = { proposalId: crypto.randomUUID(), operation: mutation.operation }
+      invalidOutputCode = 'invalid_ai_output_length'
+      invalidOutputMessage = 'AI 输出因长度上限被截断，请缩小计划后重试'
+    } else {
+      const mutation = parseMutationOutput(answer)
+      if (!mutation.ok) {
+        invalidOutput = true
+        invalidOutputCode = 'invalid_ai_output'
+      } else if (mutation.operation) {
+        proposal = { proposalId: crypto.randomUUID(), operation: mutation.operation }
+      }
     }
   } else if (!answer.trim()) {
     invalidOutput = true
+    invalidOutputCode = 'invalid_ai_output'
     invalidOutputMessage = 'AI 未返回回答，请稍后重试'
   }
 
@@ -785,7 +831,7 @@ export async function* runAiChatStream(
     occurredAt,
     latencyMs,
     feature: actualFeature,
-  }, usage, pricing, invalidOutput)
+  }, usage, pricing, invalidOutput, invalidOutputCode)
 
   if (clarificationAnswer) {
     yield { event: 'answer', data: { delta: clarificationAnswer } }
@@ -801,14 +847,14 @@ export async function* runAiChatStream(
     operation: proposal,
     usage: { ...usageView(usage), usageRecorded },
     finish_reason: finishReason,
-    error_code: invalidOutput ? 'invalid_ai_output' : null,
+    error_code: invalidOutput ? (invalidOutputCode || 'invalid_ai_output') : null,
   })
 
   if (persisted === 'ok') {
     await trimConversation(deps, userId, conversation, generation)
   }
   if (invalidOutput) {
-    yield errorEvent(new HttpError(502, 'invalid_ai_output', invalidOutputMessage), false)
+    yield errorEvent(new HttpError(502, invalidOutputCode || 'invalid_ai_output', invalidOutputMessage), false)
     return
   }
   if (persisted === 'stale') {

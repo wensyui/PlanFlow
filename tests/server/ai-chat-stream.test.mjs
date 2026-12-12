@@ -182,10 +182,10 @@ try {
 
   const historyMessage = ({
     id, seq, role, content, feature = 'query', requestId = 'old-1',
-    clientMessageId = null, replyToMessageId = null,
+    clientMessageId = null, replyToMessageId = null, operation = null,
   }) => ({
     id, conversation_id: 'conv-1', user_id: userId, seq, generation: 1,
-    role, status: 'complete', feature, content, operation: null, usage: null,
+    role, status: 'complete', feature, content, operation, usage: null,
     model: 'mock-model', request_id: requestId, client_message_id: clientMessageId,
     reply_to_message_id: replyToMessageId,
     finish_reason: role === 'assistant' ? 'stop' : null, error_code: null,
@@ -293,6 +293,7 @@ try {
     assert.match(provider.calls[0].request.messages[0].content, /本次请求已由服务端判定为普通问答或数据查询/)
     assert.doesNotMatch(provider.calls[0].request.messages[0].content, /PLANFLOW_ACTION_/)
     assert.doesNotMatch(provider.calls[0].request.messages[0].content, /当前为只读模式/)
+    assert.equal(provider.calls[0].request.maxOutputTokens, 1024)
     assert.equal(events[0].data.intent, 'query')
   })
 
@@ -498,10 +499,77 @@ try {
     )
     assert.equal(events[0].data.intent, 'operation')
     assert.match(provider.calls[0].request.messages[0].content, /子任务最多 3 层/)
+    assert.equal(provider.calls[0].request.maxOutputTokens, 4096)
     const operation = events.find(item => item.event === 'operation')
     assert.ok(operation)
     assert.equal(operation.data.operation.type, 'plan.create')
     assert.equal(operation.data.operation.changes.stages[0].tasks[0].subtasks[0].subtasks[0].title, '极限')
+  })
+
+  test('empty assistant operation replies remain as history markers', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    conversationStore.messages.push(
+      historyMessage({
+        id: 'q1', seq: 1, role: 'user', content: '创建常驻打卡「洗澡」，没有开始和截止日期。',
+        feature: 'mutate', clientMessageId: 'c-q1',
+      }),
+      historyMessage({
+        id: 'a1', seq: 2, role: 'assistant', content: '', feature: 'mutate', replyToMessageId: 'q1',
+        operation: { proposalId: 'old-checkin', operation: { type: 'checkin_task.create' }, state: 'applied' },
+      }),
+    )
+    const provider = new MockProvider([
+      {
+        type: 'text',
+        delta: JSON.stringify({
+          action: {
+            type: 'plan.create', target: {},
+            changes: {
+              title: '英语学习项目', startDate: '2026-12-12', endDate: '2027-01-31',
+              stages: [{ title: '词汇积累', tasks: [{ title: '每日单词' }] }],
+            },
+          },
+          clarification: '',
+        }),
+      },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(
+      userId,
+      { question: '帮我创建一个完整的英语学习项目计划', feature: 'auto', clientMessageId: 'c-q2' },
+      makeDeps(store, provider, { conversationStore }),
+    )
+    const sent = provider.calls[0].request.messages.map(item => item.content)
+    const markerIndex = sent.findIndex(item => item.includes('[操作候选：checkin_task.create，状态：已应用]'))
+    assert.ok(markerIndex > 0)
+    assert.match(sent[markerIndex - 1], /创建常驻打卡/)
+    assert.match(sent.at(-1), /英语学习项目/)
+    const operation = events.find(item => item.event === 'operation')
+    assert.ok(operation)
+    assert.equal(operation.data.operation.type, 'plan.create')
+    assert.equal(events.some(item => item.event === 'operation' && item.data.operation.type === 'checkin_task.create'), false)
+  })
+
+  test('operation truncation returns an explicit error and no candidate', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'text', delta: '{"action":{"type":"plan.create","changes":{"title":"英语"' },
+      { type: 'finish', reason: 'length' },
+    ])
+    const events = await collect(
+      userId,
+      { question: '帮我制定一个英语学习计划', feature: 'auto', clientMessageId: 'c-truncated' },
+      makeDeps(store, provider),
+    )
+    assert.equal(events.some(item => item.event === 'operation'), false)
+    const error = events.find(item => item.event === 'error')
+    assert.ok(error)
+    assert.equal(error.data.code, 'invalid_ai_output_length')
+    assert.match(error.data.message, /截断/)
+    assert.equal(provider.calls[0].request.maxOutputTokens, 4096)
+    assert.equal(store.events[0].status, 'invalid_output')
+    assert.equal(store.events[0].error_code, 'invalid_ai_output_length')
   })
 
   test('answered or cancelled history is not re-processed by a later query', async () => {
@@ -693,6 +761,7 @@ try {
     assert.ok(operation)
     assert.equal(operation.data.operation.type, 'schedule.plan')
     assert.match(provider.calls[0].request.messages[0].content, /schedule\.plan/)
+    assert.equal(provider.calls[0].request.maxOutputTokens, 4096)
     assert.equal(events.at(-1).event, 'done')
   })
 
