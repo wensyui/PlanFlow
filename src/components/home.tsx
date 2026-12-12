@@ -1,21 +1,23 @@
 import { ArrowRight, CalendarDays, CheckCircle2, Clock3, FolderKanban, Plus, Sparkles, Target } from 'lucide-react'
 import type { Project, Stage, Task } from '../types'
-import { allTasks, greetingForHour } from '../lib/plan'
+import { allTasks, greetingForHour, pickTodayFocus } from '../lib/plan'
 import { EmptyState, Metric } from './common'
 import { ProjectCard } from './project'
 import { TaskLine } from './task'
 
 type TaskRef = { p: Project; s: Stage; t: Task }
 
-export function HomePage({today,liveProjects,sortedLiveProjects,totals,todayTasks,upcoming,onNewProject,onOpenProject,onSeeAll,onOpenTask,onDoneTask,onDuplicate,onPin,onEditProject,onDeleteProject,onArchiveProject,onSeeToday}:{today:string;liveProjects:Project[];sortedLiveProjects:Project[];totals:{tasks:number;done:number};todayTasks:TaskRef[];upcoming:TaskRef[];onNewProject:()=>void;onOpenProject:(id:string)=>void;onSeeAll:()=>void;onOpenTask:(ref:TaskRef)=>void;onDoneTask:(ref:TaskRef)=>void;onDuplicate:(project:Project)=>void;onPin:(id:string)=>void;onEditProject:(project:Project)=>void;onDeleteProject:(project:Project)=>void;onArchiveProject:(project:Project)=>void;onSeeToday:()=>void}) {
+export function HomePage({today,liveProjects,sortedLiveProjects,totals,todayTasks,upcoming,onNewProject,onOpenProject,onSeeAll,onOpenTask,onDoneTask,onDuplicate,onPin,onEditProject,onDeleteProject,onArchiveProject,onSeeToday,onOpenDailyPlan}:{today:string;liveProjects:Project[];sortedLiveProjects:Project[];totals:{tasks:number;done:number};todayTasks:TaskRef[];upcoming:TaskRef[];onNewProject:()=>void;onOpenProject:(id:string)=>void;onSeeAll:()=>void;onOpenTask:(ref:TaskRef)=>void;onDoneTask:(ref:TaskRef)=>void;onDuplicate:(project:Project)=>void;onPin:(id:string)=>void;onEditProject:(project:Project)=>void;onDeleteProject:(project:Project)=>void;onArchiveProject:(project:Project)=>void;onSeeToday:()=>void;onOpenDailyPlan:()=>void}) {
   const dateLabel = new Date(`${today}T00:00:00`).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'}).toUpperCase()
-  const focus = sortedLiveProjects[0]
+  const now = new Date()
+  const focus = pickTodayFocus(liveProjects, today, now.getHours() * 60 + now.getMinutes())
+  const range = (slot: { start: string; end: string }) => `${slot.start.slice(11,16)}–${slot.end.slice(11,16)}`
   const doing = liveProjects.flatMap(allTasks).filter(task=>task.status==='doing').length
   const todo = liveProjects.flatMap(allTasks).filter(task=>task.status==='todo').length
   return <>
     <div className="welcome-row"><div><div className="eyebrow">{dateLabel}</div><h1>{greetingForHour(new Date().getHours())}，今天也向目标推进一点。</h1><p>把注意力放在下一步，进度自然会发生。</p></div><button className="primary-btn" onClick={onNewProject}><Plus size={17}/> 新建项目</button></div>
     <div className="metric-grid"><Metric icon={<FolderKanban/>} label="项目总数" value={liveProjects.length.toString()} hint={`${liveProjects.filter(project=>project.status==='active').length} 个进行中`} tone="violet"/><Metric icon={<CheckCircle2/>} label="已完成任务" value={totals.done.toString()} hint={`共 ${totals.tasks} 项任务`} tone="green"/><Metric icon={<Target/>} label="整体完成率" value={`${totals.tasks?Math.round(totals.done/totals.tasks*100):0}%`} hint="所有项目汇总" tone="blue"/><Metric icon={<Clock3/>} label="进行中的任务" value={doing.toString()} hint={`另有 ${todo} 项待开始`} tone="amber"/></div>
-    {focus&&<section className="focus-panel panel"><div className="focus-main"><span className="muted-label">当前关注</span><b>{focus.title}</b><small>{focus.stages.find(stage=>stage.tasks.some(task=>task.status==='doing'))?.title||focus.stages[0]?.title||'准备开始'}</small></div><div className="focus-next"><span className="muted-label">下一项待办</span><b>{allTasks(focus).find(task=>task.status!=='done')?.title||'全部任务已完成'}</b></div><button className="secondary-btn small" onClick={()=>onOpenProject(focus.id)}>进入项目 <ArrowRight size={14}/></button></section>}
+    <section className="focus-panel panel"><div className="focus-main"><span className="muted-label">当前关注</span><b>{focus.current?.task.title||'当前时段空闲'}</b><small>{focus.current?`${focus.current.project.title} · ${focus.current.stage.title}`:'今天这个时段没有安排任务'}</small>{focus.current&&<small className="focus-time">{range(focus.current.slot)}</small>}</div><div className="focus-next"><span className="muted-label">下一项</span><b>{focus.next?.task.title||'今天没有后续安排'}</b><small>{focus.next?`${range(focus.next.slot)} · ${focus.next.project.title}`:'可以从待安排任务中拖入时间轴'}</small></div><button className="secondary-btn small" onClick={onOpenDailyPlan}>进入今日计划 <ArrowRight size={14}/></button></section>
     <div className="section-heading"><div><h2>我的项目</h2><p>持续关注的重要目标</p></div><button className="text-btn" onClick={onSeeAll}>查看全部 <ArrowRight size={15}/></button></div>
     <div className="project-grid">{sortedLiveProjects.map(project=><ProjectCard key={project.id} project={project} onClick={()=>onOpenProject(project.id)} onDuplicate={()=>onDuplicate(project)} onPin={()=>onPin(project.id)} onEdit={()=>onEditProject(project)} onDelete={()=>onDeleteProject(project)} onArchive={()=>onArchiveProject(project)}/>)}</div>
     <div className="home-lower">

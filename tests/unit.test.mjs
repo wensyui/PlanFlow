@@ -24,6 +24,7 @@ try {
     path.join(root, 'src', 'storage.ts'),
     path.join(root, 'src', 'cloudDraft.ts'),
     path.join(root, 'src', 'lib', 'plan.ts'),
+    path.join(root, 'src', 'lib', 'schedulePlan.ts'),
     path.join(root, 'src', 'lib', 'reviews.ts'),
     path.join(root, 'src', 'lib', 'statsPeriod.ts'),
     path.join(root, 'src', 'lib', 'statsMetrics.ts'),
@@ -84,7 +85,8 @@ try {
   const { mergeProjectDocuments, mergeKeepingBoth, duplicateProject } = require(path.join(outDir, 'merge.js'))
   const { decideRemoteUpdate } = require(path.join(outDir, 'syncDecision.js'))
   const { readDraft, writeDraft, clearDraft, readAck, writeAck, readEmergencyDraft, writeEmergencyDraft, CLOUD_DRAFT_PREFIX } = require(path.join(outDir, 'cloudDraft.js'))
-  const { effectiveQuadrant, greetingForHour, intervalError, safeResourceHref, taskSlots, taskTimeError } = require(path.join(outDir, 'lib', 'plan.js'))
+  const { effectiveQuadrant, greetingForHour, intervalError, safeResourceHref, taskSlots, taskTimeError, addTaskSlot, removeTaskSlot, replaceTaskSlot, withTaskSlots, pickTodayFocus } = require(path.join(outDir, 'lib', 'plan.js'))
+  const { findScheduleConflict } = require(path.join(outDir, 'lib', 'schedulePlan.js'))
   const { checkinDayInfo, checkinRange, countRecords, isCheckinActive } = require(path.join(outDir, 'lib', 'checkin.js'))
   const { createCheckinTaskInDocument, deleteCheckinTaskFromDocument } = require(path.join(outDir, 'lib', 'ai', 'checkinWrites.js'))
   const { addSubtaskNode, allSubtasksDone, countSubtasks, moveSubtaskNode, removeSubtaskNode, subtaskBoxState, taskBoxState, toggleSubtaskTree, updateSubtaskTitle } = require(path.join(outDir, 'lib', 'checklist.js'))
@@ -726,12 +728,76 @@ try {
       const normalized = normalizeProjects(input)
       const slots = normalized.projects[0].stages[0].tasks[0].plannedSlots
       assert.deepEqual(slots, task.plannedSlots)
+      assert.equal(normalized.projects[0].stages[0].tasks[0].plannedStart, '2026-12-02T09:00')
       assert.equal(normalized.report.changed, false)
       assert.equal(taskTimeError({ startDate: '', dueDate: '', plannedSlots: slots }), null)
       assert.equal(taskTimeError({
         startDate: '', dueDate: '',
         plannedSlots: [{ start: '2026-12-02T14:30', end: '2026-12-02T14:00' }],
       }), '计划结束时间必须晚于计划开始时间')
+    }],
+    ['slot helpers keep plannedSlots authoritative and preserve other slots', () => {
+      const task = statsTask('slot-task', {
+        plannedStart: '2026-12-12T09:00', plannedEnd: '2026-12-12T10:00',
+      })
+      const multi = addTaskSlot(task, '2026-12-12T14:00', '2026-12-12T15:00')
+      assert.deepEqual(multi.plannedSlots, [
+        { start: '2026-12-12T09:00', end: '2026-12-12T10:00' },
+        { start: '2026-12-12T14:00', end: '2026-12-12T15:00' },
+      ])
+      assert.equal(multi.plannedStart, '2026-12-12T09:00')
+      const moved = replaceTaskSlot(multi, multi.plannedSlots[1], '2026-12-12T16:00', '2026-12-12T17:00')
+      assert.deepEqual(moved.plannedSlots, [
+        { start: '2026-12-12T09:00', end: '2026-12-12T10:00' },
+        { start: '2026-12-12T16:00', end: '2026-12-12T17:00' },
+      ])
+      assert.equal(moved.plannedStart, '2026-12-12T09:00')
+      const single = removeTaskSlot(moved, moved.plannedSlots[0])
+      assert.deepEqual(single.plannedSlots, undefined)
+      assert.equal(single.plannedStart, '2026-12-12T16:00')
+      const cleared = removeTaskSlot(single, { start: '2026-12-12T16:00', end: '2026-12-12T17:00' })
+      assert.equal(cleared.plannedStart, undefined)
+      assert.equal(cleared.plannedEnd, undefined)
+      assert.deepEqual(taskSlots(cleared), [])
+      const stale = withTaskSlots({ ...task, plannedSlots: multi.plannedSlots, plannedStart: '2026-12-12T18:00', plannedEnd: '2026-12-12T19:00' }, multi.plannedSlots)
+      assert.equal(stale.plannedStart, '2026-12-12T09:00')
+    }],
+    ['schedule conflicts include other slots of the same task', () => {
+      const taskA = statsTask('multi-conflict-a')
+      taskA.plannedSlots = [
+        { start: '2026-12-12T09:00', end: '2026-12-12T10:00' },
+        { start: '2026-12-12T14:00', end: '2026-12-12T15:00' },
+      ]
+      const taskB = statsTask('multi-conflict-b')
+      const project = statsProject('multi-conflict', [taskA, taskB])
+      assert.match(findScheduleConflict([project], taskA, '2026-12-12T09:30', '2026-12-12T09:45'), /时间冲突/)
+      assert.equal(findScheduleConflict([project], taskA, '2026-12-12T09:30', '2026-12-12T09:45', taskA.plannedSlots[0]), null)
+      assert.match(findScheduleConflict([project], taskA, '2026-12-12T14:30', '2026-12-12T14:45', taskA.plannedSlots[0]), /时间冲突/)
+    }],
+    ['today focus picks current and next planned slots without project fallback', () => {
+      const done = statsTask('focus-done', {
+        status: 'done',
+        plannedSlots: [{ start: '2026-12-12T09:00', end: '2026-12-12T10:00' }],
+      })
+      const first = statsTask('focus-first', {
+        plannedSlots: [
+          { start: '2026-12-12T09:00', end: '2026-12-12T10:00' },
+          { start: '2026-12-12T14:00', end: '2026-12-12T15:00' },
+        ],
+      })
+      const second = statsTask('focus-second', {
+        plannedSlots: [{ start: '2026-12-12T10:00', end: '2026-12-12T11:00' }],
+      })
+      const project = statsProject('focus-project', [done, first, second])
+      const atNineThirty = pickTodayFocus([project], '2026-12-12', 9 * 60 + 30)
+      assert.equal(atNineThirty.current?.task.id, 'focus-first')
+      assert.equal(atNineThirty.next?.task.id, 'focus-second')
+      const atElevenThirty = pickTodayFocus([project], '2026-12-12', 11 * 60 + 30)
+      assert.equal(atElevenThirty.current, null)
+      assert.equal(atElevenThirty.next?.task.id, 'focus-first')
+      const later = pickTodayFocus([project], '2026-12-12', 14 * 60 + 30)
+      assert.equal(later.current?.task.id, 'focus-first')
+      assert.equal(later.next, null)
     }],
     ['plan meta round-trips through the reserved project record', () => {
       const base = demo()

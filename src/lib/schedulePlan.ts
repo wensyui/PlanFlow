@@ -1,6 +1,6 @@
-import type { Project, Task } from '../types'
+import type { PlannedSlot, Project, Task } from '../types'
 import { isDateString, isDateTimeLocal } from '../date'
-import { taskSlots } from './plan'
+import { samePlannedSlot, taskSlots, withTaskSlots } from './plan'
 import type { AiScheduleWindow } from './ai/actions/protocol'
 import { AI_SCHEDULE_MAX_BLOCKS } from './ai/actions/protocol'
 
@@ -56,21 +56,23 @@ function overlaps(a: { start: string; end: string }, b: { start: string; end: st
 }
 
 /**
- * Shared conflict rule for manual scheduling and AI batch scheduling. The
- * target task itself is ignored; every slot of every other scheduled task is
- * checked, including multi-slot tasks.
+ * Shared conflict rule for manual scheduling and AI batch scheduling. Every
+ * slot participates, including other slots of the target task. A manual move
+ * may ignore only the slot being moved.
  */
 export function findScheduleConflict(
   projects: readonly Project[],
   target: { id: string },
   start: string,
   end: string,
+  ignoreSlot?: PlannedSlot,
 ): string | null {
   for (const project of projects) {
     for (const stage of project.stages) {
       for (const task of stage.tasks) {
-        if (task.id === target.id) continue
+        const isTarget = task.id === target.id
         for (const slot of taskSlots(task)) {
+          if (isTarget && ignoreSlot && samePlannedSlot(slot, ignoreSlot)) continue
           if (overlaps(slot, { start, end })) {
             return `与「${task.title}」时间冲突（${slot.start.replace('T', ' ')} – ${slot.end.replace('T', ' ')}）`
           }
@@ -97,10 +99,7 @@ function replaceTaskPlan(projects: Project[], ref: TaskRef, start: string, end: 
               ...stage,
               tasks: stage.tasks.map(task => {
                 if (task.id !== ref.task.id) return task
-                const next = { ...task, plannedStart: slots[0].start, plannedEnd: slots[0].end }
-                if (slots.length > 1) next.plannedSlots = slots
-                else delete next.plannedSlots
-                return next
+                return withTaskSlots(task, slots)
               }),
             }),
       })

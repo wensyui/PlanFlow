@@ -3138,3 +3138,80 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
 .schedule-checkin-btn { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 5px; border: 1px solid #dfe2f0; border-radius: 6px; background: #fff; color: #5f67ca; font-size: 8.5px; font-weight: 700; white-space: nowrap; }
 .schedule-checkin-btn:disabled { color: #a4a8b8; opacity: .65; }
 .schedule-checkin-missing { flex: none; color: #a9554f; font-size: 8.5px; white-space: nowrap; }
+
+/* Daily plan UX: per-slot scheduling, board resize, compact mobile date bar. */
+.schedule-date-current { position: relative; display: flex; align-items: center; min-width: 0; }
+.schedule-date-summary { display: none; align-items: center; gap: 5px; font-size: 12px; color: #4f5568; white-space: nowrap; }
+.schedule-date-input { min-width: 132px; }
+.schedule-timeline-actions { display: flex; align-items: center; gap: 7px; flex: none; }
+.schedule-board-toggle { white-space: nowrap; }
+.schedule-layout { grid-template-columns: minmax(0,1fr) 10px minmax(240px,var(--schedule-board-width,310px)); gap: 6px; align-items: start; }
+.schedule-splitter { position: sticky; top: 80px; align-self: start; height: min(700px, calc(100vh - 100px)); border-radius: 6px; cursor: col-resize; touch-action: none; background: linear-gradient(90deg,transparent 4px,#e4e6ef 4px,#e4e6ef 6px,transparent 6px); }
+.schedule-splitter:hover { background: linear-gradient(90deg,transparent 4px,#c9cde0 4px,#c9cde0 6px,transparent 6px); }
+.schedule-layout.board-resizing, .schedule-layout.board-resizing * { cursor: col-resize!important; user-select: none; }
+.schedule-layout.board-collapsed { grid-template-columns: minmax(0,1fr); }
+.schedule-layout.board-collapsed .schedule-splitter, .schedule-layout.board-collapsed .unscheduled-panel { display: none; }
+.schedule-group { flex: none; }
+.schedule-block.has-checkin { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--checkin-color, #6d75df) 45%, transparent), 0 2px 8px rgba(32,38,74,.06); }
+.schedule-task-card.has-checkin { box-shadow: inset 3px 0 0 var(--checkin-color, #6d75df); }
+.schedule-block.has-checkin .schedule-checkin-btn,
+.schedule-task-card.has-checkin .schedule-checkin-btn { border-color: color-mix(in srgb, var(--checkin-color, #5f67ca) 35%, #dfe2f0); background: color-mix(in srgb, var(--checkin-color, #5f67ca) 9%, #fff); color: var(--checkin-color, #5f67ca); }
+.focus-time { font-variant-numeric: tabular-nums; }
+
+@media (max-width: 1100px) {
+  .schedule-layout { grid-template-columns: minmax(0,1fr); }
+  .schedule-layout.board-collapsed { grid-template-columns: minmax(0,1fr); }
+  .schedule-splitter, .schedule-board-toggle { display: none; }
+  .schedule-layout.board-collapsed .unscheduled-panel { display: block; }
+}
+
+@media (max-width: 767px) {
+  .schedule-date-controls { width: 100%; gap: 6px; flex-wrap: nowrap; }
+  .schedule-date-current { flex: 1; min-width: 0; height: 34px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+  .schedule-date-summary { display: flex; height: 100%; padding: 0 9px; font-size: 12px; }
+  .schedule-date-controls .schedule-date-input { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0; border: 0; opacity: 0; }
+  .schedule-date-controls.expanded .schedule-date-current { flex: 1 1 100%; order: 5; height: 38px; }
+  .schedule-date-controls.expanded .schedule-date-summary { display: none; }
+  .schedule-date-controls.expanded .schedule-date-input { position: static; opacity: 1; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .schedule-date-controls .schedule-today-btn { display: none; }
+  .schedule-date-controls.expanded .schedule-today-btn { display: inline-flex; }
+  .schedule-layout,
+  .schedule-layout.board-collapsed { display: grid; grid-template-columns: minmax(0,34%) minmax(0,1fr); gap: 8px; align-items: start; }
+  .schedule-splitter, .schedule-board-toggle { display: none; }
+  .schedule-layout.board-collapsed .unscheduled-panel { display: flex; }
+  .unscheduled-panel { height: var(--schedule-height, min(calc(100dvh - 248px), 540px)); max-height: var(--schedule-height, min(calc(100dvh - 248px), 540px)); min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+  .unscheduled-panel > .panel-heading,
+  .unscheduled-panel > .schedule-group,
+  .unscheduled-panel > .schedule-board-empty { flex: 0 0 auto; }
+  .schedule-checkin-btn { height: 18px; padding: 0 4px; gap: 2px; font-size: 7.5px; max-width: 68px; overflow: hidden; text-overflow: ellipsis; }
+  .schedule-checkin-btn svg { width: 10px; height: 10px; flex: none; }
+}
+
+@media (max-width: 767px) {
+  .schedule-block .schedule-block-add { position: absolute; top: 50%; right: 0; width: 14px; height: 14px; min-width: 14px; padding: 0; transform: translateY(-50%); border: 1px solid #d8dcec; border-radius: 4px; background: rgba(255,255,255,.94); color: #767dd0; z-index: 5; }
+  .schedule-block .schedule-block-add svg { width: 9px; height: 9px; }
+  .schedule-block.has-checkin .schedule-checkin-btn { max-width: 58px; }
+}
+
+@media (max-width: 767px) {
+  .schedule-date-controls.expanded { flex-wrap: wrap; }
+  .schedule-date-controls.expanded .schedule-date-current { border-color: transparent; background: transparent; overflow: visible; }
+}
+
+/* Already-scheduled tasks can be dragged into the timeline again. */
+.schedule-repeat-section { flex: none; margin-top: 10px; padding-top: 8px; border-top: 1px dashed #e2e4ee; }
+.schedule-repeat-head { width: 100%; border: 0; background: transparent; display: flex; align-items: center; gap: 6px; padding: 3px 2px 6px; color: #5e6478; font-size: 10px; text-align: left; }
+.schedule-repeat-head span { flex: 1; font-weight: 700; }
+.schedule-repeat-head small { font-size: 9px; color: var(--muted); }
+.schedule-repeat-list { display: grid; gap: 5px; }
+.schedule-repeat-task { margin-bottom: 0; background: #fbfaff; border-style: dashed; }
+@media (max-width: 767px) {
+  .unscheduled-panel > .schedule-repeat-section { flex: 0 0 auto; }
+  .schedule-repeat-head { font-size: 9.5px; }
+  .schedule-repeat-head small { font-size: 8.5px; }
+}
+
+@media (min-width: 361px) and (max-width: 767px) {
+  .schedule-block .schedule-block-add { width: 18px; height: 18px; min-width: 18px; }
+  .schedule-block .schedule-block-add svg { width: 10px; height: 10px; }
+}

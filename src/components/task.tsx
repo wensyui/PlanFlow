@@ -4,7 +4,7 @@ import {
   Link as LinkIcon, ListTodo, Pause, Pencil, Play, Plus, RefreshCw, Repeat, Sparkles, Square, Tag, Target, Timer, Trash2, X,
 } from 'lucide-react'
 import type { ActiveTimer, CheckinTask, FocusSession, Project, Stage, Status, Task, TimeEntry } from '../types'
-import { fmt, priorityLabel, safeResourceHref, statusLabel, taskTimeError, uid } from '../lib/plan'
+import { fmt, priorityLabel, safeResourceHref, statusLabel, taskSlots, taskTimeError, uid } from '../lib/plan'
 import { countSubtasks, subtaskBoxState, taskBoxState } from '../lib/checklist'
 import { formatHours, manualActualHours, timedHours } from '../lib/actualHours'
 import { formatDuration } from '../lib/meta'
@@ -35,8 +35,6 @@ export function TaskModal({task,tagOptions,dateBounds,manualActualHours: manualH
     const message=taskTimeError({
       startDate:String(fd.get('startDate')||''),
       dueDate:String(fd.get('dueDate')||''),
-      plannedStart:String(fd.get('plannedStart')||''),
-      plannedEnd:String(fd.get('plannedEnd')||''),
     },dateBounds)
     if(message){setError(message);return}
     setError('')
@@ -49,8 +47,7 @@ export function TaskModal({task,tagOptions,dateBounds,manualActualHours: manualH
     <div className="form-two"><label>优先级<Select name="priority" defaultValue={task?.priority||'medium'}><option value="high">高</option><option value="medium">中</option><option value="low">低</option></Select></label><label>任务状态<Select name="status" defaultValue={task?.status||'todo'}><option value="todo">待开始</option><option value="doing">进行中</option><option value="paused">已暂停</option><option value="done">已完成</option></Select></label></div>
     <div className="form-two"><label>开始日期<input name="startDate" type="date" defaultValue={task?.startDate}/></label><label>截止日期<input name="dueDate" type="date" defaultValue={task?.dueDate}/></label></div>
     <div className="form-two"><label>预计耗时（小时）<input name="hours" type="number" min="0" step="0.5" defaultValue={task?.estimatedHours||2}/></label><label>手工实际耗时（小时）<input name="manualActualHours" type="number" min="0" step="0.25" defaultValue={manualHours}/></label></div>
-    <div className="form-two"><label>计划开始<input name="plannedStart" type="datetime-local" defaultValue={task?.plannedStart}/></label><label>计划结束<input name="plannedEnd" type="datetime-local" defaultValue={task?.plannedEnd}/></label></div>
-    <p className="form-hint">计划开始/结束用于“每日计划”的小时时间轴；必须同时填写，且结束时间晚于开始时间。手工实际耗时是未计时的补录时间，计时记录会额外累计。</p>
+    <p className="form-hint">手工实际耗时是未计时的补录时间，计时记录会额外累计。任务排期统一在「每日计划」中编辑。</p>
     {allowCheckin&&<div className="form-field checkin-link-field">
       <span className="form-field-label">关联打卡 <small>一个任务最多关联一个打卡</small></span>
       <div className="checkin-link-row">
@@ -116,6 +113,7 @@ function SubtaskTree({nodes,depth,onToggle,onEdit,onDelete,onMove,onAdd}:{nodes:
 export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,onAddNote,onAddSubtask,onDeleteSubtask,onEditSubtask,onMoveSubtask,onDeleteNote,onEditNote,onEdit,onDelete,activeTimer,timerSeconds,timeEntries,focusSessions,onTimerStart,onTimerPause,onTimerResume,onTimerFinish,onFocusStart,onDeleteTimeEntry,onDeleteFocusSession,checkinTask,checkinTodayCount,checkinActive,onCheckIn}:{project:Project;stage:Stage;task:Task;onClose:()=>void;onToggleSubtask:(id:string,done:boolean)=>void;onStatus:(s:Status)=>void;onAddNote:(content:string)=>void;onAddSubtask:(title:string,parentId?:string)=>void;onDeleteSubtask:(id:string)=>void;onEditSubtask:(id:string,title:string)=>void;onMoveSubtask:(id:string,direction:-1|1)=>void;onDeleteNote:(id:string)=>void;onEditNote:(id:string,date:string,content:string)=>void;onEdit:()=>void;onDelete:()=>void;activeTimer:ActiveTimer|null;timerSeconds:number;timeEntries:TimeEntry[];focusSessions:FocusSession[];onTimerStart:()=>void;onTimerPause:()=>void;onTimerResume:()=>void;onTimerFinish:()=>void;onFocusStart:()=>void;onDeleteTimeEntry:(entry:TimeEntry)=>void;onDeleteFocusSession:(session:FocusSession)=>void;checkinTask?:CheckinTask|null;checkinTodayCount?:number;checkinActive?:boolean;onCheckIn?:(task:CheckinTask)=>void}) {
   const counts=countSubtasks(task.subtasks)
   const completed=counts.done
+  const scheduleSlots=taskSlots(task)
   const subtaskPercent=counts.total?Math.round(completed/counts.total*100):task.status==='done'?100:0
   const [noteText,setNoteText]=useState('')
   const [confirmClose,setConfirmClose]=useState(false)
@@ -159,7 +157,7 @@ export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,
           <span className={`status-pill ${task.status}`}>{statusLabel[task.status]}</span>
           <span className={`priority-label ${task.priority}`}><Flag size={12}/>{priorityLabel[task.priority]}</span>
           {task.startDate&&<span className="tag-muted"><CalendarDays size={13}/>{fmt(task.startDate)} 开始</span>}
-          {task.dueDate&&<span className="tag-muted"><CalendarDays size={13}/>{fmt(task.dueDate)} 截止</span>}{task.plannedStart&&<span className="tag-muted"><Clock size={13}/>{task.plannedStart.replace('T',' ')} 开始计划</span>}
+          {task.dueDate&&<span className="tag-muted"><CalendarDays size={13}/>{fmt(task.dueDate)} 截止</span>}{scheduleSlots.length>0&&<span className="tag-muted"><Clock size={13}/>{scheduleSlots.length>1?`计划 ${scheduleSlots.length} 段 · 首段 ${scheduleSlots[0].start.replace('T',' ')}`:`${scheduleSlots[0].start.replace('T',' ')} 开始计划`}</span>}
           {task.estimatedHours>0&&<span className="tag-muted"><Clock size={13}/>预计 {formatHours(task.estimatedHours)}h · 实际 {formatHours(task.actualHours??0)}h（手工 {formatHours(taskManual)}h + 计时 {formatHours(taskTimed)}h{(task.focusSeconds??0)>0?` + 专注 ${formatHours((task.focusSeconds??0)/3600)}h`:''}）</span>}
           {task.tags?.map(tag=><span className="task-tag" key={tag}><Tag size={11}/>{tag}</span>)}
         </div>

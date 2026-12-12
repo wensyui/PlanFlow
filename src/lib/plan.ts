@@ -19,6 +19,98 @@ export function taskSlots(task: Pick<Task, 'plannedStart' | 'plannedEnd' | 'plan
   return task.plannedStart && task.plannedEnd ? [{ start: task.plannedStart, end: task.plannedEnd }] : []
 }
 
+export function samePlannedSlot(a: PlannedSlot, b: PlannedSlot): boolean {
+  return a.start === b.start && a.end === b.end
+}
+
+/**
+ * plannedSlots is the authoritative schedule. plannedStart/plannedEnd stay as
+ * a legacy projection of the first slot so older readers and the task time
+ * validator keep working.
+ */
+export function withTaskSlots(task: Task, slots: PlannedSlot[]): Task {
+  const next = { ...task }
+  const normalized = slots.map(slot => ({ start: slot.start, end: slot.end }))
+  if (!normalized.length) {
+    delete next.plannedStart
+    delete next.plannedEnd
+    delete next.plannedSlots
+    return next
+  }
+  next.plannedStart = normalized[0].start
+  next.plannedEnd = normalized[0].end
+  if (normalized.length > 1) next.plannedSlots = normalized
+  else delete next.plannedSlots
+  return next
+}
+
+export function addTaskSlot(task: Task, start: string, end: string): Task {
+  return withTaskSlots(task, [...taskSlots(task), { start, end }])
+}
+
+export function replaceTaskSlot(task: Task, slot: PlannedSlot, start: string, end: string): Task {
+  let found = false
+  const slots = taskSlots(task).map(item => {
+    if (found || !samePlannedSlot(item, slot)) return item
+    found = true
+    return { start, end }
+  })
+  return found ? withTaskSlots(task, slots) : task
+}
+
+export function removeTaskSlot(task: Task, slot: PlannedSlot): Task {
+  let found = false
+  const slots = taskSlots(task).filter(item => {
+    if (found || !samePlannedSlot(item, slot)) return true
+    found = true
+    return false
+  })
+  return found ? withTaskSlots(task, slots) : task
+}
+
+export interface TodayFocusEntry {
+  project: Project
+  stage: Stage
+  task: Task
+  slot: PlannedSlot
+}
+
+function clockKey(today: string, minutes: number): string {
+  const value = Math.max(0, Math.min(1439, Math.round(minutes)))
+  return `${today}T${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`
+}
+
+/** Current slot spans are matched against now; next only considers today's later slots. */
+export function pickTodayFocus(
+  projects: readonly Project[],
+  today: string,
+  nowMinutes: number,
+): { current: TodayFocusEntry | null; next: TodayFocusEntry | null } {
+  const now = clockKey(today, nowMinutes)
+  const current: TodayFocusEntry[] = []
+  const next: TodayFocusEntry[] = []
+  for (const project of projects) {
+    if (!project || project.isSystem || project.isTemplate || project.status === 'archived') continue
+    for (const stage of project.stages) {
+      for (const task of stage.tasks) {
+        if (task.status === 'done') continue
+        for (const slot of taskSlots(task)) {
+          if (!slot.start || !slot.end) continue
+          if (slot.start <= now && now < slot.end) current.push({ project, stage, task, slot })
+          else if (slot.start.slice(0, 10) === today && slot.start > now) next.push({ project, stage, task, slot })
+        }
+      }
+    }
+  }
+  const rank = (a: TodayFocusEntry, b: TodayFocusEntry) => a.slot.start.localeCompare(b.slot.start)
+    || a.slot.end.localeCompare(b.slot.end)
+    || a.project.title.localeCompare(b.project.title)
+    || a.task.title.localeCompare(b.task.title)
+  current.sort(rank)
+  next.sort(rank)
+  return { current: current[0] ?? null, next: next[0] ?? null }
+}
+
 export const emptyTask = (): Task => ({
   id: uid(), title: '', description: '', status: 'todo', priority: 'medium',
   startDate: localDateString(), dueDate: '', estimatedHours: 2, completionCriteria: '',

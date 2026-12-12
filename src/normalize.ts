@@ -646,9 +646,12 @@ function normalizeTask(raw: Obj, index: number, stageIndex: number, ctx: Ctx, la
     ...(raw.completedAt !== undefined ? { completedAt: asDate(raw.completedAt, ctx, label, 'completedAt') } : {}),
     ...(raw.importance !== undefined ? { importance: asEnum(raw.importance, QUADRANT_LEVELS, 'low', ctx, label, 'importance') } : {}),
     ...(raw.urgency !== undefined ? { urgency: asEnum(raw.urgency, QUADRANT_LEVELS, 'low', ctx, label, 'urgency') } : {}),
-    ...(raw.plannedStart !== undefined ? { plannedStart: asDateTime(raw.plannedStart, ctx, label, 'plannedStart') } : {}),
-    ...(raw.plannedEnd !== undefined ? { plannedEnd: asDateTime(raw.plannedEnd, ctx, label, 'plannedEnd') } : {}),
-    ...(plannedSlots.length > 0 ? { plannedSlots } : {}),
+    ...(plannedSlots.length > 0
+      ? { plannedStart: plannedSlots[0].start, plannedEnd: plannedSlots[0].end, plannedSlots }
+      : {
+          ...(raw.plannedStart !== undefined ? { plannedStart: asDateTime(raw.plannedStart, ctx, label, 'plannedStart') } : {}),
+          ...(raw.plannedEnd !== undefined ? { plannedEnd: asDateTime(raw.plannedEnd, ctx, label, 'plannedEnd') } : {}),
+        }),
     ...(checkinId ? { checkinId } : {}),
   } as Task
 }

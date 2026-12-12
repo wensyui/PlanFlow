@@ -8,7 +8,7 @@ import {
   PanelLeftClose, PanelLeftOpen,
   Search, Layers, BellRing, Timer, Plus, BookOpen, UserRound, X
 } from 'lucide-react'
-import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSession, PlanMeta, PomodoroMode, PomodoroSettings, Priority, Project, ProjectStatus, QuadrantLevel, Review, Stage, Status, Task, TimeEntry } from './types'
+import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSession, PlanMeta, PlannedSlot, PomodoroMode, PomodoroSettings, Priority, Project, ProjectStatus, QuadrantLevel, Review, Stage, Status, Task, TimeEntry } from './types'
 import { PLAN_META_PROJECT_ID } from './types'
 import { cloneDemo } from './data'
 import { isDateString, isDateTimeLocal, localDateString } from './date'
@@ -44,7 +44,7 @@ import { CalendarPage, MobileMorePage, ReviewHistoryPage, SettingsPage, StatsPag
 import { DataManagementPage } from './components/dataManagement'
 import type { DeleteOutcome } from './components/dataManagement'
 import {
-  allTasks, doneCount, emptyTask, fmt,
+  addTaskSlot, allTasks, doneCount, emptyTask, fmt, removeTaskSlot, replaceTaskSlot, withTaskSlots,
   dateRangeError, projectStats, projectStatusLabel, taskTimeError, templateContentEqual, uid,
 } from './lib/plan'
 import { findScheduleConflict } from './lib/schedulePlan'
@@ -2846,10 +2846,9 @@ function App() {
     })
     const manualHours = Math.max(0, Number(fd.get('manualActualHours') || 0))
     const timed = old ? timedHours(planMeta.timeEntries, old.id) : 0
-    const plannedStart = String(fd.get('plannedStart') || '')
-    const plannedEnd = String(fd.get('plannedEnd') || '')
+    const plannedStart = old?.plannedStart ?? ''
+    const plannedEnd = old?.plannedEnd ?? ''
     const t: Task = { ...(old || emptyTask()), title: String(fd.get('title') || '').trim(), description: String(fd.get('description') || ''), priority: fd.get('priority') as Priority, status: (fd.get('status') as Status) || 'todo', startDate: String(fd.get('startDate') || ''), dueDate: String(fd.get('dueDate') || ''), plannedStart, plannedEnd, estimatedHours: Number(fd.get('hours') || 0), manualActualHours: manualHours, actualHours: totalActualHours(manualHours, timed, old?.focusSeconds ?? 0), tags, resources, completionCriteria: String(fd.get('criteria') || ''), steps: parseLines('steps'), cautions: parseLines('cautions') }
-    if (!(old?.plannedSlots?.length && old.plannedStart === plannedStart && old.plannedEnd === plannedEnd)) delete t.plannedSlots
     const importance = String(fd.get('importance') || '') as QuadrantLevel | ''
     const urgency = String(fd.get('urgency') || '') as QuadrantLevel | ''
     if (importance) t.importance = importance
@@ -3684,25 +3683,20 @@ function App() {
     return { ok: true }
   }
 
-  function scheduleTask(ref: { p: Project; s: Stage; t: Task }, start: string, end: string): { ok: boolean; error?: string } {    if (!start && !end) {
-      patchTask(ref.p.id, ref.s.id, ref.t.id, task => {
-        const next = { ...task }
-        delete next.plannedStart
-        delete next.plannedEnd
-        delete next.plannedSlots
-        return next
-      })
-      notify('已清除任务计划时间')
+  function scheduleTask(ref: { p: Project; s: Stage; t: Task }, start: string, end: string, slot?: PlannedSlot): { ok: boolean; error?: string } {
+    if (!start && !end) {
+      patchTask(ref.p.id, ref.s.id, ref.t.id, task => slot ? removeTaskSlot(task, slot) : withTaskSlots(task, []))
+      notify(slot ? '已取消该时间段' : '已清除任务计划时间')
       return { ok: true }
     }
     if (!isDateTimeLocal(start) || !isDateTimeLocal(end)) return { ok: false, error: '日期或时间格式无效' }
     const startMs = new Date(start).getTime()
     const endMs = new Date(end).getTime()
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return { ok: false, error: '结束时间必须晚于开始时间' }
-    const conflict = findScheduleConflict(liveProjects, ref.t, start, end)
+    const conflict = findScheduleConflict(liveProjects, ref.t, start, end, slot)
     if (conflict) return { ok: false, error: conflict }
-    patchTask(ref.p.id, ref.s.id, ref.t.id, task => { const next = { ...task, plannedStart: start, plannedEnd: end }; delete next.plannedSlots; return next })
-    notify('任务已加入每日计划')
+    patchTask(ref.p.id, ref.s.id, ref.t.id, task => slot ? replaceTaskSlot(task, slot, start, end) : addTaskSlot(task, start, end))
+    notify(slot ? '任务时间段已更新' : '任务已加入每日计划')
     return { ok: true }
   }
 
@@ -4277,7 +4271,7 @@ function App() {
       <header className="topbar">{secondaryPage ? <button type="button" className="icon-btn mobile-back-btn" onClick={goBack} aria-label="返回上一级"><ChevronLeft size={21}/></button> : <div className="mobile-topbar-brand" aria-hidden="true"><Target size={18}/></div>}<div className="breadcrumb">工作空间 <ChevronRight size={14}/> <b>{PAGE_TITLES[page]}</b></div><div className="top-actions"><button type="button" className="primary-btn small topbar-create" onClick={()=>setShowProjectModal(true)}><Plus size={15}/><span>新建项目</span></button><div className="global-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={typeof window !== 'undefined' && window.innerWidth <= 767 ? '搜索项目或任务' : '搜索项目、任务或标签'} aria-label="全局搜索"/>{search && <button type="button" className="search-clear" aria-label="清除搜索" onClick={()=>setSearch('')}><X size={13}/></button>}{search.trim() && <div className="search-results">{filteredProjects.slice(0,4).map(p=><button key={p.id} onClick={()=>{setActiveProjectId(p.id);setPage('projects');setSearch('')}}><FolderKanban size={14}/><span>{p.title}</span><small>项目</small></button>)}{searchStages.map(x=><button key={`${x.p.id}-${x.s.id}`} onClick={()=>openStageSearchResult(x.p,x.s)}><Layers size={14}/><span>{x.s.title}</span><small>{x.p.title} · 阶段</small></button>)}{searchTasks.map(x=><button key={`${x.p.id}-${x.t.id}`} onClick={()=>{setActiveProjectId(x.p.id);setPage('projects');setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id});setSearch('')}}><ListTodo size={14}/><span>{x.t.title}</span><small>{x.p.title}</small></button>)}{filteredProjects.length === 0 && searchStages.length === 0 && searchTasks.length === 0 && <p className="search-empty">没有匹配结果</p>}</div>}</div><button type="button" className={`icon-btn focus-btn ${activeTimer || activePomodoro ? 'active' : ''}`} onClick={()=>setFocusPanelOpen(true)} title="计时与专注" aria-label="打开计时与专注">{activeTimer||activePomodoro ? <span className="focus-mini-time">{activeTimer ? formatDuration(timerSeconds) : formatDuration(pomodoroRemaining)}</span> : <Timer size={18}/>}</button><button type="button" className={`sync-status ${syncBusy ? 'busy' : ''} ${syncClickable ? 'clickable' : ''} ${syncError ? 'error' : ''}`} onClick={syncClickable ? handleSyncRetry : undefined} title={syncClickable ? '点击重试同步' : syncLabelText}><span className="sync-dot"/><span className="sync-label">{syncLabelText}</span></button><button className="icon-btn bell-btn" title="提醒" aria-label="查看提醒" onClick={()=>setNotificationsOpen(v=>!v)}><Bell size={18}/>{reminders.length>0&&<span className="bell-badge">{reminders.length>9?'9+':reminders.length}</span>}</button>{notificationsOpen && <div className="notification-panel"><div className="notification-head"><b>提醒</b><button className="text-btn" onClick={()=>setNotificationsOpen(false)}>关闭</button></div><p className="notification-summary">今天 {todayTasks.length} 项到期或逾期，另有 {upcoming.length} 项即将到期。</p>{reminders.slice(0,8).map(x=><button className="notification-item" key={`${x.p.id}-${x.t.id}`} onClick={()=>{setNotificationsOpen(false);setActiveProjectId(x.p.id);setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id})}}><BellRing size={14}/><span><b>{x.t.title}</b><small>{x.p.title} · {x.t.dueDate ? fmt(x.t.dueDate) : '无截止日期'}{x.t.dueDate && x.t.dueDate<today?' · 已逾期':''}</small></span></button>)}{reminders.length===0&&<p className="search-empty">暂无需要提醒的任务</p>}</div>}<div className="avatar" title={userEmail||'本地体验模式'}>{userEmail ? userEmail[0].toUpperCase() : 'P'}</div></div></header>
       <div className="content-wrap">
         {backupReminder && <section className="panel backup-reminder"><div><b>{backupReminder.days === null ? '还没有导出过备份' : `距上次备份已 ${backupReminder.days} 天`}</b><small>建议导出 JSON 备份，避免浏览器数据被清理后丢失。</small></div><div className="backup-reminder-actions"><button type="button" className="primary-btn small" onClick={exportData}>导出备份</button><button type="button" className="text-btn" onClick={()=>{dismissBackupReminder(today);setBackupReminder(null)}}>稍后提醒</button></div></section>}
-        {page === 'home' && <HomePage today={today} liveProjects={liveProjects} sortedLiveProjects={sortedLiveProjects} totals={totals} todayTasks={todayTasks} upcoming={upcoming} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onSeeAll={()=>setPage('project-list')} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} onDoneTask={ref=>patchTask(ref.p.id,ref.s.id,ref.t.id,t=>applyTaskStatus(t,'done'))} onDuplicate={duplicateDemo} onPin={togglePinned} onEditProject={setEditingProject} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onSeeToday={()=>setPage('today')}/>}
+        {page === 'home' && <HomePage today={today} liveProjects={liveProjects} sortedLiveProjects={sortedLiveProjects} totals={totals} todayTasks={todayTasks} upcoming={upcoming} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onSeeAll={()=>setPage('project-list')} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} onDoneTask={ref=>patchTask(ref.p.id,ref.s.id,ref.t.id,t=>applyTaskStatus(t,'done'))} onDuplicate={duplicateDemo} onPin={togglePinned} onEditProject={setEditingProject} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onSeeToday={()=>setPage('today')} onOpenDailyPlan={()=>{setScheduleDate(today);setPage('schedule')}}/>}
         {page === 'project-list' && <ProjectListPage projects={workProjects} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onEditProject={setEditingProject} onDuplicate={duplicateDemo} onPin={togglePinned} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)}/>}
         {page === 'projects' && <ProjectPage activeProject={activeProject} workProjects={workProjects} displayStages={displayStages} filteredActiveTasks={filteredActiveTasks} projectView={projectView} taskFilter={taskFilter} expandedStages={expandedStages} today={today} onNewProject={()=>setShowProjectModal(true)} onBack={()=>setPage('project-list')} onEditProject={setEditingProject} onAddStage={()=>{if(activeProject)setShowStageModal({projectId:activeProject.id})}} onPin={togglePinned} onStatusChange={status=>{if(!activeProject)return;if(status==='archived')archiveProject(activeProject,true);else setProjectStatus(activeProject.id,status)}} onSaveTemplate={saveAsTemplate} onDuplicate={duplicateDemo} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onViewChange={setProjectView} onFilterChange={setTaskFilter} onToggleStage={toggleStage} onEditStage={stage=>{if(activeProject)setShowStageModal({projectId:activeProject.id,stage})}} onDeleteStage={stageId=>{if(activeProject)removeStage(activeProject.id,stageId)}} onMoveStage={(stageId,direction)=>{if(activeProject)reorderStage(activeProject.id,stageId,direction)}} onReorderStage={(draggedId,targetId,after)=>{if(activeProject)reorderStageTo(activeProject.id,draggedId,targetId,after)}} onReorderTask={(stageId,draggedId,targetId,after)=>{if(activeProject)reorderTaskTo(activeProject.id,stageId,draggedId,targetId,after)}} onMoveTask={(stageId,taskId,direction)=>{if(activeProject)moveTask(activeProject.id,stageId,taskId,direction)}} onToggleStageDone={stage=>{const original=activeProject?.stages.find(item=>item.id===stage.id);if(original&&activeProject)toggleStageDone(activeProject.id,original)}} onAddTask={stageId=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId})}} onOpenTask={(stageId,taskId)=>{if(activeProject)setSelectedTask({projectId:activeProject.id,stageId,taskId})}} onEditTask={(stage,task)=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId:stage.id,task})}} onDeleteTask={(stage,task)=>{if(activeProject)deleteTask(activeProject.id,stage.id,task.id)}} onTaskStatus={(stage,task,status)=>{if(activeProject)patchTask(activeProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))}} onToggleTaskStatus={(stage,task)=>{if(activeProject)patchTask(activeProject.id,stage.id,task.id,x=>applyTaskStatus(x,x.status==='done'?'doing':'done'))}} onSelectProject={setActiveProjectId}/>}
         {page === 'calendar' && <CalendarPage projects={liveProjects} today={today} view={calendarView} cursor={calendarCursor} selected={calendarSelected} onViewChange={setCalendarView} onCursorChange={setCalendarCursor} onSelectedChange={setCalendarSelected} onReschedule={(p,s,t,date)=>rescheduleTaskDueDate({p,s,t},date)} onOpen={(p,s,t)=>{setActiveProjectId(p.id);setSelectedTask({projectId:p.id,stageId:s.id,taskId:t.id})}}/>}

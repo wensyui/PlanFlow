@@ -165,6 +165,7 @@ python tests/e2e/phase39_p1_4_2_fixes.py
 python tests/e2e/phase41_schedule_plan.py
 python tests/e2e/phase42_plan_create.py
 python tests/e2e/phase43_checkin_link.py
+python tests/e2e/phase44_daily_plan_ux.py
 python tests/e2e/ui_smoke.py
 ```
 
@@ -185,6 +186,8 @@ python tests/e2e/ui_smoke.py
 > `phase42_plan_create.py` 使用 Mock Supabase 和 Mock AI SSE，验证 `plan.create` 的计划树预览、项目/阶段/任务/子任务编辑、一次性创建新项目、取消不写入，以及既有项目不受影响；不调用真实 DeepSeek。
 
 > `phase43_checkin_link.py` 使用 Mock Supabase，验证任务关联已有打卡、解除关联、创建并关联打卡、每日计划打卡入口、跨日期多时段展示、删除任务保留打卡，以及删除打卡自动清理任务关联；不调用真实 AI。
+
+> `phase44_daily_plan_ux.py` 使用本地存储，验证每日计划多时段单段编辑/删除/新增/拖出、已排期任务再次拖入、同任务时段冲突、任务表单不再编辑排期、首页当前时段入口、桌面分栏收起/拖动、手机日期栏折叠、待排列表完整滚动和打卡视觉标记；不连接 Supabase，不调用 AI，不验证真实设备触感。
 
 > `phase36_ai_assistant.py` 的扩展用例验证 AI 助手二次进入优先展示缓存、后台刷新、清空会话后缓存不复活，以及 60 条历史仍完整加载。
 
