@@ -22,7 +22,7 @@ import {
 } from './chatService'
 import { resolveAiTimeContext } from './timeContext'
 import { parseAiActionProposal, type AiActionProposal } from '../../../src/lib/ai/actions/protocol'
-import { classifyAiIntent, type AiChatIntent } from '../../../src/lib/ai/intent'
+import { classifyAiIntent, isApprovalMessage, isExplanationQuestion, isPotentialBusinessQuestion, type AiChatIntent } from '../../../src/lib/ai/intent'
 import { HttpError } from '../http'
 import { AiCryptoError, type AiKeyring } from './crypto'
 import { resolveAiProvider } from './providers/registry'
@@ -678,12 +678,20 @@ export async function* runAiChatStream(
     history = trimStoredHistory(rows, new Set([userMessage.id, assistantMessage.id]))
   }
 
+  const pendingOperation = history.some(item =>
+    item.role === 'assistant' && /\[操作候选[\s\S]*状态：待确认\]/.test(item.content))
+  const flexIntent = effectiveFeature === 'auto'
+    && effectiveIntent === 'chat'
+    && !isExplanationQuestion(values.question)
+    && (isPotentialBusinessQuestion(values.question) || (pendingOperation && isApprovalMessage(values.question)))
+  const promptIntent: AiChatIntent | 'flex' = flexIntent ? 'flex' : effectiveIntent
+
   const contextNonce = values.context ? crypto.randomUUID().replace(/-/g, '') : null
   const messages: AIMessage[] = [{
     role: 'system',
     content: buildAiChatSystemPromptFor(effectiveFeature, contextNonce ?? undefined, {
       timeContext: timeContext.text,
-      intent: effectiveIntent,
+      intent: promptIntent,
     }),
   }]
   if (values.context && contextNonce) {
@@ -704,7 +712,7 @@ export async function* runAiChatStream(
       requestId,
       model,
       feature: storedFeature,
-      intent: effectiveIntent,
+      intent: flexIntent ? 'flex' : effectiveIntent,
       replayed: false,
     },
   }
@@ -715,8 +723,8 @@ export async function* runAiChatStream(
   let finishReason: 'stop' | 'length' | 'content_filter' | 'unknown' = 'unknown'
   let usage = emptyUsage()
   const bufferResponse = effectiveFeature === 'mutate'
-    || (effectiveFeature === 'auto' && effectiveIntent === 'operation')
-  const outputTokenLimit = effectiveIntent === 'operation'
+    || (effectiveFeature === 'auto' && (effectiveIntent === 'operation' || flexIntent))
+  const outputTokenLimit = effectiveIntent === 'operation' || flexIntent
     ? Math.max(values.maxOutputTokens, MAX_MUTATE_OUTPUT_TOKENS)
     : values.maxOutputTokens
 
@@ -777,8 +785,8 @@ export async function* runAiChatStream(
   let clarificationAnswer = ''
   const truncated = finishReason === 'length'
 
-  if (effectiveFeature === 'auto' && effectiveIntent === 'operation') {
-    actualFeature = 'mutate'
+  if (effectiveFeature === 'auto' && (effectiveIntent === 'operation' || flexIntent)) {
+    if (effectiveIntent === 'operation') actualFeature = 'mutate'
     if (truncated) {
       invalidOutput = true
       invalidOutputCode = 'invalid_ai_output_length'
@@ -786,14 +794,21 @@ export async function* runAiChatStream(
     } else {
       const parsed = parseOperationIntentOutput(answer, timeContext.today)
       if (!parsed.ok) {
-        invalidOutput = true
-        invalidOutputCode = 'invalid_ai_output'
-        invalidOutputMessage = `AI 返回的操作无效：${(parsed as { error?: string }).error || '参数无效'}`
+        if (flexIntent && answer.trim()) {
+          clarificationAnswer = answer.trim()
+          actualFeature = 'query'
+        } else {
+          invalidOutput = true
+          invalidOutputCode = 'invalid_ai_output'
+          invalidOutputMessage = `AI 返回的操作无效：${(parsed as { error?: string }).error || '参数无效'}`
+        }
       } else if (parsed.action) {
         proposal = { proposalId: crypto.randomUUID(), operation: parsed.action }
+        actualFeature = 'mutate'
       } else {
         clarificationAnswer = parsed.clarification
         answer = parsed.clarification
+        if (flexIntent) actualFeature = 'query'
       }
     }
   } else if (effectiveFeature === 'mutate') {

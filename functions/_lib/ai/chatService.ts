@@ -90,6 +90,14 @@ const AI_AUTO_OPERATION_PROMPT = [
   '一次只能输出一个操作；不需要操作时 action 必须为 null。',
 ].join('\n')
 
+const AI_AUTO_FLEX_PROMPT = [
+  '本次请求尚未被服务端判定为业务操作。你必须根据当前用户消息的真实语义判断，而不是依赖固定关键词或固定句式。',
+  ...AI_AUTO_OPERATION_PROMPT.split('\n').slice(1),
+  '如果当前消息只是询问如何操作、解释、建议、普通问答或需求不明确，必须输出 {"action":null,"clarification":"直接、完整的回答或必要的追问"}，不得生成操作候选。',
+  '只有当前消息明确要求创建、修改、删除或安排业务数据时，才输出 action；模糊表达必须走 clarification。',
+  '当前消息优先，绝不因历史只读回答或历史候选自动执行当前请求。',
+].join('\n')
+
 const AI_AUTO_READ_PROMPT = [
   '本次请求已由服务端判定为普通问答或数据查询，不是业务操作。你不能生成写操作候选，也不能声称已经修改任何数据。',
   '如果是数据查询，优先使用参考数据中的真实查询结果直接回答；不要主动解释快照来源、完整性或过期状态。',
@@ -133,7 +141,7 @@ function buildAiAutoSystemPrompt(boundary?: ChatContextBoundary): string {
 export function buildAiChatSystemPromptFor(
   feature: 'query' | 'mutate' | 'auto',
   nonce?: string,
-  options: { timeContext?: string; intent?: 'chat' | 'query' | 'operation' } = {},
+  options: { timeContext?: string; intent?: 'chat' | 'query' | 'operation' | 'flex' } = {},
 ): string {
   const boundary = nonce ? contextBoundary(nonce) : undefined
   const base = feature === 'mutate'
@@ -144,9 +152,12 @@ export function buildAiChatSystemPromptFor(
   const extra: string[] = []
   if (options.timeContext) extra.push(options.timeContext)
   if (feature === 'auto') {
-    extra.push(options.intent === 'operation' ? AI_AUTO_OPERATION_PROMPT : AI_AUTO_READ_PROMPT)
+    if (options.intent === 'operation') extra.push(AI_AUTO_OPERATION_PROMPT)
+    else if (options.intent === 'flex') extra.push(AI_AUTO_FLEX_PROMPT)
+    else extra.push(AI_AUTO_READ_PROMPT)
   }
-  if (feature === 'query' || (feature === 'auto' && options.intent !== 'operation')) {
+  if (feature === 'query'
+    || (feature === 'auto' && options.intent !== 'operation')) {
     extra.push(AI_READ_ANSWER_RULES)
   }
   return [base, ...extra].join('\n\n')

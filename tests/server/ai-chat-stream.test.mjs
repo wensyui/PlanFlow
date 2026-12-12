@@ -192,6 +192,23 @@ try {
     created_at: '2026-12-09T09:00:00.000Z', updated_at: '2026-12-09T09:00:00.000Z',
   })
 
+  const planCreateChunks = (title = '求职项目') => [
+    {
+      type: 'text',
+      delta: JSON.stringify({
+        action: {
+          type: 'plan.create', target: {},
+          changes: {
+            title, startDate: '2026-12-12', endDate: '2027-01-31',
+            stages: [{ title: '准备阶段', tasks: [{ title: '简历整理' }] }],
+          },
+        },
+        clarification: '',
+      }),
+    },
+    { type: 'finish', reason: 'stop' },
+  ]
+
   const tests = []
   const test = (name, fn) => tests.push([name, fn])
 
@@ -637,6 +654,124 @@ try {
     const answer = events.find(item => item.event === 'answer').data.delta
     assert.match(answer, /今天有 1 个任务/)
     assert.match(answer, /本周完成率 50%/)
+  })
+
+  test('a natural project request succeeds after a read-only history answer', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    conversationStore.messages.push(
+      historyMessage({ id: 'q1', seq: 1, role: 'user', content: '今天有什么任务', clientMessageId: 'c-q1' }),
+      historyMessage({ id: 'a1', seq: 2, role: 'assistant', content: '今天没有到期任务。', replyToMessageId: 'q1' }),
+    )
+    const provider = new MockProvider(planCreateChunks())
+    const events = await collect(userId, {
+      question: '按照这个来生成新项目：求职项目',
+      feature: 'auto',
+      clientMessageId: 'c-natural-create',
+    }, makeDeps(store, provider, { conversationStore }))
+    const sent = provider.calls[0].request.messages.map(item => item.content)
+    assert.equal(events[0].data.intent, 'operation')
+    assert.match(provider.calls[0].request.messages[0].content, /本次请求已由服务端判定为业务操作/)
+    assert.equal(sent.includes('今天没有到期任务。'), true)
+    const operation = events.find(item => item.event === 'operation')
+    assert.ok(operation)
+    assert.equal(operation.data.operation.type, 'plan.create')
+  })
+
+  test('repeated natural project requests emit a candidate each time', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    for (const clientMessageId of ['repeat-natural-1', 'repeat-natural-2']) {
+      const provider = new MockProvider(planCreateChunks())
+      const events = await collect(userId, {
+        question: '按照这个来生成新项目：求职项目',
+        feature: 'auto',
+        clientMessageId,
+      }, makeDeps(store, provider, { conversationStore }))
+      assert.equal(events[0].data.intent, 'operation', clientMessageId)
+      const operation = events.find(item => item.event === 'operation')
+      assert.ok(operation, clientMessageId)
+      assert.equal(operation.data.operation.type, 'plan.create', clientMessageId)
+      assert.equal(provider.calls.length, 1, clientMessageId)
+    }
+  })
+
+  test('an ambiguous business phrasing uses semantic flex and can emit a plan candidate', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider(planCreateChunks())
+    const events = await collect(userId, {
+      question: '我准备开始求职，把简历、投递和面试弄成一个完整项目',
+      feature: 'auto',
+      clientMessageId: 'c-flex-create',
+    }, makeDeps(store, provider))
+    assert.equal(events[0].data.intent, 'flex')
+    assert.match(provider.calls[0].request.messages[0].content, /本次请求尚未被服务端判定为业务操作/)
+    assert.equal(provider.calls[0].request.maxOutputTokens, 4096)
+    const operation = events.find(item => item.event === 'operation')
+    assert.ok(operation)
+    assert.equal(operation.data.operation.type, 'plan.create')
+  })
+
+  test('semantic flex can answer instead of creating a candidate when the request is unclear', async () => {
+    const store = new MockStore(await makeConfig())
+    const provider = new MockProvider([
+      { type: 'text', delta: JSON.stringify({ action: null, clarification: '你想整理项目结构还是任务？' }) },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, {
+      question: '帮我整理一下求职项目',
+      feature: 'auto',
+      clientMessageId: 'c-flex-question',
+    }, makeDeps(store, provider))
+    assert.equal(events[0].data.intent, 'flex')
+    assert.equal(events.some(item => item.event === 'operation'), false)
+    assert.equal(events.find(item => item.event === 'answer').data.delta, '你想整理项目结构还是任务？')
+  })
+
+  test('a pending operation can be resumed by an explicit approval without a new keyword', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    conversationStore.messages.push(
+      historyMessage({ id: 'q1', seq: 1, role: 'user', content: '帮我建立一个求职项目', feature: 'mutate', clientMessageId: 'c-q1' }),
+      historyMessage({
+        id: 'a1', seq: 2, role: 'assistant', content: '', feature: 'mutate', replyToMessageId: 'q1',
+        operation: { proposalId: 'old-plan', operation: { type: 'plan.create' }, state: 'pending' },
+      }),
+    )
+    const provider = new MockProvider(planCreateChunks())
+    const events = await collect(userId, {
+      question: '批准写入',
+      feature: 'auto',
+      clientMessageId: 'c-approve',
+    }, makeDeps(store, provider, { conversationStore }))
+    assert.equal(events[0].data.intent, 'flex')
+    const operation = events.find(item => item.event === 'operation')
+    assert.ok(operation)
+    assert.equal(operation.data.operation.type, 'plan.create')
+  })
+
+  test('a pending operation does not override a new ordinary query', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    conversationStore.messages.push(
+      historyMessage({ id: 'q1', seq: 1, role: 'user', content: '帮我建立求职项目', feature: 'mutate', clientMessageId: 'c-q1' }),
+      historyMessage({
+        id: 'a1', seq: 2, role: 'assistant', content: '', feature: 'mutate', replyToMessageId: 'q1',
+        operation: { proposalId: 'old-plan', operation: { type: 'plan.create' }, state: 'pending' },
+      }),
+    )
+    const provider = new MockProvider([
+      { type: 'text', delta: '今天没有到期任务。' },
+      { type: 'finish', reason: 'stop' },
+    ])
+    const events = await collect(userId, {
+      question: '今天有什么任务',
+      feature: 'auto',
+      clientMessageId: 'c-query',
+    }, makeDeps(store, provider, { conversationStore }))
+    assert.equal(events[0].data.intent, 'query')
+    assert.equal(events.some(item => item.event === 'operation'), false)
+    assert.equal(events.find(item => item.event === 'answer').data.delta, '今天没有到期任务。')
   })
 
   test('a real create request still uses the operation prompt and emits a candidate', async () => {

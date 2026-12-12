@@ -30,7 +30,7 @@ export interface AiChatStreamMeta {
   requestId: string
   model: string
   feature: AiChatFeature
-  intent?: 'chat' | 'query' | 'operation'
+  intent?: 'chat' | 'query' | 'operation' | 'flex'
   replayed: boolean
 }
 

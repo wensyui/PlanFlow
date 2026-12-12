@@ -402,13 +402,18 @@ try {
     }, { today: TODAY }).ok, false)
   })
 
-  test('manual schedule conflict rule is shared and ignores the target task', () => {
+  test('manual schedule conflict rule includes the target task own slots unless ignored', () => {
     const projects = scheduleProjects()
     assert.match(
       findScheduleConflict(projects, { id: 's1' }, '2026-12-09T10:30', '2026-12-09T11:30'),
       /与「任务-s4」时间冲突/,
     )
-    assert.equal(findScheduleConflict(projects, { id: 's4' }, '2026-12-09T10:30', '2026-12-09T11:30'), null)
+    const s4Slot = { start: '2026-12-09T10:00', end: '2026-12-09T11:00' }
+    assert.match(
+      findScheduleConflict(projects, { id: 's4' }, '2026-12-09T10:30', '2026-12-09T11:30'),
+      /与「任务-s4」时间冲突/,
+    )
+    assert.equal(findScheduleConflict(projects, { id: 's4' }, '2026-12-09T10:30', '2026-12-09T11:30', s4Slot), null)
   })
 
   test('schedule continuation detects stale documents and duplicate confirmation', () => {

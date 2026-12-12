@@ -7,13 +7,31 @@ export type AiChatIntent = 'chat' | 'query' | 'operation'
 
 const EXPLANATION_PREFIX = /^(如何|怎么|怎样|为什么|为何|介绍|解释|说明|帮我看看怎么|如何把)/
 const OPERATION_LEAD = /^(请|麻烦|帮我|给我|替我|把|将|创建|新建|新增|添加|增加|修改|更新|编辑|调整|删除|删掉|移除|重命名|标记|设置|改到|改为|改成)/
-const OPERATION_VERB = /(创建|新建|新增|添加|增加|建一个|建个|加一个|加个|修改|更新|编辑|调整|删除|删掉|移除|重命名|标记为|设置为|改到|改为|改成)/
+const OPERATION_VERB = /(创建|新建|新增|添加|增加|建一个|建个|加一个|加个|生成|构建|产出|制作|建立|搭建|修改|更新|编辑|调整|删除|删掉|移除|重命名|标记为|设置为|改到|改为|改成)/
 const OPERATION_TARGET = /(任务|项目|阶段|子任务|打卡|常驻|截止日期|开始日期|结束日期|标题|描述|优先级|状态|分类)/
 const QUERY_WORD = /(有哪些|有什么|哪些|任务列表|待办|清单|项目列表|什么|多少|几个|查询|查一下|查查|看看|看一下|看下|进度|情况|完成率|统计|逾期|提醒|今天|今日|明天|后天|本周|这周|下周|本月|这个月|上个月|打卡情况|任务状态)/
 const QUESTION_TAIL = /(吗|呢|怎么样|如何|怎么|为什么|多少|哪些|什么)[？?]?$/
 
 function normalize(question: unknown): string {
   return typeof question === 'string' ? question.trim() : ''
+}
+
+export function isExplanationQuestion(question: unknown): boolean {
+  const text = normalize(question)
+  if (!text) return false
+  if (EXPLANATION_PREFIX.test(text)) return true
+  return /(怎么|如何|怎样|为什么|为何)/.test(text)
+    && /(创建|新建|修改|删除|删掉|设置|改成|改为|改到)/.test(text)
+}
+
+export function isPotentialBusinessQuestion(question: unknown): boolean {
+  const text = normalize(question)
+  return /(项目|阶段|任务|子任务|打卡|常驻|计划|方案|安排|排期|截止日期|开始日期|结束日期)/.test(text)
+}
+
+export function isApprovalMessage(question: unknown): boolean {
+  const text = normalize(question)
+  return /^(批准|同意|确认|可以|继续|执行|开始|允许|写入|批准写入)(?:[\s，,。.!！]*(?:写入|执行|继续|创建|操作))?[。.!！\s]*$/.test(text)
 }
 
 /**
@@ -24,10 +42,7 @@ function normalize(question: unknown): string {
 export function classifyAiIntent(question: unknown): AiChatIntent {
   const text = normalize(question)
   if (!text) return 'chat'
-  if (EXPLANATION_PREFIX.test(text)) return 'chat'
-  if (/(怎么|如何|怎样|为什么|为何)/.test(text) && /(创建|新建|修改|删除|删掉|设置|改成|改为|改到)/.test(text)) {
-    return 'chat'
-  }
+  if (isExplanationQuestion(text)) return 'chat'
   const planExplicit = /(项目计划|学习计划|复习计划|备考计划|训练计划|考研计划|拆解[\s\S]{0,20}(目标|计划|项目|阶段|任务|子任务)|制定[\s\S]{0,20}(计划|方案)|设计[\s\S]{0,20}(计划|方案|路线)|规划[\s\S]{0,20}(计划|方案|路线图)|(规划|制定|拆解|设计)[\s\S]{0,30}(考研|复习|备考|学习|论文|课程|训练|习惯))/
   const dailySchedule = /(今天|今日|明天|后天|本周|这周|下周|上午|下午|晚上|空闲|排期|排进|排到|时间表)/
   if (planExplicit.test(text) && !dailySchedule.test(text)) return 'operation'
@@ -44,7 +59,7 @@ export function classifyAiIntent(question: unknown): AiChatIntent {
   const hasQueryWord = QUERY_WORD.test(text)
   const startsWithOperation = OPERATION_LEAD.test(text)
   const changePattern = /(把|将)[\s\S]{1,80}(改|修改|更新|调整|设置|标记|移动|删除|删掉|移除|重命名)/
-  const explicitCreate = /(创建|新建|新增|添加|增加|建一个|建个|加一个|加个)[\s\S]{0,40}(任务|项目|阶段|子任务|打卡|常驻)/
+  const explicitCreate = /(创建|新建|新增|添加|增加|生成|构建|产出|制作|建立|搭建)[\s\S]{0,40}(任务|项目|阶段|子任务|打卡|常驻|计划|方案)|(整理|组织|梳理|归纳|拆分|拆解|转化|做成|变成)[\s\S]{0,30}(成|为|一个)[\s\S]{0,12}(项目|计划|方案)/
 
   if (changePattern.test(text)) return 'operation'
   if (explicitCreate.test(text)) return 'operation'
