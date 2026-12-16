@@ -50,7 +50,7 @@ import {
 import { findScheduleConflict } from './lib/schedulePlan'
 import { loadStoredReviews, sanitizeReviews, weekStartOf, weeklyReviewSummary } from './lib/reviews'
 import { checkinDayInfo, isCheckinActive } from './lib/checkin'
-import { addSubtaskNode, allSubtasksDone, countSubtasks, findSubtaskNode, moveSubtaskNode, removeSubtaskNode, subtaskSearchText, toggleSubtaskTree, updateSubtaskTitle } from './lib/checklist'
+import { type SubtaskDrop, relocateSubtask, addSubtaskNode, allSubtasksDone, countSubtasks, findSubtaskNode, moveSubtaskNode, removeSubtaskNode, subtaskSearchText, toggleSubtaskTree, updateSubtaskTitle } from './lib/checklist'
 import { resolveActiveTimers } from './lib/timer'
 import { moveItemBy, moveItemTo } from './lib/reorder'
 import { clearTemplateDraft, readTemplateDraft, writeTemplateDraft } from './lib/templateDraft'
@@ -2919,9 +2919,15 @@ function App() {
     patchTask(selected.project.id, selected.stage.id, selected.task.id, t => ({ ...t, subtasks: updateSubtaskTitle(t.subtasks, subtaskId, title.trim()) }))
     notify('子任务已更新')
   }
-  function moveSubtask(subtaskId: string, direction: -1 | 1) {
+  function moveSubtask(subtaskId: string, direction: -1 | 1 | SubtaskDrop) {
     if (!selected) return
-    patchTask(selected.project.id, selected.stage.id, selected.task.id, t => ({ ...t, subtasks: moveSubtaskNode(t.subtasks, subtaskId, direction) }))
+    patchTask(selected.project.id, selected.stage.id, selected.task.id, t => {
+      if(typeof direction==='number')return {...t,subtasks:moveSubtaskNode(t.subtasks,subtaskId,direction)}
+      const subtasks=relocateSubtask(t.subtasks,subtaskId,direction)
+      if(subtasks===t.subtasks)return t
+      const status=allSubtasksDone(subtasks)?'done':t.status==='done'?'doing':t.status
+      return status===t.status?{...t,subtasks}:applyTaskStatus({...t,subtasks},status)
+    })
   }
   function addNote(content: string) {
     if (!selected || !content.trim()) return
@@ -4239,9 +4245,7 @@ function App() {
   }
 
   if (supabase && !startupReady) {
-    return <div className="boot-screen" role="status" aria-live="polite">
-      <div className="boot-card"><div className="brand-mark"><Target size={19}/></div><b>PlanFlow</b><span>正在加载本地数据…</span></div>
-    </div>
+    return <div className="boot-screen" aria-busy="true"/>
   }
 
   return <div className={`app-shell ${secondaryPage ? 'mobile-secondary' : ''} ${page === 'assistant' ? 'ai-assistant-shell' : ''}`}>

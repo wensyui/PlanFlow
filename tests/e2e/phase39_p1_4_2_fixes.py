@@ -237,6 +237,8 @@ def test_schedule_desktop_drag_out_anywhere(browser, url):
 
 
 def drag_block_outside(page, context, mode="end"):
+    if not page.locator(".unscheduled-panel").is_visible():
+        page.locator(".phone-plan-summary button").click()
     block = page.locator(".schedule-block", has_text="已安排任务").first
     block.scroll_into_view_if_needed()
     box = block.bounding_box()

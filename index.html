@@ -13,7 +13,43 @@
     <title>PlanFlow · 个人规划</title>
   </head>
   <body>
+    <style>
+      #launch{position:fixed;inset:0;z-index:9999;display:grid;grid-template-rows:1fr 2fr 1fr;place-items:center;background:radial-gradient(ellipse at 8% 15%,#dfe6ff,transparent 58%),radial-gradient(ellipse at 92% 92%,#e9ddff,transparent 55%),#fafbff;color:#313b64;font:600 19px system-ui;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s,visibility 0s .18s}
+      #root:empty+#launch,#root:has(>.boot-screen)+#launch{opacity:1;visibility:visible;transition-delay:.15s}
+      #launch b{display:flex;align-items:center;gap:10px}
+      #launch img{border-radius:10px}
+      #launch p{white-space:pre-line;font-size:clamp(19px,5.3vw,30px);line-height:2;letter-spacing:.05em;text-align:center;margin:0 16px}
+      #launch footer{display:grid;text-align:center;gap:12px;font:500 13px system-ui;color:#606b93}
+      #launch footer:before{content:"•  •  •";color:#838de1;animation:breathe 1.6s infinite alternate}
+      #launch small{opacity:0;animation:slow 0s 5s forwards}
+      @keyframes slow{to{opacity:1}}
+      @keyframes breathe{to{opacity:.25}}
+      @media(prefers-reduced-motion:reduce){#launch footer:before{animation:none}#launch{transition:none}}
+    </style>
     <div id="root"></div>
+    <div id="launch" role="status">
+      <b><img src="/icon.svg" width="36" height="36" alt="">PlanFlow</b>
+      <p></p><footer><time></time><small>正在准备数据，请稍候…</small></footer>
+    </div>
+    <script>
+      {
+        const lines = [
+          '今天的一小步，也在改变未来的方向。','一件事慢慢做，也能走出很远。','先写下第一行，下一行就有了起点。','给自己十分钟，做一件想做的事。','今天的计划里，也给休息留个位置。',
+          '把远方的目标，拆成眼前的小事。','翻开新的一页，从最想写的地方开始。','每天多读一页，书签就朝前走一点。','今天的你，可以试一种新的走法。','把目光收回来，看看手边能做什么。',
+          '做完一件小事，给自己一个微笑。','有些进步很安静，你自己知道就好。','暂时放下的事，今天可以接着做。','走得慢一点，也能看清脚下的路。','给喜欢的事，留一段安静的时间。',
+          '把问题写下来，答案就近了一点。','先画一个草图，再慢慢补上细节。','让今天的努力，有一个具体的落点。','清晨的几分钟，也可以属于自己。','留一点空白，给意外的好主意。',
+          '走到这里的你，已经学会了很多。','今天也值得，为小小的完成高兴。','把心里的愿望，放进今天的日程。','一段专注的时间，能让想法有个雏形。','给新习惯一次，小小的练习机会。',
+          '昨天绕过的弯，今天也能成为经验。','轻轻松一口气，再去做下一件事。','把最重要的事，放在精力最好的时候。','整理好桌面，也给思绪腾点空间。','从熟悉的一步，走向没试过的地方。',
+          '为今天选一件，值得认真做的事。','允许计划改变，也允许自己成长。','写下一个想法，明天就能接着想。','进度慢的时候，看看已经走过的路。','给一件小事，画上今天的句号。',
+          '站起来走走，也许会有新的思路。','把难题分成几段，先解开其中一段。','把今天的好奇，变成一次尝试。','小小的坚持，会慢慢变成你的日常。','今天的第一步，由你自己决定。',
+          '从五分钟开始，看看自己能走到哪。','有些答案，动手以后才会出现。','为未来的自己，做好一点准备。','在忙碌的日子里，也听听自己的声音。','把一个好念头，变成今天的小行动。',
+          '好好休息过后，随时可以再出发。','每次重新开始，都带着上次的经验。','选好一个方向，就先走一小段。','给自己一点耐心，让变化慢慢发生。','今天认真做的事，都会留下痕迹。'
+        ]
+        const launch = document.getElementById('launch')
+        launch.querySelector('p').textContent = lines[Math.floor(Math.random()*lines.length)].replace('，','，\n')
+        launch.querySelector('time').textContent = new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'})
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

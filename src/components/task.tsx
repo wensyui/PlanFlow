@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
-  Activity, BookOpen, CalendarDays, Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleHelp, Clock, Flag, Minus,
+  Activity, BookOpen, CalendarDays, Check, ChevronDown, ChevronRight, ChevronUp, CircleHelp, Clock, Flag, Minus,
   Link as LinkIcon, ListTodo, Pause, Pencil, Play, Plus, RefreshCw, Repeat, Sparkles, Square, Tag, Target, Timer, Trash2, X,
 } from 'lucide-react'
 import type { ActiveTimer, CheckinTask, FocusSession, Project, Stage, Status, Task, TimeEntry } from '../types'
 import { fmt, priorityLabel, safeResourceHref, statusLabel, taskSlots, taskTimeError, uid } from '../lib/plan'
-import { countSubtasks, subtaskBoxState, taskBoxState } from '../lib/checklist'
+import { MobileChecklist } from './mobileChecklist'
+import { type SubtaskDrop, countSubtasks, subtaskBoxState, taskBoxState } from '../lib/checklist'
 import { formatHours, manualActualHours, timedHours } from '../lib/actualHours'
 import { formatDuration } from '../lib/meta'
 import { useMobileFormGuard } from '../lib/mobileDirtyForm'
@@ -16,7 +17,7 @@ import { ConfirmDialog, Modal, PriorityDot, Progress, Select } from './common'
 export function TaskLine({p,s,t,today,onOpen,onDone,accentColor}:{p:Project;s:Stage;t:Task;today:string;onOpen:()=>void;onDone?:()=>void;accentColor?:string}) {
   const box=taskBoxState(t)
   return <div className="task-line" style={accentColor?{boxShadow:`inset 3px 0 0 ${accentColor}`,paddingLeft:9}:undefined}>
-    <button type="button" className={`task-check ${box==='done'?'checked':''} ${box==='partial'?'partial':''}`} onClick={e=>{e.stopPropagation();onDone?.()}} disabled={!onDone} title={onDone?'标记完成':'查看任务'} aria-label={onDone?`标记完成 ${t.title}`:`查看任务 ${t.title}`}>{box==='done'?<Check size={13}/>:box==='partial'?<Minus size={14}/>:<Circle size={15}/>}</button>
+    <button type="button" className={`task-check ${box==='done'?'checked':''} ${box==='partial'?'partial':''}`} onClick={e=>{e.stopPropagation();onDone?.()}} disabled={!onDone} title={onDone?'标记完成':'查看任务'} aria-label={onDone?`标记完成 ${t.title}`:`查看任务 ${t.title}`}>{box==='done'?<Check size={13}/>:box==='partial'||t.status==='doing'?<Minus size={14}/>:t.status==='paused'?<Pause size={13}/>:null}</button>
     <button type="button" className="task-line-main" onClick={onOpen}><b>{t.title}</b><span>{p.title} · {s.title}</span></button>
     <div className="task-line-end">{t.dueDate&&<small className={t.dueDate<today?'overdue':''}>{fmt(t.dueDate)}</small>}<PriorityDot priority={t.priority}/></div>
   </div>
@@ -110,7 +111,7 @@ function SubtaskTree({nodes,depth,onToggle,onEdit,onDelete,onMove,onAdd}:{nodes:
   </div>})}</>
 }
 
-export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,onAddNote,onAddSubtask,onDeleteSubtask,onEditSubtask,onMoveSubtask,onDeleteNote,onEditNote,onEdit,onDelete,activeTimer,timerSeconds,timeEntries,focusSessions,onTimerStart,onTimerPause,onTimerResume,onTimerFinish,onFocusStart,onDeleteTimeEntry,onDeleteFocusSession,checkinTask,checkinTodayCount,checkinActive,onCheckIn}:{project:Project;stage:Stage;task:Task;onClose:()=>void;onToggleSubtask:(id:string,done:boolean)=>void;onStatus:(s:Status)=>void;onAddNote:(content:string)=>void;onAddSubtask:(title:string,parentId?:string)=>void;onDeleteSubtask:(id:string)=>void;onEditSubtask:(id:string,title:string)=>void;onMoveSubtask:(id:string,direction:-1|1)=>void;onDeleteNote:(id:string)=>void;onEditNote:(id:string,date:string,content:string)=>void;onEdit:()=>void;onDelete:()=>void;activeTimer:ActiveTimer|null;timerSeconds:number;timeEntries:TimeEntry[];focusSessions:FocusSession[];onTimerStart:()=>void;onTimerPause:()=>void;onTimerResume:()=>void;onTimerFinish:()=>void;onFocusStart:()=>void;onDeleteTimeEntry:(entry:TimeEntry)=>void;onDeleteFocusSession:(session:FocusSession)=>void;checkinTask?:CheckinTask|null;checkinTodayCount?:number;checkinActive?:boolean;onCheckIn?:(task:CheckinTask)=>void}) {
+export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,onAddNote,onAddSubtask,onDeleteSubtask,onEditSubtask,onMoveSubtask,onDeleteNote,onEditNote,onEdit,onDelete,activeTimer,timerSeconds,timeEntries,focusSessions,onTimerStart,onTimerPause,onTimerResume,onTimerFinish,onFocusStart,onDeleteTimeEntry,onDeleteFocusSession,checkinTask,checkinTodayCount,checkinActive,onCheckIn}:{project:Project;stage:Stage;task:Task;onClose:()=>void;onToggleSubtask:(id:string,done:boolean)=>void;onStatus:(s:Status)=>void;onAddNote:(content:string)=>void;onAddSubtask:(title:string,parentId?:string)=>void;onDeleteSubtask:(id:string)=>void;onEditSubtask:(id:string,title:string)=>void;onMoveSubtask:(id:string,direction:-1|1|SubtaskDrop)=>void;onDeleteNote:(id:string)=>void;onEditNote:(id:string,date:string,content:string)=>void;onEdit:()=>void;onDelete:()=>void;activeTimer:ActiveTimer|null;timerSeconds:number;timeEntries:TimeEntry[];focusSessions:FocusSession[];onTimerStart:()=>void;onTimerPause:()=>void;onTimerResume:()=>void;onTimerFinish:()=>void;onFocusStart:()=>void;onDeleteTimeEntry:(entry:TimeEntry)=>void;onDeleteFocusSession:(session:FocusSession)=>void;checkinTask?:CheckinTask|null;checkinTodayCount?:number;checkinActive?:boolean;onCheckIn?:(task:CheckinTask)=>void}) {
   const counts=countSubtasks(task.subtasks)
   const completed=counts.done
   const scheduleSlots=taskSlots(task)
@@ -177,7 +178,7 @@ export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,
         </section>}
         <section className="detail-section">
           <div className="detail-heading"><h3><ListTodo size={17}/> 执行清单</h3><span>{completed}/{counts.total}</span></div>
-          {task.subtasks.length?<SubtaskTree nodes={task.subtasks} depth={0} onToggle={onToggleSubtask} onEdit={onEditSubtask} onDelete={onDeleteSubtask} onMove={onMoveSubtask} onAdd={onAddSubtask}/>:<p className="muted-paragraph">还没有子任务，可以在下面添加具体执行项。</p>}
+          {task.subtasks.length?isMobileUi()?<MobileChecklist nodes={task.subtasks} onToggle={onToggleSubtask} onEdit={onEditSubtask} onAdd={onAddSubtask} onMove={onMoveSubtask} onDelete={onDeleteSubtask}/>:<SubtaskTree nodes={task.subtasks} depth={0} onToggle={onToggleSubtask} onEdit={onEditSubtask} onDelete={onDeleteSubtask} onMove={onMoveSubtask} onAdd={onAddSubtask}/>:<p className="muted-paragraph">还没有子任务，可以在下面添加具体执行项。</p>}
           <form className="add-subtask-form" onSubmit={e=>{e.preventDefault();const input=e.currentTarget.elements.namedItem('subtask') as HTMLInputElement;if(input.value.trim()){onAddSubtask(input.value);input.value=''}}}><input name="subtask" placeholder="添加一级子任务…" aria-label="新子任务标题"/><button className="secondary-btn small" type="submit"><Plus size={13}/> 添加</button></form>
         </section>
         {task.steps.length>0&&<section className="detail-section"><div className="detail-heading"><h3><Play size={17}/> 具体执行步骤</h3></div><ol className="step-list">{task.steps.map((item,index)=><li key={index}><span>{index+1}</span>{item}</li>)}</ol></section>}

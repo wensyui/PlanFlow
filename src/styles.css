@@ -3262,3 +3262,66 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
   .unscheduled-task,
   .scheduled-repeat-task { padding-right: 14px; }
 }
+
+/* Compact controls and independent quadrant scroll regions */
+:root,body *{scrollbar-width:thin;scrollbar-color:transparent transparent}
+@media(hover:hover){:root:hover,body *:hover{scrollbar-color:#64709830 transparent}}
+.progress-track[role=progressbar]{height:3px;background:#eef0f5;box-shadow:none}
+.progress-track .progress-fill{opacity:.65;box-shadow:none}
+button.task-check,button.task-status-icon{border:1.5px solid #c7ccda;border-radius:6px;padding:0;color:#737fc6}
+button.task-check.checked,button.task-status-icon.box-done{background:#39956e;color:white;border-color:#39956e;border-radius:6px}
+.check-row input+.custom-check:has(svg)::after{display:none}
+.quadrant-grid .quadrant-card{height:clamp(240px,calc(50dvh - 144px),420px);display:flex;flex-direction:column;min-width:0}
+.quadrant-card .quadrant-tasks{overflow:auto;min-height:0;align-content:start;grid-template-columns:minmax(0,1fr)}
+.quadrant-task{min-width:0;overflow-wrap:anywhere}
+.period-nav,.period-nav button,.phone-plan-summary button{display:flex;align-items:center;justify-content:center}
+.period-nav{border:1px solid var(--line);background:var(--panel,#fff);border-radius:12px;padding:3px;gap:4px}
+.period-nav button{border:0;border-radius:9px;background:var(--soft,#f4f5fa);color:var(--accent);width:34px;height:34px;font-size:21px}
+.period-nav button:is(:hover,:active){background:#e7eaff}
+.checkin-date-controls .period-nav input{border:0;color:var(--ink);background:transparent;font-weight:600;width:136px;padding:4px}
+.phone-plan-summary,.phone-stage,.project-menu button.phone-edit{display:none}
+@media(max-width:767px){
+  :root,body *{scrollbar-width:none}
+  .welcome-row>button,.metric-grid.home-metrics,.project-title-row .project-edit-btn,.project-title-row .project-add-stage-btn,.view-toolbar .task-filters,.view-toolbar .toolbar-actions>button.secondary-btn,.stage-task-main .task-placeholder,.schedule-heading p,.schedule-timeline-head .schedule-board-expand,.schedule-timeline-head .schedule-board-toggle{display:none!important}
+  .project-menu button.phone-edit{display:flex}
+  .phone-stage{display:flex;align-items:center;justify-content:center;gap:4px;background:#f1f2f5;color:#686f80;border:0;border-radius:8px;width:100%;height:36px;margin:12px 0;font-size:12px}
+  .phone-plan-summary{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px;margin-bottom:8px}
+  .phone-plan-summary button{border:0;border-radius:9px;background:#edf0ff;color:var(--accent);height:36px;gap:6px;padding:0 12px}
+  .review-panel .review-form-actions{display:grid;grid-template-columns:1fr 1fr 1.35fr;gap:6px}
+  .review-panel .review-form-actions button{min-width:0;padding:0 3px;font-size:13px;white-space:nowrap;width:100%}
+  .review-form-actions button:nth-child(2){order:1}
+  .review-form-actions svg,.quadrant-head small,.quadrant-task small,.quadrant-task .quadrant-task-meta,.quadrant-panel .panel-heading p{display:none}
+  .quadrant-panel.panel{padding:8px}
+  .quadrant-panel .quadrant-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .quadrant-grid .quadrant-card{padding:8px;height:clamp(180px,calc(50dvh - 135px),380px)}
+  .quadrant-card .quadrant-head{display:flex;justify-content:space-between;gap:3px;font-size:13px;flex-wrap:wrap}
+  .quadrant-head b{font-size:clamp(11px,3.3vw,13px)}
+  .quadrant-card .quadrant-task{padding:7px 5px;min-height:36px}
+  .quadrant-card .quadrant-task-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12px;white-space:normal;line-height:1.5}
+  .quadrant-task-title i{display:inline-block;margin-right:4px}
+  .checkin-date-controls .period-nav{grid-column:1/-1;justify-content:space-between;flex:1 0 100%}
+}
+
+.mobile-outline{position:relative}
+.outline-row{display:flex;align-items:center;gap:4px;min-height:42px}
+.outline-row>span{margin-left:5px;flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.5;padding:10px 0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.outline-row .checked+span{color:var(--muted);text-decoration:line-through}
+.outline-row.lifting{background:#eff0ff;border-radius:8px}
+.mobile-outline.show-drop:after{content:"";position:absolute;top:var(--drop-top);left:var(--drop-left);right:0;height:2px;background:var(--accent);pointer-events:none}
+.outline-row .mini-menu{right:0;left:auto;z-index:5}
+@media(max-width:767px){.review-panel .review-form-actions .primary-btn{grid-column:auto}}
+
+/* Phone project details and checklist actions */
+.stage-number.complete>span{display:none}
+.outline-add{display:grid;place-items:center;flex:none;width:36px;height:40px;border:0;border-radius:8px;background:transparent;color:#858b9c}
+.outline-add:active{background:#eff0ff;color:var(--accent)}
+@media(max-width:767px){
+  .review-panel>.panel-heading p,.project-page-title>.back-link,.view-toolbar>.toolbar-actions,.stage-task-main .task-meta>.status-pill{display:none}
+  .project-title-row .title-actions{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;gap:8px}
+  .project-title-row .title-actions .project-switch-label{grid-column:1;min-width:0}
+  .project-switch-label .select-control{min-width:0;width:auto}
+  .project-title-row .project-more-menu{grid-column:2;grid-row:1;align-self:center}
+  .stage-complete .stage-number.complete>svg{display:none}
+  .stage-complete .stage-number.complete>span{display:inline}
+  .stage-task-main>b.strike{text-decoration:none;color:#71798a}
+}

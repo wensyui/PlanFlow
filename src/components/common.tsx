@@ -7,7 +7,7 @@ import { priorityLabel } from '../lib/plan'
 import { useMobileBackLayer } from '../lib/mobileBackGuard'
 
 export function NavButton({icon,label,active,collapsed,onClick,count}:{icon:ReactNode;label:string;active?:boolean;collapsed?:boolean;onClick:()=>void;count?:number}) {
-  return <button className={`nav-item ${active?'active':''}`} data-nav={label} onClick={onClick} title={collapsed?label:undefined} aria-current={active?'page':undefined}>{icon}{!collapsed&&<><span>{label}</span>{count!==undefined&&<small>{count}</small>}</>}</button>
+  return <button className={`nav-item ${active?'active':''}`} data-nav={label} onClick={onClick} title={collapsed?label:undefined} aria-current={active?'page':undefined}>{icon}{!collapsed&&<><span>{label}</span>{count!==undefined&&count>0&&<small>{count}</small>}</>}</button>
 }
 
 export function Metric({icon,label,value,hint,tone}:{icon:ReactNode;label:string;value:string;hint:string;tone:string}) {
@@ -252,11 +252,11 @@ export function Select({ children, className, value, defaultValue, onChange, nam
       if (panelRef.current?.contains(event.target as Node) || triggerRef.current?.contains(event.target as Node)) return
       closePicker()
     }
-    document.addEventListener('pointerdown', close)
+    document.addEventListener('pointerdown', close, true)
     window.addEventListener('resize', positionPopover)
     window.addEventListener('scroll', positionPopover, true)
     return () => {
-      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('pointerdown', close, true)
       window.removeEventListener('resize', positionPopover)
       window.removeEventListener('scroll', positionPopover, true)
     }

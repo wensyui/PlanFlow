@@ -166,3 +166,23 @@ export function taskBoxState(task: { status: string; subtasks: Subtask[] }): Tas
 export function subtaskSearchText(list: Subtask[]): string {
   return list.map(node => `${node.title} ${node.description ?? ''} ${subtaskSearchText(node.children ?? [])}`).join(' ')
 }
+
+export interface SubtaskDrop { parentId:string|null; beforeId:string|null }
+
+export function relocateSubtask(list:Subtask[], id:string, drop:SubtaskDrop):Subtask[] {
+  const next=clone(list)
+  const siblings=findSiblings(next,id)
+  if(!siblings)return list
+  const [node]=siblings.splice(siblings.findIndex(item=>item.id===id),1)
+  // Resolve the destination after removal so the moving subtree cannot be its own parent.
+  const parent=drop.parentId?findNode(next,drop.parentId):null
+  if(drop.parentId&&!parent)return list
+  const destination=parent?(parent.children??=[]):next
+  const index=drop.beforeId===null?destination.length:destination.findIndex(item=>item.id===drop.beforeId)
+  if(index<0)return list
+  destination.splice(index,0,node)
+  function tooDeep(items:Subtask[],depth:number):boolean {
+    return items.some(item=>depth>5||tooDeep(item.children||[],depth+1))
+  }
+  return tooDeep(next,0)?list:recomputeSubtaskDone(next)
+}

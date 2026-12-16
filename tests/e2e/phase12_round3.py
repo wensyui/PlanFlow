@@ -100,6 +100,8 @@ def test_touch_schedule_and_layout(browser, url):
             wait_app(page)
             page.locator('input[aria-label="计划日期"]').fill("2026-12-04")
             page.wait_for_timeout(220)
+            if page.locator(".phone-plan-summary button").is_visible():
+                page.locator(".phone-plan-summary button").click()
             page.wait_for_selector(".unscheduled-task", timeout=5000)
             geometry = page.evaluate("""() => {
               const timeline = document.querySelector('.schedule-panel').getBoundingClientRect();
@@ -143,6 +145,8 @@ def test_touch_schedule_and_layout(browser, url):
             page.wait_for_selector(".schedule-block", timeout=5000)
             assert stored_task(page, task_ids[0])["plannedStart"].startswith("2026-12-04T13:")
 
+            assert not page.locator(".unscheduled-panel").is_visible()
+            page.locator(".phone-plan-summary button").click()
             touch_schedule(page, context, "触摸任务 B", 10, cancel=True)
             assert not stored_task(page, task_ids[1]).get("plannedStart")
             assert page.locator(".unscheduled-task", has_text="触摸任务 B").count() == 1
@@ -257,22 +261,18 @@ def test_mobile_round3_ui(browser, url):
         page.wait_for_timeout(300)
         assert page.locator(".checkin-card", has_text="菜单打卡").count() == 0
 
-        # Project detail: direct edit/add, low-frequency in the menu.
+        # Project detail: edit in menu and add stage below the list.
         page.goto(f"{url}/#projects", wait_until="domcontentloaded")
         wait_app(page)
-        assert page.locator(".project-edit-btn").is_visible()
-        assert page.locator(".project-add-stage-btn").is_visible()
-        filter_rows = page.evaluate("""() => {
-          const items = [...document.querySelectorAll('.task-filters > select, .task-filters > label')];
-          const counts = {};
-          items.forEach(item => { const y = Math.round(item.getBoundingClientRect().y); counts[y] = (counts[y] || 0) + 1 });
-          return Object.values(counts);
-        }""")
-        assert max(filter_rows) <= 2, filter_rows
+        assert not page.locator(".project-edit-btn").is_visible()
+        assert not page.locator(".project-add-stage-btn").is_visible()
+        assert page.locator(".stage-list + .phone-stage").is_visible()
+        assert not page.locator(".task-filters").is_visible()
+        assert not page.locator(".toolbar-actions > button.secondary-btn").is_visible()
         page.locator(".project-more-btn").click()
         menu = page.locator(".project-menu")
         text = menu.inner_text()
-        for label in ("置顶项目", "复制项目", "保存为模板", "归档项目", "删除项目"):
+        for label in ("编辑项目", "置顶项目", "复制项目", "保存为模板", "归档项目", "删除项目"):
             assert label in text, text
         page.locator(".project-more-btn").click()
 
@@ -301,10 +301,10 @@ def test_mobile_round3_ui(browser, url):
         wait_app(page)
         page.wait_for_selector(".review-form")
         page.locator(".review-form textarea").first.fill("第一周复盘")
-        page.get_by_role("button", name="保存本周复盘").click()
+        page.locator(".review-form-actions").get_by_role("button", name="保存", exact=True).click()
         page.wait_for_timeout(250)
         page.locator(".review-form textarea").first.fill("第二周复盘")
-        page.get_by_role("button", name="保存本周复盘").click()
+        page.locator(".review-form-actions").get_by_role("button", name="保存", exact=True).click()
         page.wait_for_timeout(250)
         page.goto(f"{url}/#reviews", wait_until="domcontentloaded")
         wait_app(page)

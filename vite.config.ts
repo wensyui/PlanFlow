@@ -133,10 +133,29 @@ function pagesFunctionsDev(): Plugin {
   }
 }
 
+// Start DNS/TLS while the application bundle downloads. Only the public origin
+// is emitted, and local-only builds do not initiate a connection.
+function cloudPreconnect(): Plugin {
+  let origin = ''
+  return {
+    name: 'planflow-cloud-preconnect',
+    apply: 'build',
+    configResolved({ env }) {
+      if (!(env.VITE_SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_ANON_KEY)) return
+      if (!env.VITE_SUPABASE_URL?.startsWith('https://')) return
+      origin = new URL(env.VITE_SUPABASE_URL).origin
+    },
+    transformIndexHtml() {
+      return origin ? [{ tag: 'link', attrs: { rel: 'preconnect', href: origin, crossorigin: 'anonymous' }, injectTo: 'head-prepend' }] : []
+    },
+  }
+}
+
 export default defineConfig({
   plugins: [
     react(),
     pagesFunctionsDev(),
+    cloudPreconnect(),
     {
       name: 'planflow-sw-build-version',
       closeBundle() {

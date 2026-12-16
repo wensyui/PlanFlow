@@ -63,6 +63,11 @@ function CheckinHistoryModal({tasks,records,today,onClose,onDeleteRecord}:{tasks
   const [selectedDate,setSelectedDate] = useState(today)
   const [mode,setMode] = useState<'day'|'week'>('day')
   const range = checkinRange(selectedDate, mode)
+  function shiftPeriod(step:number){
+    const date=new Date((selectedDate||today)+'T00:00:00Z')
+    date.setUTCDate(date.getUTCDate()+step*(mode==='week'?7:1))
+    setSelectedDate(date.toISOString().slice(0,10))
+  }
   const periodRecords = recordsInRange(records, range.start, range.end).sort((a, b) => b.checkedAt.localeCompare(a.checkedAt))
   const activeToday = tasks.filter(task => isCheckinActive(task, today)).length
   const todayCount = records.filter(record => record.date === today).length
@@ -72,7 +77,7 @@ function CheckinHistoryModal({tasks,records,today,onClose,onDeleteRecord}:{tasks
     return result
   }, {})
   return <Modal title="打卡历史与统计" onClose={onClose}><div className="checkin-history">
-    <div className="checkin-date-controls"><label>查看日期<input type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)} aria-label="打卡查看日期"/></label><div className="segmented">{(['day','week'] as const).map(value=><button type="button" key={value} className={mode===value?'active':''} onClick={()=>setMode(value)}>{value==='day'?'按日':'按周'}</button>)}</div><button type="button" className="secondary-btn small" onClick={()=>setSelectedDate(today)}>回到今天</button></div>
+    <div className="checkin-date-controls"><div className="period-nav"><button aria-label="上一周期" onClick={()=>shiftPeriod(-1)}>‹</button><input type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)} aria-label="打卡查看日期"/><button aria-label="下一周期" onClick={()=>shiftPeriod(1)}>›</button></div><div className="segmented">{(['day','week'] as const).map(value=><button type="button" key={value} className={mode===value?'active':''} onClick={()=>setMode(value)}>{value==='day'?'按日':'按周'}</button>)}</div><button type="button" className="secondary-btn small" onClick={()=>setSelectedDate(today)}>回到今天</button></div>
     <div className="checkin-detail-stats"><div><b>{todayCount}</b><span>今日打卡</span></div><div><b>{recordsInRange(records, week.start, week.end).length}</b><span>本周打卡</span></div><div><b>{activeToday}</b><span>今日有效任务</span></div><div><b>{periodRecords.length}</b><span>当前范围</span></div></div>
     <div className="checkin-history-range"><b>{mode === 'day' ? fmt(selectedDate) : `${fmt(range.start)} – ${fmt(range.end)}`}</b><span>共 {periodRecords.length} 条记录</span></div>
     {periodRecords.length === 0 ? <EmptyState icon={<CalendarCheck/>} title="这个范围还没有打卡" desc="选择常驻任务并点击“打卡 +1”，每次点击都会生成一条带时间的新记录。"/> : <div className="checkin-record-list checkin-detail-record-list">{Object.entries(grouped).sort(([a], [b]) => b.localeCompare(a)).map(([date, list]) => <section className="checkin-day-group" key={date}><div className="checkin-day-head"><b>{fmt(date)}</b><span>{list.length} 次</span></div>{list.map(record => { const task = tasks.find(item => item.id === record.taskId); return <div className="checkin-record" key={record.id}><span className="checkin-record-time">{new Date(record.checkedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</span><b>{task?.title || '任务已删除'}</b><button type="button" className="icon-btn tiny danger-icon" onClick={()=>onDeleteRecord(record)} aria-label="删除这条打卡记录"><Trash2 size={12}/></button></div> })}</section>)}</div>}

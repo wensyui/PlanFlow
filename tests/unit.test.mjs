@@ -89,7 +89,7 @@ try {
   const { findScheduleConflict } = require(path.join(outDir, 'lib', 'schedulePlan.js'))
   const { checkinDayInfo, checkinRange, countRecords, isCheckinActive } = require(path.join(outDir, 'lib', 'checkin.js'))
   const { createCheckinTaskInDocument, deleteCheckinTaskFromDocument } = require(path.join(outDir, 'lib', 'ai', 'checkinWrites.js'))
-  const { addSubtaskNode, allSubtasksDone, countSubtasks, moveSubtaskNode, removeSubtaskNode, subtaskBoxState, taskBoxState, toggleSubtaskTree, updateSubtaskTitle } = require(path.join(outDir, 'lib', 'checklist.js'))
+  const { addSubtaskNode, allSubtasksDone, countSubtasks, moveSubtaskNode, relocateSubtask, removeSubtaskNode, subtaskBoxState, taskBoxState, toggleSubtaskTree, updateSubtaskTitle } = require(path.join(outDir, 'lib', 'checklist.js'))
   const { moveItemBy, moveItemTo } = require(path.join(outDir, 'lib', 'reorder.js'))
   const { resolveActiveTimers } = require(path.join(outDir, 'lib', 'timer.js'))
   const { projectDateError, stageDateError, validateProjectDateRanges } = require(path.join(outDir, 'lib', 'validation.js'))
@@ -889,6 +889,18 @@ try {
       assert.equal(tasks.find(task => task.id === 'c1').title, '本地标题')
       assert.equal(tasks.find(task => task.id === 'copy-1').title, '远端标题')
       assert.equal(getPlanMeta(merged.merged).checkinRecords[0].id, 'r1')
+    }],
+    ['subtree relocation preserves IDs, rejects cycles and enforces six levels', () => {
+      const leaf = id => ({ id, title:id, done:true })
+      const tree = [{ ...leaf('a'), children:[leaf('b')] }, { ...leaf('c'), done:false }]
+      assert.equal(relocateSubtask(tree,'a',{parentId:'b',beforeId:null}),tree)
+      assert.equal(relocateSubtask(tree,'a',{parentId:null,beforeId:'missing'}),tree)
+      const moved=relocateSubtask(tree,'a',{parentId:'c',beforeId:null})
+      assert.deepEqual(moved,[{...leaf('c'),children:[tree[0]]}])
+      assert.equal(tree[1].done,false)
+      const deep=['5','4','3','2','1'].reduce((children,id)=>[{...leaf(id),children}], [leaf('6')])
+      deep.push(leaf('7'))
+      assert.equal(relocateSubtask(deep,'7',{parentId:'6',beforeId:null}),deep)
     }],
     ['nested checklist supports three levels, completion, edit, move and delete', () => {
       let tree = [
