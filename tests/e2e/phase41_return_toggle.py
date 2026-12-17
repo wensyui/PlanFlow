@@ -63,6 +63,10 @@ def run(browser, url):
     assert page.locator(".task-line .live-check").count()
     back()
     assert "再按一次退出" in page.locator(".toast").inner_text()
+    assert page.evaluate("!window.currentWatcher && history.state.planflowRootGuard")
+    page.wait_for_timeout(2100)
+    assert page.evaluate("!!window.currentWatcher && !history.state.planflowRootGuard")
+    assert not page.locator(".toast").count()
     assert not errors, errors
     context.close()
     print("PASS Android close requests, browser back, task toggle and undo")

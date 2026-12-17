@@ -141,6 +141,11 @@ def install_ai2_mock(context, state):
         if path == "/api/ai/rates" and method == "POST":
             assert body["id"] == "cfg-1"
             state["forced"] = bool(body.get("force"))
+            if state.get("simulate_failure"):
+                route.fulfill(json={"mode":"official","failed":True,"edition":None,"history":[],
+                                    "failures":[{"source":"Markdown","code":"TIMEOUT","ms":10000},
+                                                {"source":"Supabase","code":"DB_RPC_400","ms":11800}]})
+                return
             state["mode"] = body.get("mode", state.get("mode", "official"))
             row = {"id": "version-1", "checked_at": "2026-12-16T02:00:00Z", "effective_at": "2026-12-09T02:00:00Z",
                    "rates": {"deepseek-flash": {"peak": {"input": 2, "cached": .04, "output": 8},
@@ -464,6 +469,20 @@ def test_official_pricing(browser, cloud_url):
         page.set_viewport_size({"width": 320, "height": 740})
         page.wait_for_timeout(350)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), page.evaluate("""()=>[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>321).map(e=>[e.className,e.getBoundingClientRect().right]).slice(-14)""")
+        state["simulate_failure"] = True
+        panel.get_by_role("button", name="立即更新").click()
+        panel.get_by_text("数据库保存失败").wait_for(timeout=5000)
+        panel.get_by_text("查看诊断信息").click()
+        for width in [320,360,390,430,1280,1440]:
+            page.set_viewport_size({"width":width,"height":800})
+            page.wait_for_timeout(300)
+            assert panel.get_by_text("DB_RPC_400").is_visible()
+            assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth+1"),width
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),width
+        state["simulate_failure"] = False
+        panel.get_by_role("button", name="立即更新").click()
+        panel.locator(".rate-table").first.wait_for(timeout=5000)
+        assert not panel.locator(".rate-notice").count()
         assert not errors, errors
         print("PASS official rate table, forced refresh, lock and mobile width")
     finally:

@@ -3350,3 +3350,22 @@ button.task-check.checked,button.task-status-icon.box-done{background:#39956e;co
 .rate-lines{display:contents}
 .rate-table b{grid-column:1/-1;text-align:left;border-top:1px solid var(--line);padding-top:8px}
 .rate-table span:first-child{text-align:left}
+
+.official-rates{min-width:0;overflow-wrap:anywhere}
+.official-rates>.panel-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.official-rates>.panel-heading button{flex:none;white-space:nowrap}
+.official-rates>label{display:grid;grid-template-columns:auto minmax(0,240px)}
+.official-rates .rate-notice{padding:12px;background:#fff8eb;border:1px solid #f3dfbb;border-radius:10px;margin:10px 0}
+.rate-notice p,.rate-notice summary{color:#82511c;margin:5px 0}
+.rate-attempt{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:12px;padding:5px 0}
+.rate-attempt code{font-size:11px}
+.rate-attempt span:last-child{margin-left:auto}
+@media(max-width:767px){
+  .official-rates{padding:10px}
+  .official-rates>.panel-heading{flex-direction:row}
+  .official-rates>.panel-heading h3{font-size:14px}
+  .official-rates>.panel-heading button{width:auto;min-height:36px;padding:0 9px}
+  .official-rates>label{grid-template-columns:auto minmax(0,1fr);gap:8px}
+  .official-rates .rate-notice{padding:9px}
+  .official-rates .rate-table{grid-template-columns:1.3fr 1fr 1fr 1fr;gap:6px 3px}
+}

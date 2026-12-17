@@ -25,6 +25,6 @@ export async function onRequest({request,env}:PagesContext){
     if(current==='locked'&&!locked)throw new HttpError(409,'invalid_request','暂无可锁定的价格')
     if(mode)await store.setRateMode(userId,id,mode,locked??null)
     const edition=locked?(await store.editions(1,'&id=eq.'+encodeURIComponent(locked)))[0]:result.edition
-    return json({mode:current,edition,failed:result.failed,history:await store.editions()})
+    return json({mode:current,edition,failed:result.failed,failures:'failures' in result?result.failures:[],history:await store.editions()})
   }catch(error){return errorResponse(error)}
 }

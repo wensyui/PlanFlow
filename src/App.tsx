@@ -12,7 +12,7 @@ import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSess
 import { PLAN_META_PROJECT_ID } from './types'
 import { cloneDemo } from './data'
 import { isDateString, isDateTimeLocal, localDateString } from './date'
-import { watchAndroidClose, consumeMobileBackPop, consumeMobileRootBack, prepareMobilePageNavigation, resetMobileRootExitArm, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
+import { watchAndroidClose, consumeMobileBackPop, armMobileExit, nativeExitPending, prepareMobilePageNavigation, resetMobileRootExitArm, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
 import { androidStandaloneInfo, isAndroidStandalonePwa, isMobileUi } from './lib/mobileUi'
 import { historyBoot, historyLog } from './lib/historyDebug'
 import { clearAiPageCache } from './lib/ai/aiPageCache'
@@ -592,6 +592,7 @@ function App() {
     if (next === pageRef.current) { resetMobileRootExitArm(); setPageState(next); return }
     // A guard sentinel is only valid while its layer is open. Fold it into the
     // page we are about to show instead of pushing on top of it.
+    resetMobileRootExitArm()
     const from = pageRef.current
     const targetRoot = isMobileUi() && isPrimaryPage(next)
     const foldGuard = prepareMobilePageNavigation()
@@ -861,27 +862,13 @@ function App() {
       })
       if (consumeMobileBackPop(event)) { historyLog('popstate result', { result: 'backGuard' }); return }
       if (rootBeforePop && !fragmentNavigation && !forwardNavigation) {
-        consumeMobileRootBack(
-          () => notify('再按一次退出'),
-          () => {
-            try {
-              window.close()
-            } catch {
-              // Fall through to the visible fallback below.
-            }
-            window.setTimeout(() => {
-              if (document.visibilityState !== 'hidden') {
-                notify('浏览器不允许自动关闭，请从最近任务中关闭 PlanFlow')
-              }
-            }, 350)
-          },
-        )
-        pageIndexRef.current = 0
-        window.history.pushState({
-          planflowPage: pageRef.current,
-          planflowIndex: 0,
-          planflowRootGuarded: true,
-        }, '', `#${pageRef.current}`)
+        if(nativeExitPending()){
+          resetMobileRootExitArm()
+          return
+        }
+        pageIndexRef.current=0
+        armMobileExit(pageRef.current)
+        notify('再按一次退出')
         historyLog('popstate result', { result: 'rootBack' })
         return
       }
@@ -909,7 +896,8 @@ function App() {
     }
     const stopClose=watchAndroidClose(()=>{
       if(isPrimaryPage(pageRef.current)&&history.length<=1){
-        consumeMobileRootBack(()=>notify('再按一次退出'),()=>window.close())
+        armMobileExit(pageRef.current)
+        notify('再按一次退出')
       }else if(isPrimaryPage(pageRef.current)||pageIndexRef.current>0)window.history.back()
       else goBack()
     })
@@ -2608,7 +2596,7 @@ function App() {
       toastTimerRef.current = null
       undoTask.current=null
       setToast('')
-    }, undo?4000:2600)
+    }, undo?4000:msg==='再按一次退出'?2000:2600)
   }
   async function getCloudAccessToken(): Promise<string | null> {
     if (!supabase) return null

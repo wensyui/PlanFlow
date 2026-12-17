@@ -109,32 +109,31 @@ export function isMobileBackSentinelCurrent(): boolean {
 }
 
 const ROOT_EXIT_WINDOW_MS = 2_000
-let rootExitDeadline = 0
+let exitTimer=0
+let restoreWatcher:(()=>void)|undefined
+let suspendWatcher:(()=>void)|undefined
 
-/** Clears a pending root exit so page changes cannot inherit an old double-back. */
-export function resetMobileRootExitArm(): void {
-  rootExitDeadline = 0
-}
-
-/**
- * Handles a back press while a primary page is current. The first press asks
- * for confirmation; a second press inside the window triggers the caller's
- * exit attempt. This does not claim the browser actually closed the window.
- */
-export function consumeMobileRootBack(onPrompt: () => void, onExit: () => void): boolean {
-  if (!isMobileUi()) return false
-  const now = Date.now()
-  if (rootExitDeadline > 0 && now <= rootExitDeadline) {
-    rootExitDeadline = 0
-    historyLog('root back exit', {})
-    onExit()
-    return true
+export function resetMobileRootExitArm(){
+  if(!exitTimer)return
+  window.clearTimeout(exitTimer)
+  exitTimer=0
+  const state=history.state
+  if(state?.planflowRootGuard&&isMobileUi()){
+    history.pushState({planflowPage:state.planflowPage,planflowIndex:0,planflowRootGuarded:true},'',location.href)
   }
-  rootExitDeadline = now + ROOT_EXIT_WINDOW_MS
-  historyLog('root back prompt', { windowMs: ROOT_EXIT_WINDOW_MS })
-  onPrompt()
-  return true
+  restoreWatcher?.()
 }
+
+// The first Back has consumed the guard. Leave the native second Back alone.
+// Restore protection only on timeout or when another interaction starts.
+export function armMobileExit(page:string){
+  suspendWatcher?.()
+  history.replaceState({planflowPage:page,planflowIndex:0,planflowRootGuard:true,planflowRootGuarded:true},'','#'+page)
+  exitTimer=window.setTimeout(resetMobileRootExitArm,ROOT_EXIT_WINDOW_MS)
+  historyLog('root back prompt',{windowMs:ROOT_EXIT_WINDOW_MS})
+}
+
+export function nativeExitPending(){return !!exitTimer}
 
 /**
  * Folds a current sentinel into an upcoming page navigation. Transient menus
@@ -235,7 +234,7 @@ export function watchAndroidClose(back:()=>void){
   let last=-Infinity
   const arm=()=>{
     watcher?.destroy()
-    if(!isMobileUi())return
+    if(!isMobileUi()||exitTimer)return
     try{watcher=new Watch()}catch{return}
     watcher.addEventListener('close',()=>{
       arm()
@@ -247,8 +246,10 @@ export function watchAndroidClose(back:()=>void){
       else back()
     },{once:true})
   }
+  restoreWatcher=arm
+  suspendWatcher=()=>watcher?.destroy()
   const media=matchMedia('(max-width: 767px)')
   media.addEventListener('change',arm)
   arm()
-  return ()=>{media.removeEventListener('change',arm);watcher?.destroy()}
+  return ()=>{restoreWatcher=suspendWatcher=undefined;media.removeEventListener('change',arm);watcher?.destroy()}
 }

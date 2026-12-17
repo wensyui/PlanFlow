@@ -43,6 +43,17 @@ try{
   const bad=await refreshRates(store,true,async()=>new Response('unrecognized'))
   assert.equal(bad.edition,edition)
   assert.equal(bad.failed,true)
+  let requests=0
+  store.latestEdition=async()=>null
+  store.publishEdition=async rates=>({...edition,rates})
+  const first=await refreshRates(store,true,async()=>++requests===1?new Response('',{status:503}):new Response(html))
+  assert.equal(requests,2)
+  assert.equal(first.failed,false)
+  assert.deepEqual(first.edition.rates,rates)
+  store.publishEdition=async()=>{throw Object.assign(new Error('private'),{status:400})}
+  const rpc=await refreshRates(store,true,async()=>new Response(html))
+  assert.equal(rpc.failures[0].code,'DB_RPC_400')
+  assert(!JSON.stringify(rpc).includes('private'))
   const tiny=computeAiCost({inputTokens:1,cachedInputTokens:1,outputTokens:0},{inputPricePerMillion:1,cachedInputPricePerMillion:.02,outputPricePerMillion:4})
   assert.equal(tiny.totalCostCny,2e-8)
   console.log('PASS DeepSeek tariff, boundaries, fallback, lock and precision')

@@ -233,10 +233,18 @@ export class AiAdminStore {
   }
 
   async publishEdition(rates:RateSheet,checked:string){
-    const [edition]=await this.requestJson<PriceEdition[]>('rpc/publish_deepseek_rates',{
+    const response=await this.request('rpc/publish_deepseek_rates',{
       method:'POST',body:JSON.stringify({p_rates:rates,p_checked:checked})
     })
-    if(!edition)throw new Error('No edition')
+    if(!response.ok){
+      const error=await response.json().catch(()=>null) as {code?:unknown}|null
+      const code=String(error?.code??'')
+      console.warn('deepseek_rate_rpc_failed',response.status,/^[A-Z0-9]{5,10}$/.test(code)?code:'unknown')
+      throw new HttpError(response.status,'price_rpc_failed','价格版本保存失败')
+    }
+    const result=await response.json() as PriceEdition[]|PriceEdition
+    const edition=Array.isArray(result)?result[0]:result
+    if(!edition?.id)throw new Error('No edition')
     return edition
   }
 
