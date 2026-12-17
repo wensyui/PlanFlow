@@ -44,6 +44,11 @@ try{
   assert.equal(bad.edition,edition)
   assert.equal(bad.failed,true)
   let requests=0
+  const redirects=await refreshRates(store,true,async (_url,options)=>{
+    assert.equal(options.redirect,'manual')
+    return Response.redirect('https://example.invalid/',302)
+  })
+  assert.deepEqual(redirects.failures.map(f=>f.code),['REDIRECT_302','REDIRECT_302'])
   store.latestEdition=async()=>null
   store.publishEdition=async rates=>({...edition,rates})
   const first=await refreshRates(store,true,async()=>++requests===1?new Response('',{status:503}):new Response(html))

@@ -61,14 +61,17 @@ export async function refreshRates(store:{
     let code='NETWORK'
     let rates:RateSheet
     try{
-      const response=await fetcher(url,{redirect:'error',signal:controller.signal,
+      // workerd rejects redirect: 'error' without a compatibility flag.
+      const response=await fetcher(url,{redirect:'manual',signal:controller.signal,
         headers:{Accept:url===MARKDOWN?'text/markdown, text/plain, */*':'text/html','Accept-Language':'zh-CN'}})
+      if(response.status>=300&&response.status<400){code='REDIRECT_'+response.status;invalid()}
       if(!response.ok){code='HTTP_'+response.status;invalid()}
       const body=await response.text()
       code='INVALID_TABLE'
       if(body.length>500000)invalid()
       rates=parseRates(body)
-    }catch{
+    }catch(error){
+      if(code==='NETWORK'&&error instanceof TypeError&&/invalid redirect/i.test(error.message))code='INVALID_REDIRECT_OPTION'
       failures.push({source,code:controller.signal.aborted?'TIMEOUT':code,ms:Date.now()-attempt})
       continue
     }finally{clearTimeout(timer)}
