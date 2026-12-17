@@ -3325,3 +3325,28 @@ button.task-check.checked,button.task-status-icon.box-done{background:#39956e;co
   .stage-complete .stage-number.complete>span{display:inline}
   .stage-task-main>b.strike{text-decoration:none;color:#71798a}
 }
+
+.live-task-pair{display:flex;align-items:center;gap:7px;min-width:0}
+.live-task-pair>button:not(.live-check),.live-task-pair>b{flex:1;min-width:0;overflow-wrap:anywhere}
+.live-task-pair>button.live-check,button.live-check{position:relative;display:grid;place-items:center;padding:0;border:1.5px solid #c7ccda;border-radius:6px}
+.live-task-pair>button.live-check.checked{background:#39956e;color:white;border-color:#39956e}
+.toast button{pointer-events:auto;background:transparent;border:none;font-weight:600;color:#a9e8d0;padding:6px}
+@media(max-width:767px){
+  .task-line>.live-check:after,.stage-task>.task-status-icon:after,.live-task-pair>.live-check:after,.recent-list .live-check:after{content:"";position:absolute;inset:-9px}
+  .stage-task>.task-status-icon{position:relative}
+  .quadrant-tasks .live-task-pair{gap:5px}
+  .quadrant-tasks .live-check,.schedule-block>.live-check,.schedule-task-card>.live-check{width:18px;height:18px;border-radius:5px;align-self:center}
+  .schedule-block>.live-check{margin-right:3px}
+  .quadrant-tasks .live-check:after{inset:-8px -4px}
+  .toast:has(button){bottom:calc(74px + env(safe-area-inset-bottom))}
+}
+
+.official-rates{padding:14px;margin:12px 0;border:1px solid var(--line);border-radius:12px;font-size:13px}
+.official-rates label{display:flex;align-items:center;gap:12px}
+.official-rates p,.official-rates summary{font-size:12px;color:var(--muted);margin:10px 0;line-height:1.6}
+.official-rates [role=alert],.official-rates [role=status]{color:#a75a12}
+.official-rates summary{cursor:pointer}
+.rate-table{display:grid;grid-template-columns:1.6fr repeat(3,1fr);gap:6px;text-align:right;font-variant-numeric:tabular-nums;font-size:12px}
+.rate-lines{display:contents}
+.rate-table b{grid-column:1/-1;text-align:left;border-top:1px solid var(--line);padding-top:8px}
+.rate-table span:first-child{text-align:left}

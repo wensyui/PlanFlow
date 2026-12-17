@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { isMobileUi } from './mobileUi'
 import { historyLog } from './historyDebug'
 
@@ -20,7 +20,7 @@ let removalTimer = 0
 
 function ensureSentinel() {
   if (removalTimer) { window.clearTimeout(removalTimer); removalTimer = 0 }
-  if (sentinelPushed) return
+  if (skipNextPop || (sentinelPushed && window.history.state?.planflowGuard)) return
   sentinelPushed = true
   const state = { ...(window.history.state || {}), planflowGuard: true }
   window.history.pushState(state, '', window.location.href)
@@ -69,11 +69,14 @@ export function registerMobileBackLayer(close: () => void, priority = 20): () =>
 export function consumeMobileBackPop(event: PopStateEvent): boolean {
   if (!isMobileUi()) return false
   if (skipNextPop) {
+    // An overlay can reopen between history.back() and its asynchronous pop.
+    sentinelPushed = false
     skipNextPop = false
+    if (layers.length) ensureSentinel()
     historyLog('back guard skip cleanup')
     return true
   }
-  if (!sentinelPushed) return false
+  if (!sentinelPushed && !layers.length) return false
   sentinelPushed = false
   historyLog('back guard consume', { layers: layers.length, statePage: (event.state as { planflowPage?: string } | null)?.planflowPage ?? null })
   // Fragment navigation (typing/linking #page) creates a state-less entry and
@@ -162,8 +165,8 @@ function isEditable(element: Element | null): boolean {
 
 /**
  * When an input is focused on mobile, the first system back only leaves the
- * input (blur, content preserved). Page-level fields use priority 10 (below
- * menus); fields inside a dialog use 35 (above the dialog, below its Select or
+ * input (blur, content preserved). Page-level fields use priority 25 (above
+ * menus); fields inside a dialog use 37 (above the dialog, below its Select or
  * confirmation). The layer is released shortly after focus leaves, so
  * navigation is never blocked by a stale activeElement.
  */
@@ -187,7 +190,7 @@ export function useMobileInputBackGuard() {
           unregister = registerMobileBackLayer(() => {
             const focused = document.activeElement
             if (focused instanceof HTMLElement) focused.blur()
-          }, inDialog ? 35 : 10)
+          }, inDialog ? 37 : 25)
         }
         return
       }
@@ -216,8 +219,36 @@ export function useMobileInputBackGuard() {
 export function useMobileBackLayer(open: boolean, onClose: () => void, priority = 20) {
   const closeRef = useRef(onClose)
   closeRef.current = onClose
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || !isMobileUi()) return
     return registerMobileBackLayer(() => closeRef.current(), priority)
   }, [open, priority])
+}
+
+// Android Chrome can skip script-created history entries on system Back.
+// Route a native close request through the same single pop as the toolbar.
+export function watchAndroidClose(back:()=>void){
+  type Watcher=EventTarget & {destroy:()=>void}
+  const Watch=(window as Window & {CloseWatcher?:new()=>Watcher}).CloseWatcher
+  if(!Watch||!/Android/i.test(navigator.userAgent))return ()=>{}
+  let watcher:Watcher|undefined
+  let last=-Infinity
+  const arm=()=>{
+    watcher?.destroy()
+    if(!isMobileUi())return
+    try{watcher=new Watch()}catch{return}
+    watcher.addEventListener('close',()=>{
+      arm()
+      if(document.hidden||skipNextPop||performance.now()-last<160)return
+      last=performance.now()
+      historyLog('android close',{layers:layers.length})
+      if(isMobileBackSentinelCurrent())window.history.back()
+      else if(layers.length)consumeMobileBackPop(new PopStateEvent('popstate',{state:history.state}))
+      else back()
+    },{once:true})
+  }
+  const media=matchMedia('(max-width: 767px)')
+  media.addEventListener('change',arm)
+  arm()
+  return ()=>{media.removeEventListener('change',arm);watcher?.destroy()}
 }

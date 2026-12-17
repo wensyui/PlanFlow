@@ -17,7 +17,7 @@ export interface AICompletionRequest {
 export type AIStreamChunk =
   | { type: 'reasoning'; delta: string }
   | { type: 'text'; delta: string }
-  | { type: 'usage'; usage: AIProviderUsage }
+  | { type: 'usage'; usage: AIProviderUsage; model?:string }
   | { type: 'finish'; reason: AICompletionResult['finishReason'] }
 
 export interface AIProviderUsage {

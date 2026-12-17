@@ -12,11 +12,12 @@ import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSess
 import { PLAN_META_PROJECT_ID } from './types'
 import { cloneDemo } from './data'
 import { isDateString, isDateTimeLocal, localDateString } from './date'
-import { consumeMobileBackPop, consumeMobileRootBack, prepareMobilePageNavigation, resetMobileRootExitArm, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
+import { watchAndroidClose, consumeMobileBackPop, consumeMobileRootBack, prepareMobilePageNavigation, resetMobileRootExitArm, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
 import { androidStandaloneInfo, isAndroidStandalonePwa, isMobileUi } from './lib/mobileUi'
 import { historyBoot, historyLog } from './lib/historyDebug'
 import { clearAiPageCache } from './lib/ai/aiPageCache'
 import { normalizeProjects, type NormalizeReport } from './normalize'
+import { TaskToggle, TaskToggleContext } from './components/taskToggle'
 import { applyTaskStatus } from './taskStatus'
 import {
   CONFLICT_BACKUP_PREFIX, CORRUPT_BACKUP_PREFIX, PREIMPORT_BACKUP_PREFIX, PROJECTS_STORAGE_KEY,
@@ -588,7 +589,7 @@ function App() {
   pageRef.current = page
   const pageIndexRef = useRef(0)
   function navigate(next: AppPage, options: { replace?: boolean } = {}) {
-    if (next === pageRef.current) { setPageState(next); return }
+    if (next === pageRef.current) { resetMobileRootExitArm(); setPageState(next); return }
     // A guard sentinel is only valid while its layer is open. Fold it into the
     // page we are about to show instead of pushing on top of it.
     const from = pageRef.current
@@ -763,16 +764,16 @@ function App() {
     // A standalone PWA relaunch can restore state while its history was reset.
     // Never reset on history.length alone: require matching state, a cold
     // navigation, and a non-zero index.
-    const staleStandaloneIndex = standalonePwa && navigationType === 'navigate'
+    const staleStandaloneIndex = standalonePwa && navigationType !== 'back_forward'
       && window.history.length <= 1 && samePage && index > 0
     if (staleStandaloneIndex) index = 0
 
-    const coldLaunch = isMobileUi() && index === 0 && navigationType !== 'reload' && parentChain.length > 0
+    const coldLaunch = isMobileUi() && index === 0 && (navigationType !== 'reload'||(standalonePwa&&window.history.length<=1)) && parentChain.length > 0
     const needsParent = coldLaunch && (standalonePwa || !externalReferrer)
 
     // Mobile primary pages share one root entry. Keep one guard entry below it
     // so the first system back can be intercepted without visiting old tabs.
-    const guardReset = standalonePwa && navigationType === 'navigate' && window.history.length <= 1
+    const guardReset = standalonePwa && window.history.length <= 1
     const alreadyGuarded = existing?.planflowRootGuarded === true
       && existing?.planflowRootGuard !== true
       && !guardReset
@@ -902,8 +903,25 @@ function App() {
       window.scrollTo({ top: 0, behavior: 'auto' })
       historyLog('popstate navigate', { next, index: pageIndexRef.current })
     }
+    const lifecycle=()=>{
+      resetMobileRootExitArm()
+      historyLog('visibility',{visible:!document.hidden})
+    }
+    const stopClose=watchAndroidClose(()=>{
+      if(isPrimaryPage(pageRef.current)&&history.length<=1){
+        consumeMobileRootBack(()=>notify('再按一次退出'),()=>window.close())
+      }else if(isPrimaryPage(pageRef.current)||pageIndexRef.current>0)window.history.back()
+      else goBack()
+    })
+    document.addEventListener('visibilitychange',lifecycle)
+    window.addEventListener('pageshow',lifecycle)
     window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
+    return () => {
+      stopClose()
+      document.removeEventListener('visibilitychange',lifecycle)
+      window.removeEventListener('pageshow',lifecycle)
+      window.removeEventListener('popstate', onPop)
+    }
   }, [])
 
   const planMeta = useMemo(() => getPlanMeta(projects), [projects])
@@ -2564,13 +2582,33 @@ function App() {
     setConfirmDialog(config)
   }
 
-  function notify(msg: string) {
+  const undoTask = useRef<null|(()=>void)>(null)
+  function toggleLiveTask(task:Task) {
+    const ref=findTaskRef(projectsRef.current,task.id)
+    if(!ref||ref.task.status!==task.status)return
+    const {project,stage,task:before}=ref
+    const after=applyTaskStatus(before,before.status==='done'?'doing':'done')
+    const epoch=epochRef.current
+    patchTask(project.id,stage.id,task.id,()=>after)
+    notify(after.status==='done'?'任务已完成':'任务已重新打开',()=>{
+      const current=findTaskRef(projectsRef.current,task.id)
+      if(epoch!==epochRef.current||current?.project.id!==project.id||current.stage.id!==stage.id||!valuesEqual(current.task,after)){
+        notify('任务已变化，无法撤销')
+        return
+      }
+      patchTask(project.id,stage.id,task.id,()=>before)
+      notify('已撤销')
+    })
+  }
+  function notify(msg: string, undo?:()=>void) {
+    undoTask.current=undo??null
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
     setToast(msg)
     toastTimerRef.current = window.setTimeout(() => {
       toastTimerRef.current = null
+      undoTask.current=null
       setToast('')
-    }, 2600)
+    }, undo?4000:2600)
   }
   async function getCloudAccessToken(): Promise<string | null> {
     if (!supabase) return null
@@ -4271,13 +4309,13 @@ function App() {
         {userEmail ? <NavButton icon={<LogOut size={18}/>} label="退出登录" collapsed={collapsed} onClick={signOut}/> : supabase ? <NavButton icon={<LogIn size={18}/>} label="登录" collapsed={collapsed} onClick={() => setAuthOpen(true)}/> : null}
       </div>
     </aside>
-    <main className="main-area">
-      <header className="topbar">{secondaryPage ? <button type="button" className="icon-btn mobile-back-btn" onClick={goBack} aria-label="返回上一级"><ChevronLeft size={21}/></button> : <div className="mobile-topbar-brand" aria-hidden="true"><Target size={18}/></div>}<div className="breadcrumb">工作空间 <ChevronRight size={14}/> <b>{PAGE_TITLES[page]}</b></div><div className="top-actions"><button type="button" className="primary-btn small topbar-create" onClick={()=>setShowProjectModal(true)}><Plus size={15}/><span>新建项目</span></button><div className="global-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={typeof window !== 'undefined' && window.innerWidth <= 767 ? '搜索项目或任务' : '搜索项目、任务或标签'} aria-label="全局搜索"/>{search && <button type="button" className="search-clear" aria-label="清除搜索" onClick={()=>setSearch('')}><X size={13}/></button>}{search.trim() && <div className="search-results">{filteredProjects.slice(0,4).map(p=><button key={p.id} onClick={()=>{setActiveProjectId(p.id);setPage('projects');setSearch('')}}><FolderKanban size={14}/><span>{p.title}</span><small>项目</small></button>)}{searchStages.map(x=><button key={`${x.p.id}-${x.s.id}`} onClick={()=>openStageSearchResult(x.p,x.s)}><Layers size={14}/><span>{x.s.title}</span><small>{x.p.title} · 阶段</small></button>)}{searchTasks.map(x=><button key={`${x.p.id}-${x.t.id}`} onClick={()=>{setActiveProjectId(x.p.id);setPage('projects');setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id});setSearch('')}}><ListTodo size={14}/><span>{x.t.title}</span><small>{x.p.title}</small></button>)}{filteredProjects.length === 0 && searchStages.length === 0 && searchTasks.length === 0 && <p className="search-empty">没有匹配结果</p>}</div>}</div><button type="button" className={`icon-btn focus-btn ${activeTimer || activePomodoro ? 'active' : ''}`} onClick={()=>setFocusPanelOpen(true)} title="计时与专注" aria-label="打开计时与专注">{activeTimer||activePomodoro ? <span className="focus-mini-time">{activeTimer ? formatDuration(timerSeconds) : formatDuration(pomodoroRemaining)}</span> : <Timer size={18}/>}</button><button type="button" className={`sync-status ${syncBusy ? 'busy' : ''} ${syncClickable ? 'clickable' : ''} ${syncError ? 'error' : ''}`} onClick={syncClickable ? handleSyncRetry : undefined} title={syncClickable ? '点击重试同步' : syncLabelText}><span className="sync-dot"/><span className="sync-label">{syncLabelText}</span></button><button className="icon-btn bell-btn" title="提醒" aria-label="查看提醒" onClick={()=>setNotificationsOpen(v=>!v)}><Bell size={18}/>{reminders.length>0&&<span className="bell-badge">{reminders.length>9?'9+':reminders.length}</span>}</button>{notificationsOpen && <div className="notification-panel"><div className="notification-head"><b>提醒</b><button className="text-btn" onClick={()=>setNotificationsOpen(false)}>关闭</button></div><p className="notification-summary">今天 {todayTasks.length} 项到期或逾期，另有 {upcoming.length} 项即将到期。</p>{reminders.slice(0,8).map(x=><button className="notification-item" key={`${x.p.id}-${x.t.id}`} onClick={()=>{setNotificationsOpen(false);setActiveProjectId(x.p.id);setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id})}}><BellRing size={14}/><span><b>{x.t.title}</b><small>{x.p.title} · {x.t.dueDate ? fmt(x.t.dueDate) : '无截止日期'}{x.t.dueDate && x.t.dueDate<today?' · 已逾期':''}</small></span></button>)}{reminders.length===0&&<p className="search-empty">暂无需要提醒的任务</p>}</div>}<div className="avatar" title={userEmail||'本地体验模式'}>{userEmail ? userEmail[0].toUpperCase() : 'P'}</div></div></header>
+    <TaskToggleContext.Provider value={toggleLiveTask}><main className="main-area">
+      <header className="topbar">{secondaryPage ? <button type="button" className="icon-btn mobile-back-btn" onClick={goBack} aria-label="返回上一级"><ChevronLeft size={21}/></button> : <div className="mobile-topbar-brand" aria-hidden="true"><Target size={18}/></div>}<div className="breadcrumb">工作空间 <ChevronRight size={14}/> <b>{PAGE_TITLES[page]}</b></div><div className="top-actions"><button type="button" className="primary-btn small topbar-create" onClick={()=>setShowProjectModal(true)}><Plus size={15}/><span>新建项目</span></button><div className="global-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={typeof window !== 'undefined' && window.innerWidth <= 767 ? '搜索项目或任务' : '搜索项目、任务或标签'} aria-label="全局搜索"/>{search && <button type="button" className="search-clear" aria-label="清除搜索" onClick={()=>setSearch('')}><X size={13}/></button>}{search.trim() && <div className="search-results">{filteredProjects.slice(0,4).map(p=><button key={p.id} onClick={()=>{setActiveProjectId(p.id);setPage('projects');setSearch('')}}><FolderKanban size={14}/><span>{p.title}</span><small>项目</small></button>)}{searchStages.map(x=><button key={`${x.p.id}-${x.s.id}`} onClick={()=>openStageSearchResult(x.p,x.s)}><Layers size={14}/><span>{x.s.title}</span><small>{x.p.title} · 阶段</small></button>)}{searchTasks.map(x=><div className="live-task-pair" key={`${x.p.id}-${x.t.id}`}><TaskToggle task={x.t}/><button onClick={()=>{setActiveProjectId(x.p.id);setPage('projects');setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id});setSearch('')}}><span>{x.t.title}</span><small>{x.p.title}</small></button></div>)}{filteredProjects.length === 0 && searchStages.length === 0 && searchTasks.length === 0 && <p className="search-empty">没有匹配结果</p>}</div>}</div><button type="button" className={`icon-btn focus-btn ${activeTimer || activePomodoro ? 'active' : ''}`} onClick={()=>setFocusPanelOpen(true)} title="计时与专注" aria-label="打开计时与专注">{activeTimer||activePomodoro ? <span className="focus-mini-time">{activeTimer ? formatDuration(timerSeconds) : formatDuration(pomodoroRemaining)}</span> : <Timer size={18}/>}</button><button type="button" className={`sync-status ${syncBusy ? 'busy' : ''} ${syncClickable ? 'clickable' : ''} ${syncError ? 'error' : ''}`} onClick={syncClickable ? handleSyncRetry : undefined} title={syncClickable ? '点击重试同步' : syncLabelText}><span className="sync-dot"/><span className="sync-label">{syncLabelText}</span></button><button className="icon-btn bell-btn" title="提醒" aria-label="查看提醒" onClick={()=>setNotificationsOpen(v=>!v)}><Bell size={18}/>{reminders.length>0&&<span className="bell-badge">{reminders.length>9?'9+':reminders.length}</span>}</button>{notificationsOpen && <div className="notification-panel"><div className="notification-head"><b>提醒</b><button className="text-btn" onClick={()=>setNotificationsOpen(false)}>关闭</button></div><p className="notification-summary">今天 {todayTasks.length} 项到期或逾期，另有 {upcoming.length} 项即将到期。</p>{reminders.slice(0,8).map(x=><button className="notification-item" key={`${x.p.id}-${x.t.id}`} onClick={()=>{setNotificationsOpen(false);setActiveProjectId(x.p.id);setSelectedTask({projectId:x.p.id,stageId:x.s.id,taskId:x.t.id})}}><BellRing size={14}/><span><b>{x.t.title}</b><small>{x.p.title} · {x.t.dueDate ? fmt(x.t.dueDate) : '无截止日期'}{x.t.dueDate && x.t.dueDate<today?' · 已逾期':''}</small></span></button>)}{reminders.length===0&&<p className="search-empty">暂无需要提醒的任务</p>}</div>}<div className="avatar" title={userEmail||'本地体验模式'}>{userEmail ? userEmail[0].toUpperCase() : 'P'}</div></div></header>
       <div className="content-wrap">
         {backupReminder && <section className="panel backup-reminder"><div><b>{backupReminder.days === null ? '还没有导出过备份' : `距上次备份已 ${backupReminder.days} 天`}</b><small>建议导出 JSON 备份，避免浏览器数据被清理后丢失。</small></div><div className="backup-reminder-actions"><button type="button" className="primary-btn small" onClick={exportData}>导出备份</button><button type="button" className="text-btn" onClick={()=>{dismissBackupReminder(today);setBackupReminder(null)}}>稍后提醒</button></div></section>}
         {page === 'home' && <HomePage today={today} liveProjects={liveProjects} sortedLiveProjects={sortedLiveProjects} totals={totals} todayTasks={todayTasks} upcoming={upcoming} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onSeeAll={()=>setPage('project-list')} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} onDoneTask={ref=>patchTask(ref.p.id,ref.s.id,ref.t.id,t=>applyTaskStatus(t,'done'))} onDuplicate={duplicateDemo} onPin={togglePinned} onEditProject={setEditingProject} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onSeeToday={()=>setPage('today')} onOpenDailyPlan={()=>{setScheduleDate(today);setPage('schedule')}}/>}
         {page === 'project-list' && <ProjectListPage projects={workProjects} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onEditProject={setEditingProject} onDuplicate={duplicateDemo} onPin={togglePinned} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)}/>}
-        {page === 'projects' && <ProjectPage activeProject={activeProject} workProjects={workProjects} displayStages={displayStages} filteredActiveTasks={filteredActiveTasks} projectView={projectView} taskFilter={taskFilter} expandedStages={expandedStages} today={today} onNewProject={()=>setShowProjectModal(true)} onBack={()=>setPage('project-list')} onEditProject={setEditingProject} onAddStage={()=>{if(activeProject)setShowStageModal({projectId:activeProject.id})}} onPin={togglePinned} onStatusChange={status=>{if(!activeProject)return;if(status==='archived')archiveProject(activeProject,true);else setProjectStatus(activeProject.id,status)}} onSaveTemplate={saveAsTemplate} onDuplicate={duplicateDemo} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onViewChange={setProjectView} onFilterChange={setTaskFilter} onToggleStage={toggleStage} onEditStage={stage=>{if(activeProject)setShowStageModal({projectId:activeProject.id,stage})}} onDeleteStage={stageId=>{if(activeProject)removeStage(activeProject.id,stageId)}} onMoveStage={(stageId,direction)=>{if(activeProject)reorderStage(activeProject.id,stageId,direction)}} onReorderStage={(draggedId,targetId,after)=>{if(activeProject)reorderStageTo(activeProject.id,draggedId,targetId,after)}} onReorderTask={(stageId,draggedId,targetId,after)=>{if(activeProject)reorderTaskTo(activeProject.id,stageId,draggedId,targetId,after)}} onMoveTask={(stageId,taskId,direction)=>{if(activeProject)moveTask(activeProject.id,stageId,taskId,direction)}} onToggleStageDone={stage=>{const original=activeProject?.stages.find(item=>item.id===stage.id);if(original&&activeProject)toggleStageDone(activeProject.id,original)}} onAddTask={stageId=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId})}} onOpenTask={(stageId,taskId)=>{if(activeProject)setSelectedTask({projectId:activeProject.id,stageId,taskId})}} onEditTask={(stage,task)=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId:stage.id,task})}} onDeleteTask={(stage,task)=>{if(activeProject)deleteTask(activeProject.id,stage.id,task.id)}} onTaskStatus={(stage,task,status)=>{if(activeProject)patchTask(activeProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))}} onToggleTaskStatus={(stage,task)=>{if(activeProject)patchTask(activeProject.id,stage.id,task.id,x=>applyTaskStatus(x,x.status==='done'?'doing':'done'))}} onSelectProject={setActiveProjectId}/>}
+        {page === 'projects' && <ProjectPage activeProject={activeProject} workProjects={workProjects} displayStages={displayStages} filteredActiveTasks={filteredActiveTasks} projectView={projectView} taskFilter={taskFilter} expandedStages={expandedStages} today={today} onNewProject={()=>setShowProjectModal(true)} onBack={()=>setPage('project-list')} onEditProject={setEditingProject} onAddStage={()=>{if(activeProject)setShowStageModal({projectId:activeProject.id})}} onPin={togglePinned} onStatusChange={status=>{if(!activeProject)return;if(status==='archived')archiveProject(activeProject,true);else setProjectStatus(activeProject.id,status)}} onSaveTemplate={saveAsTemplate} onDuplicate={duplicateDemo} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onViewChange={setProjectView} onFilterChange={setTaskFilter} onToggleStage={toggleStage} onEditStage={stage=>{if(activeProject)setShowStageModal({projectId:activeProject.id,stage})}} onDeleteStage={stageId=>{if(activeProject)removeStage(activeProject.id,stageId)}} onMoveStage={(stageId,direction)=>{if(activeProject)reorderStage(activeProject.id,stageId,direction)}} onReorderStage={(draggedId,targetId,after)=>{if(activeProject)reorderStageTo(activeProject.id,draggedId,targetId,after)}} onReorderTask={(stageId,draggedId,targetId,after)=>{if(activeProject)reorderTaskTo(activeProject.id,stageId,draggedId,targetId,after)}} onMoveTask={(stageId,taskId,direction)=>{if(activeProject)moveTask(activeProject.id,stageId,taskId,direction)}} onToggleStageDone={stage=>{const original=activeProject?.stages.find(item=>item.id===stage.id);if(original&&activeProject)toggleStageDone(activeProject.id,original)}} onAddTask={stageId=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId})}} onOpenTask={(stageId,taskId)=>{if(activeProject)setSelectedTask({projectId:activeProject.id,stageId,taskId})}} onEditTask={(stage,task)=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId:stage.id,task})}} onDeleteTask={(stage,task)=>{if(activeProject)deleteTask(activeProject.id,stage.id,task.id)}} onTaskStatus={(stage,task,status)=>{if(activeProject)patchTask(activeProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))}} onToggleTaskStatus={(_,task)=>toggleLiveTask(task)} onSelectProject={setActiveProjectId}/>}
         {page === 'calendar' && <CalendarPage projects={liveProjects} today={today} view={calendarView} cursor={calendarCursor} selected={calendarSelected} onViewChange={setCalendarView} onCursorChange={setCalendarCursor} onSelectedChange={setCalendarSelected} onReschedule={(p,s,t,date)=>rescheduleTaskDueDate({p,s,t},date)} onOpen={(p,s,t)=>{setActiveProjectId(p.id);setSelectedTask({projectId:p.id,stageId:s.id,taskId:t.id})}}/>}
         {page === 'schedule' && <SchedulePage projects={liveProjects} today={today} date={scheduleDate} onDateChange={setScheduleDate} onSchedule={scheduleTask} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} checkinTasks={planMeta.checkinTasks} checkinRecords={planMeta.checkinRecords} onCheckIn={checkIn}/>}
         {page === 'checkin' && <CheckinPage tasks={planMeta.checkinTasks} records={planMeta.checkinRecords} today={today} onSave={saveCheckinTask} onDeleteTask={deleteCheckinTask} onCheckIn={checkIn} onDeleteRecord={deleteCheckinRecord}/>}
@@ -4294,7 +4332,7 @@ function App() {
         {page === 'today' && <TodayPage today={today} todayTasks={todayTasks} upcoming={upcoming} onOpen={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} onDone={ref=>patchTask(ref.p.id,ref.s.id,ref.t.id,t=>applyTaskStatus(t,'done'))}/>}
       </div>
       <footer className="footer"><span>PlanFlow · 把计划变成进度</span><span>{supabase ? (userEmail ? '云端数据空间' : '尚未登录') : '本地体验版'} · v1.0</span></footer>
-    </main>
+    </main></TaskToggleContext.Provider>
 
     {selected && <TaskDrawer project={selected.project} stage={selected.stage} task={selected.task} onClose={()=>setSelectedTask(null)} onToggleSubtask={(id,done)=>toggleSubtask(selected.project.id,selected.stage.id,selected.task.id,id,done)} onStatus={status=>patchTask(selected.project.id,selected.stage.id,selected.task.id,t=>applyTaskStatus(t,status))} onAddNote={addNote} onAddSubtask={addSubtask} onDeleteSubtask={deleteSubtask} onEditSubtask={editSubtask} onMoveSubtask={moveSubtask} onDeleteNote={deleteNote} onEditNote={editNote} onEdit={()=>{setShowTaskModal({projectId:selected.project.id,stageId:selected.stage.id,task:selected.task});setSelectedTask(null)}} onDelete={()=>deleteTask(selected.project.id,selected.stage.id,selected.task.id)} activeTimer={activeTimer} timerSeconds={activeTimer?.taskId===selected.task.id?timerSeconds:0} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} onTimerStart={()=>startTimer(selected)} onTimerPause={pauseTimer} onTimerResume={resumeTimer} onTimerFinish={finishTimer} onFocusStart={()=>startPomodoro(selected.task)} onDeleteTimeEntry={deleteTimeEntry} onDeleteFocusSession={deleteFocusSession} checkinTask={selectedCheckin} checkinTodayCount={selectedCheckinTodayCount} checkinActive={selectedCheckin?isCheckinActive(selectedCheckin,today):false} onCheckIn={checkIn}/>}
     {showProjectModal && <ProjectModal templateOptions={templateProjectOptions} categories={projectCategories} onClose={()=>setShowProjectModal(false)} onSubmit={createProject}/>}
@@ -4310,7 +4348,7 @@ function App() {
     {localSourceConflict && localSourceOpen && <Modal title="发现多份未同步数据" onClose={dismissLocalSource}><div className="form-stack"><p className="form-hint">本机存在多份来源不同的数据。请选择要继续使用的一份，其他来源会先备份；也可以合并全部。</p>{localSourceConflict.sources.map((source, index) => <div className="criteria-box" key={`${source.kind}-${index}`}><b>{source.label}</b><br/>{projectStats(source.projects).projects} 个项目 · {projectStats(source.projects).stages} 个阶段 · {projectStats(source.projects).tasks} 个任务<div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>void resolveLocalSource(source)}>使用此数据</button></div></div>)}<div className="modal-actions"><button type="button" className="secondary-btn" onClick={dismissLocalSource}>稍后处理</button>{localSourceConflict.sources.length > 1 && <button type="button" className="primary-btn" onClick={()=>void mergeLocalSources()}>合并全部并继续</button>}</div></div></Modal>}
     {pendingImport && <Modal title="确认导入数据" onClose={cancelImport}><div className="form-stack"><p className="form-hint">导入将覆盖当前全部项目和任务。确认前会自动备份当前数据；任一备份失败都会取消导入。</p><div className="criteria-box">将导入：{pendingImport.stats.projects} 个项目 · {pendingImport.stats.stages} 个阶段 · {pendingImport.stats.tasks} 个任务</div>{pendingImport.report.changed && <div className="conflict-warning">数据校验：补全 {pendingImport.report.repaired} 处，忽略 {pendingImport.report.dropped} 条无效条目。原始文件建议保留。</div>}{pendingImport.dateIssues && pendingImport.dateIssues.length > 0 && <div className="conflict-warning">检测到 {pendingImport.dateIssues.length} 处日期范围异常；导入会保留原值，请在项目中修正：{pendingImport.dateIssues.slice(0, 4).join('；')}{pendingImport.dateIssues.length > 4 ? '…' : ''}</div>}<div className="modal-actions"><button type="button" className="secondary-btn" onClick={cancelImport}>取消</button><button type="button" className="primary-btn" onClick={confirmImport}><Check size={15}/> 确认导入</button></div></div></Modal>}
     {swUpdateReady && <div className="update-banner" role="status"><span>新版</span><button type="button" className="primary-btn small" onClick={()=>void applyServiceWorkerUpdate()}>立即更新</button><button type="button" className="text-btn" onClick={()=>setSwUpdateReady(false)}>稍后</button></div>}
-    {toast && <div className="toast"><CheckCircle2 size={17}/>{toast}</div>}
+    {toast && <div className="toast"><CheckCircle2 size={17}/>{toast}{undoTask.current&&<button type="button" onClick={()=>undoTask.current?.()}>撤销</button>}</div>}
     {!secondaryPage && <nav className="mobile-bottom-nav" aria-label="手机端主导航"><button data-page="home" className={page==='home'?'active':''} onClick={()=>setPage('home')}><LayoutDashboard size={18}/><span>首页</span></button><button data-page="projects" className={page==='project-list'||page==='projects'?'active':''} onClick={()=>setPage('project-list')}><FolderKanban size={18}/><span>项目</span></button><button data-page="calendar" className={page==='calendar'?'active':''} onClick={()=>setPage('calendar')}><CalendarDays size={18}/><span>日历</span></button><button data-page="checkin" className={page==='checkin'?'active':''} onClick={()=>setPage('checkin')}><CalendarCheck size={18}/><span>打卡</span></button><button data-page="more" className={page==='more'?'active':''} onClick={()=>setPage('more')}><UserRound size={18}/><span>我的</span></button></nav>}
   </div>
 }

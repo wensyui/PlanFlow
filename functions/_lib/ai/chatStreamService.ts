@@ -366,7 +366,7 @@ async function recordSuccessUsage(
     output_tokens: usage.outputTokens,
     total_tokens: usage.totalTokens,
     usage_source: usage.source === 'provider' ? 'provider' : usage.source === 'estimated' ? 'estimated' : 'unknown',
-    pricing_id: pricing?.id ?? null,
+    pricing_id: pricing?.id || null,
     pricing_version: pricing?.pricing_version ?? null,
     price_currency: pricing?.currency ?? null,
     input_price_per_million: pricing?.input_price_per_million ?? null,
@@ -722,6 +722,7 @@ export async function* runAiChatStream(
   let answer = ''
   let finishReason: 'stop' | 'length' | 'content_filter' | 'unknown' = 'unknown'
   let usage = emptyUsage()
+  let billedModel=model
   const bufferResponse = effectiveFeature === 'mutate'
     || (effectiveFeature === 'auto' && (effectiveIntent === 'operation' || flexIntent))
   const outputTokenLimit = effectiveIntent === 'operation' || flexIntent
@@ -745,6 +746,7 @@ export async function* runAiChatStream(
         }
       } else if (chunk.type === 'usage') {
         usage = chunk.usage
+        billedModel=chunk.model||model
       } else if (chunk.type === 'finish') {
         finishReason = chunk.reason
       }
@@ -833,7 +835,7 @@ export async function* runAiChatStream(
 
   let pricing: AiModelPricingRow | null = null
   try {
-    pricing = await deps.store.getActivePricing(userId, config.id, model, occurredAt)
+    pricing = await deps.store.getActivePricing(userId, config.id, billedModel, occurredAt, config)
   } catch {
     pricing = null
   }
@@ -842,7 +844,7 @@ export async function* runAiChatStream(
     userId,
     requestId,
     config,
-    model,
+    model:billedModel,
     occurredAt,
     latencyMs,
     feature: actualFeature,

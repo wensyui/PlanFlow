@@ -182,7 +182,7 @@ export function Select({ children, className, value, defaultValue, onChange, nam
     window.setTimeout(() => { if (triggerRef.current?.isConnected) triggerRef.current.focus() }, 0)
   }
 
-  useMobileBackLayer(open, closePicker, 40)
+  useMobileBackLayer(open, closePicker, 55)
 
   function commit(value: string) {
     setCurrent(value)

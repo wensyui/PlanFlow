@@ -1,3 +1,6 @@
+import { aiRequestJson } from '../../lib/ai/apiClient'
+import { officialDeepSeek, rateFor } from '../../lib/ai/deepseekRates'
+import { OfficialRatesPanel,costLabel,type RateStatus } from './officialRatesPanel'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Loader2, Plus, RefreshCw,
@@ -273,7 +276,8 @@ function AiPricingTab({ configs, demo, refreshKey, getAccessToken, onNotify }: {
     {error && !localDemo && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{error}</span><button type="button" className="text-btn" onClick={() => void load()}>重试</button></div>}
     <div className="panel-heading"><div><h3>模型价格</h3><p>仅支持 CNY；当前价格可直接编辑，编辑不影响历史用量的价格快照。</p></div><button type="button" className="primary-btn small" onClick={() => { setEditing(null); setAdding(true) }} disabled={!config || readOnly} title={readOnly ? '演示模式不支持新增价格' : undefined}><Plus size={14}/> 新增价格</button></div>
     <label className="ai-inline-select">Provider 配置<Select value={configId} onChange={e => { setConfigId(e.target.value); setEditing(null); setAdding(false) }}>{configs.map(item => <option key={item.id} value={item.id}>{configLabel(item)}</option>)}</Select></label>
-    {loading ? <div className="ai-loading"><Loader2 size={16} className="ai-spinner"/> 正在加载价格…</div> : error ? <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{error}</span><button type="button" className="text-btn" onClick={() => void load()}>重试</button></div> : prices.length === 0 ? <EmptyState icon={<Wallet/>} title="还没有价格" desc="为当前 Provider 的模型添加输入、输出 Token 单价。" action={<button type="button" className="primary-btn small" onClick={() => setAdding(true)}>添加价格</button>}/> : <div className="ai-price-list">{prices.map(price => <article className={`ai-price-card ${price.effectiveTo === null ? 'current' : ''}`} key={price.id}><div><b>{price.model}</b>{price.effectiveTo === null ? <span className="ai-badge default">当前</span> : <span className="ai-badge disabled">历史</span>}{price.effectiveTo === null && !readOnly && <button type="button" className="text-btn ai-price-edit" onClick={() => { setAdding(false); setEditing(price) }} data-ai-price-edit={price.id}>编辑</button>}<small>生效 {formatDateTime(price.effectiveFrom)}{price.effectiveTo ? ` · 截至 ${formatDateTime(price.effectiveTo)}` : ''}</small></div><dl><div><dt>输入 / 百万</dt><dd>{formatAiPrice(price.inputPricePerMillion)}</dd></div><div><dt>缓存输入 / 百万</dt><dd>{price.cachedInputPricePerMillion === null ? '未设置' : formatAiPrice(price.cachedInputPricePerMillion)}</dd></div><div><dt>输出 / 百万</dt><dd>{formatAiPrice(price.outputPricePerMillion)}</dd></div></dl><small className="ai-price-version">版本 {price.pricingVersion} · CNY</small></article>)}</div>}
+    {config&&!readOnly&&officialDeepSeek(config.baseUrl)&&<OfficialRatesPanel key={config.id} id={config.id} getToken={getAccessToken}/>}
+    {loading ? <div className="ai-loading"><Loader2 size={16} className="ai-spinner"/> 正在加载价格…</div> : error ? <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{error}</span><button type="button" className="text-btn" onClick={() => void load()}>重试</button></div> : prices.length === 0 ? <EmptyState icon={<Wallet/>} title="尚未添加手动价格" desc="为当前 Provider 的模型添加输入、输出 Token 单价。" action={<button type="button" className="primary-btn small" onClick={() => setAdding(true)}>添加价格</button>}/> : <div className="ai-price-list">{prices.map(price => <article className={`ai-price-card ${price.effectiveTo === null ? 'current' : ''}`} key={price.id}><div><b>{price.model}</b>{price.effectiveTo === null ? <span className="ai-badge default">当前</span> : <span className="ai-badge disabled">历史</span>}{price.effectiveTo === null && !readOnly && <button type="button" className="text-btn ai-price-edit" onClick={() => { setAdding(false); setEditing(price) }} data-ai-price-edit={price.id}>编辑</button>}<small>生效 {formatDateTime(price.effectiveFrom)}{price.effectiveTo ? ` · 截至 ${formatDateTime(price.effectiveTo)}` : ''}</small></div><dl><div><dt>输入 / 百万</dt><dd>{formatAiPrice(price.inputPricePerMillion)}</dd></div><div><dt>缓存输入 / 百万</dt><dd>{price.cachedInputPricePerMillion === null ? '未设置' : formatAiPrice(price.cachedInputPricePerMillion)}</dd></div><div><dt>输出 / 百万</dt><dd>{formatAiPrice(price.outputPricePerMillion)}</dd></div></dl><small className="ai-price-version">版本 {price.pricingVersion} · CNY</small></article>)}</div>}
     {adding && config && !readOnly && <AiPriceModal config={config} onClose={() => setAdding(false)} onSave={async (input) => { const token = await getAccessToken(); if (!token) throw new Error('请先登录云端账号'); await createAiPrice(input as AiPriceCreateInput, token); onNotify('模型价格已保存'); setAdding(false); await load() }}/>}
     {editing && config && !readOnly && <AiPriceModal config={config} price={editing} onClose={() => setEditing(null)} onSave={async (input) => { const token = await getAccessToken(); if (!token) throw new Error('请先登录云端账号'); await updateAiPrice(input as AiPriceUpdateInput, token); onNotify('当前价格已更新'); setEditing(null); await load() }}/>}
   </section>
@@ -396,7 +400,7 @@ function AiUsageDrawer({ event, onClose, onDelete }: { event: AiUsageEvent; onCl
         <div className="ai-usage-detail-grid">
           <div><span>时间</span><b>{formatDateTime(event.occurredAt)}</b></div><div><span>状态</span><b>{event.status}</b></div><div><span>功能</span><b>{event.feature}</b></div><div><span>来源</span><b>{sourceLabel(event.usageSource)}</b></div>
           <div><span>输入 Token</span><b>{formatAiTokens(event.inputTokens)}</b></div><div><span>缓存输入</span><b>{formatAiTokens(event.cachedInputTokens)}</b></div><div><span>输出 Token</span><b>{formatAiTokens(event.outputTokens)}</b></div><div><span>总 Token</span><b>{formatAiTokens(event.totalTokens)}</b></div>
-          <div><span>输入单价 / 百万</span><b>{formatAiPrice(event.inputPricePerMillion)}</b></div><div><span>输出单价 / 百万</span><b>{formatAiPrice(event.outputPricePerMillion)}</b></div><div><span>总费用</span><b>{formatAiCostExact(event.totalCostCny)}</b></div><div><span>费用状态</span><b>{event.costStatus === 'unknown' ? '未知' : '估算'}</b></div>
+          <div><span>缓存命中 / 百万</span><b>{formatAiPrice(event.cachedInputPricePerMillion)}</b></div><div><span>输入单价 / 百万</span><b>{formatAiPrice(event.inputPricePerMillion)}</b></div><div><span>输出单价 / 百万</span><b>{formatAiPrice(event.outputPricePerMillion)}</b></div><div><span>总费用</span><b>{formatAiCostExact(event.totalCostCny)}</b></div><div><span>费用状态</span><b>{costLabel(event)}</b></div>
         </div>
         <p className="stats-note">费用为请求发生时价格快照的估算值，不是 Provider 账单。未知 Token 或价格不会按 0 计算。</p>
         <p className="stats-note">记录 ID：{event.requestId}</p>
@@ -442,6 +446,7 @@ function AiBackfillModal({ configs, getAccessToken, onClose, onSave }: { configs
   const [latency, setLatency] = useState('')
   const [errorCode, setErrorCode] = useState('')
   const [prices, setPrices] = useState<AiPriceView[]>([])
+  const [tariff,setTariff]=useState<RateStatus|null>(null)
   const [pricesLoading, setPricesLoading] = useState(false)
   const [pricesError, setPricesError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -452,11 +457,17 @@ function AiBackfillModal({ configs, getAccessToken, onClose, onSave }: { configs
   useEffect(() => {
     let cancelled = false
     if (!configId) { setPrices([]); setPricesError(''); return }
-    setPricesLoading(true); setPricesError('')
+    setTariff(null); setPricesLoading(true); setPricesError('')
     const run = async () => {
       try {
         const token = await getAccessToken(); if (!token) throw new Error('请先登录云端账号')
         const rows = await listAiPrices(configId, token)
+        if(config&&officialDeepSeek(config.baseUrl)){
+          const data=await aiRequestJson<RateStatus>('/rates',token,{},{
+            method:'POST',body:JSON.stringify({id:configId})
+          })
+          if(!cancelled)setTariff(data)
+        }
         if (!cancelled) setPrices(rows)
       } catch (caught) {
         if (!cancelled) { setPrices([]); setPricesError(errorText(caught)) }
@@ -471,10 +482,15 @@ function AiBackfillModal({ configs, getAccessToken, onClose, onSave }: { configs
   const matchedPrice = useMemo(() => {
     if (!Number.isFinite(occurredMs)) return null
     const wanted = model.trim()
+    if(tariff&&tariff.mode!=='manual'){
+      const edition=tariff.mode==='locked'?tariff.edition:tariff.history.find(row=>Date.parse(row.effective_at)<=occurredMs)
+      const rate=edition&&Date.parse(edition.effective_at)<=occurredMs?rateFor(edition,wanted,occurredMs):null
+      if(rate)return {inputPricePerMillion:rate.input,cachedInputPricePerMillion:rate.cached,outputPricePerMillion:rate.output}
+    }
     return prices.find(price => price.providerConfigId === configId && price.model === wanted
       && Date.parse(price.effectiveFrom) <= occurredMs
       && (price.effectiveTo === null || Date.parse(price.effectiveTo) > occurredMs)) ?? null
-  }, [prices, configId, model, occurredMs])
+  }, [prices, configId, model, occurredMs,tariff])
   const preview = useMemo<BackfillPreview>(() => {
     const input = numberOrNull(inputTokens)
     const cached = numberOrNull(cachedTokens)

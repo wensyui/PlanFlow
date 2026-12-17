@@ -5,7 +5,7 @@ export function formatAiTokens(value: number | null | undefined): string {
 
 export function formatAiCost(value: number | null | undefined, options: { precise?: boolean } = {}): string {
   if (value === null || value === undefined || !Number.isFinite(value) || value < 0) return '未知'
-  if (value > 0 && value < 0.000001) return '< ¥0.000001'
+  if (value > 0 && value < 0.005) return formatAiCostExact(value)
   const digits = options.precise ? 6 : 2
   const text = value.toFixed(digits).replace(/0+$/, '').replace(/\.$/, '')
   return `¥${digits === 2 ? value.toFixed(2) : text}`
@@ -13,8 +13,8 @@ export function formatAiCost(value: number | null | undefined, options: { precis
 
 export function formatAiCostExact(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value) || value < 0) return '未知'
-  if (value > 0 && value < 0.000001) return '< ¥0.000001'
-  return `¥${value.toFixed(6)}`
+  if (value > 0 && value < 1e-8) return '< ¥0.00000001'
+  return `¥${value.toFixed(value===Number(value.toFixed(6))?6:8)}`
 }
 
 export function formatAiPrice(value: number | null | undefined): string {

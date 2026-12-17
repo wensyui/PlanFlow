@@ -262,6 +262,7 @@ async function* streamCompletion(
   const decoder = new TextDecoder()
   let buffer = ''
   let sawFinish = false
+  let reportedModel:string|undefined
   let idleTimer: ReturnType<typeof setTimeout> | null = null
   const resetIdle = () => {
     if (idleTimer !== null) clearTimeout(idleTimer)
@@ -299,10 +300,12 @@ async function* streamCompletion(
         }
         if (!payload || typeof payload !== 'object') continue
         const record = payload as Record<string, unknown>
+        const reported=stringOrNull(record.model)?.trim()
+        if(reported&&reported.length<=200)reportedModel=reported
         const usage = record.usage
         if (usage && typeof usage === 'object') {
           const parsed = parseUsage(usage)
-          if (parsed.source === 'provider') yield { type: 'usage', usage: parsed }
+          if (parsed.source === 'provider') yield { type: 'usage', usage: parsed, ...(reportedModel?{model:reportedModel}:{}) }
         }
         const choices = Array.isArray(record.choices) ? record.choices : []
         const first = choices[0] && typeof choices[0] === 'object'

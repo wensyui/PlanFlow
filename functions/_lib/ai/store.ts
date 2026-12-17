@@ -1,5 +1,7 @@
 import { supabaseServiceRoleKey, supabaseUrl } from '../config'
 import { HttpError } from '../http'
+import { officialDeepSeek, rateFor, PRICE_TTL, type PriceEdition, type RateSheet, type PriceMode } from '../../../src/lib/ai/deepseekRates'
+import { refreshRates } from './officialRates'
 import { isDateString } from '../../../src/date'
 import type { Env, FetchLike } from '../types'
 import type {
@@ -222,12 +224,57 @@ export class AiAdminStore {
     )
   }
 
+  async editions(limit=12,query=''){
+    return this.requestJson<PriceEdition[]>(`ai_deepseek_rates?select=*&order=effective_at.desc&limit=${limit}${query}`)
+  }
+
+  async latestEdition(at?:string){
+    return (await this.editions(1,at?'&effective_at=lte.'+encodeURIComponent(at):''))[0]??null
+  }
+
+  async publishEdition(rates:RateSheet,checked:string){
+    const [edition]=await this.requestJson<PriceEdition[]>('rpc/publish_deepseek_rates',{
+      method:'POST',body:JSON.stringify({p_rates:rates,p_checked:checked})
+    })
+    if(!edition)throw new Error('No edition')
+    return edition
+  }
+
+  async setRateMode(userId:string,id:string,mode:PriceMode,edition:string|null){
+    const rows=await this.requestJson<{id:string}[]>(this.userPath('ai_provider_configs',userId,'id=eq.'+encodeURIComponent(id)+'&select=id'),{
+      method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({price_mode:mode,locked_edition:edition})
+    })
+    if(!rows.length)throw new HttpError(404,'invalid_request','配置不存在')
+  }
+
   async getActivePricing(
     userId: string,
     providerConfigId: string,
     model: string,
     at: string,
+    config?:AiProviderConfigRow,
+    historical=false,
   ): Promise<AiModelPricingRow | null> {
+    if(config?.id===providerConfigId&&config.user_id===userId&&officialDeepSeek(config.base_url)
+      &&(config.price_mode==='official'||config.price_mode==='locked')){
+      const locked=config.price_mode==='locked'
+      const snapshot=locked
+        ?(await this.editions(1,'&id=eq.'+encodeURIComponent(config.locked_edition??'')))[0]
+        :historical?await this.latestEdition(at):(await refreshRates(this)).edition
+      if(snapshot){
+        const time=Date.parse(at)
+        const edition=!locked&&Date.parse(snapshot.effective_at)>time
+          ?(await this.latestEdition(at)??snapshot):snapshot
+        const rate=rateFor(edition,model,time)
+        const stale=!rate?.known||(!locked&&(time-Date.parse(edition.checked_at)>PRICE_TTL||time<Date.parse(edition.effective_at)))
+        if(rate&&(!historical||time>=Date.parse(edition.effective_at)))return {
+          id:'',user_id:userId,provider_config_id:providerConfigId,model,currency:'CNY',
+          input_price_per_million:rate.input,cached_input_price_per_million:rate.cached,output_price_per_million:rate.output,
+          fx_rate_to_cny:1,fx_rate_date:null,created_at:edition.effective_at,effective_from:edition.effective_at,effective_to:null,
+          pricing_version:`ds:${locked?'locked':'official'}:${rate.period}:${stale?'estimate':'valid'}:${edition.id}`,
+        }
+      }
+    }
     const params = new URLSearchParams({
       user_id: `eq.${userId}`,
       provider_config_id: `eq.${providerConfigId}`,

@@ -22,15 +22,17 @@ export interface AiCostResult {
 }
 
 function nonNegative(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER
 }
 
-function roundCost(value: number): number {
-  return Math.round(value * 1_000_000) / 1_000_000
+// Store prices in 1e-8 yuan per million. Round the combined charge once
+// to the 12 decimal places retained by the event and daily tables.
+function perMillion(tokens:number,price:number):bigint {
+  return BigInt(tokens)*BigInt(Math.round(price*1e8))
 }
 
-function perMillion(tokens: number, pricePerMillion: number): number {
-  return roundCost(tokens / 1_000_000 * pricePerMillion)
+function yuan(units:bigint):number {
+  return Number((units+50n)/100n)/1e12
 }
 
 /**
@@ -50,7 +52,7 @@ export function computeAiCost(tokens: AiTokenUsage, price: AiPriceForCost | null
     || !nonNegative(price.inputPricePerMillion) || !nonNegative(price.outputPricePerMillion)) {
     return { inputCostCny: null, cachedInputCostCny: null, outputCostCny: null, totalCostCny: null, costStatus: 'unknown' }
   }
-  if (cachedInputTokens > inputTokens) {
+  if (![inputTokens,cachedInputTokens,outputTokens].every(Number.isSafeInteger) || cachedInputTokens > inputTokens) {
     return { inputCostCny: null, cachedInputCostCny: null, outputCostCny: null, totalCostCny: null, costStatus: 'unknown' }
   }
   if (cachedInputTokens > 0 && price.cachedInputPricePerMillion === null) {
@@ -60,14 +62,14 @@ export function computeAiCost(tokens: AiTokenUsage, price: AiPriceForCost | null
   const uncachedInput = inputTokens - cached
   const inputCostCny = perMillion(uncachedInput, price.inputPricePerMillion)
   const cachedInputCostCny = cached === 0
-    ? 0
+    ? 0n
     : perMillion(cached, price.cachedInputPricePerMillion as number)
   const outputCostCny = perMillion(outputTokens, price.outputPricePerMillion)
   return {
-    inputCostCny,
-    cachedInputCostCny,
-    outputCostCny,
-    totalCostCny: roundCost(inputCostCny + cachedInputCostCny + outputCostCny),
+    inputCostCny: yuan(inputCostCny),
+    cachedInputCostCny: yuan(cachedInputCostCny),
+    outputCostCny: yuan(outputCostCny),
+    totalCostCny: yuan(inputCostCny + cachedInputCostCny + outputCostCny),
     costStatus: 'estimated',
   }
 }

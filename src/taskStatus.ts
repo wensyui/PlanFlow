@@ -1,4 +1,4 @@
-import type { Status, Task } from './types'
+import type { Status, Subtask, Task } from './types'
 import { localDateString } from './date'
 
 /**
@@ -8,7 +8,8 @@ import { localDateString } from './date'
  */
 export function applyTaskStatus(task: Task, status: Status): Task {
   if (status === 'done') {
-    const subtasks = task.subtasks.map(item => item.done ? item : { ...item, done: true })
+    const complete=(item:Subtask):Subtask=>({...item,done:true,...(item.children?{children:item.children.map(complete)}:{})})
+    const subtasks = task.subtasks.map(complete)
     return { ...task, status, subtasks, completedAt: localDateString() }
   }
   const next = { ...task, status }

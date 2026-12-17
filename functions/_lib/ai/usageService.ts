@@ -152,7 +152,7 @@ export async function createManualUsage(
 
   const config = await store.getProviderConfig(userId, providerConfigId)
   if (!config) throw new HttpError(404, 'ai_config_not_found', 'AI 服务配置不存在')
-  const pricing = await store.getActivePricing(userId, providerConfigId, model, occurredAt.toISOString())
+  const pricing = await store.getActivePricing(userId, providerConfigId, model, occurredAt.toISOString(),config,true)
   const price = pricing
     ? {
         inputPricePerMillion: pricing.input_price_per_million,
@@ -177,7 +177,7 @@ export async function createManualUsage(
     output_tokens: outputTokens,
     total_tokens: totalTokens,
     usage_source: 'manual',
-    pricing_id: pricing?.id ?? null,
+    pricing_id: pricing?.id || null,
     pricing_version: pricing?.pricing_version ?? null,
     price_currency: pricing?.currency ?? null,
     input_price_per_million: pricing?.input_price_per_million ?? null,

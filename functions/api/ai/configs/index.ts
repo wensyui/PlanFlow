@@ -1,3 +1,6 @@
+import { officialDeepSeek } from '../../../../src/lib/ai/deepseekRates'
+import { refreshRates } from '../../../_lib/ai/officialRates'
+import { AiAdminStore } from '../../../_lib/ai/store'
 import { authenticate } from '../../../_lib/auth'
 import { checkRateLimit } from '../../../_lib/rateLimit'
 import { errorResponse, getRequestId, json, methodNotAllowed, readJson } from '../../../_lib/http'
@@ -19,7 +22,11 @@ export async function handleConfigs(
     return json({ configs: await listProviderConfigs(auth.userId, deps) })
   }
   const body = await readJson<AiConfigInput>(request, 64 * 1024)
-  return json({ config: await createProviderConfig(auth.userId, body, deps) }, 201)
+  const config=await createProviderConfig(auth.userId,body,deps)
+  if(!dependencies&&officialDeepSeek(config.baseUrl)){
+    context.waitUntil?.(refreshRates(new AiAdminStore(env)).catch(()=>null))
+  }
+  return json({config},201)
 }
 
 export async function onRequest(context: PagesContext): Promise<Response> {

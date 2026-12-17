@@ -29,6 +29,8 @@ export interface AiProviderConfigSummaryRow {
 }
 
 export interface AiProviderConfigRow extends AiProviderConfigSummaryRow {
+  price_mode?: 'official'|'manual'|'locked'
+  locked_edition?: string|null
   api_key_ciphertext: string
   api_key_iv: string
   api_key_version: string

@@ -30,6 +30,7 @@ export interface Env {
 }
 
 export interface PagesContext {
+  waitUntil?:(promise:Promise<unknown>)=>void
   request: Request
   env: Env
   params?: Record<string, string>

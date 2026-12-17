@@ -1,3 +1,4 @@
+import { TaskToggle } from './taskToggle'
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   Activity, BookOpen, CalendarDays, Check, ChevronDown, ChevronRight, ChevronUp, CircleHelp, Clock, Flag, Minus,
@@ -6,7 +7,7 @@ import {
 import type { ActiveTimer, CheckinTask, FocusSession, Project, Stage, Status, Task, TimeEntry } from '../types'
 import { fmt, priorityLabel, safeResourceHref, statusLabel, taskSlots, taskTimeError, uid } from '../lib/plan'
 import { MobileChecklist } from './mobileChecklist'
-import { type SubtaskDrop, countSubtasks, subtaskBoxState, taskBoxState } from '../lib/checklist'
+import { type SubtaskDrop, countSubtasks, subtaskBoxState } from '../lib/checklist'
 import { formatHours, manualActualHours, timedHours } from '../lib/actualHours'
 import { formatDuration } from '../lib/meta'
 import { useMobileFormGuard } from '../lib/mobileDirtyForm'
@@ -15,9 +16,8 @@ import { isMobileUi } from '../lib/mobileUi'
 import { ConfirmDialog, Modal, PriorityDot, Progress, Select } from './common'
 
 export function TaskLine({p,s,t,today,onOpen,onDone,accentColor}:{p:Project;s:Stage;t:Task;today:string;onOpen:()=>void;onDone?:()=>void;accentColor?:string}) {
-  const box=taskBoxState(t)
   return <div className="task-line" style={accentColor?{boxShadow:`inset 3px 0 0 ${accentColor}`,paddingLeft:9}:undefined}>
-    <button type="button" className={`task-check ${box==='done'?'checked':''} ${box==='partial'?'partial':''}`} onClick={e=>{e.stopPropagation();onDone?.()}} disabled={!onDone} title={onDone?'标记完成':'查看任务'} aria-label={onDone?`标记完成 ${t.title}`:`查看任务 ${t.title}`}>{box==='done'?<Check size={13}/>:box==='partial'||t.status==='doing'?<Minus size={14}/>:t.status==='paused'?<Pause size={13}/>:null}</button>
+    <TaskToggle task={t} fallback={onDone}/>
     <button type="button" className="task-line-main" onClick={onOpen}><b>{t.title}</b><span>{p.title} · {s.title}</span></button>
     <div className="task-line-end">{t.dueDate&&<small className={t.dueDate<today?'overdue':''}>{fmt(t.dueDate)}</small>}<PriorityDot priority={t.priority}/></div>
   </div>

@@ -97,6 +97,9 @@ export function isAiCacheEpochCurrent(epoch: AiCacheEpoch): boolean {
 }
 
 /** Clears one user's cache, or all users when no userId is given. */
+// Unsent text stays in memory and follows the same account invalidation as chat.
+export const assistantDrafts = new Map<string,string>()
+
 export function clearAiPageCache(userId?: string | null) {
   if (!userId) {
     allAccountEpoch += 1
@@ -104,6 +107,7 @@ export function clearAiPageCache(userId?: string | null) {
     configs.clear()
     chatStatus.clear()
     models.clear()
+    assistantDrafts.clear()
     conversations.clear()
     configEpoch.clear()
     return
@@ -112,6 +116,7 @@ export function clearAiPageCache(userId?: string | null) {
   configs.delete(userId)
   configEpoch.delete(userId)
   chatStatus.delete(userId)
+  assistantDrafts.delete(userId)
   conversations.delete(userId)
   const prefix = `${userId}:`
   for (const key of [...models.keys()]) {

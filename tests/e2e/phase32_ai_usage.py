@@ -138,6 +138,15 @@ def install_ai2_mock(context, state):
         if auth != f"Bearer token-{AI_USER}":
             route.fulfill(status=401, content_type="application/json", body=json.dumps({"error": "登录状态失效", "code": "invalid_token"}))
             return
+        if path == "/api/ai/rates" and method == "POST":
+            assert body["id"] == "cfg-1"
+            state["forced"] = bool(body.get("force"))
+            state["mode"] = body.get("mode", state.get("mode", "official"))
+            row = {"id": "version-1", "checked_at": "2026-12-16T02:00:00Z", "effective_at": "2026-12-09T02:00:00Z",
+                   "rates": {"deepseek-flash": {"peak": {"input": 2, "cached": .04, "output": 8},
+                                                "offpeak": {"input": 1, "cached": .02, "output": 4}}}}
+            route.fulfill(json={"mode": state["mode"], "edition": row, "history": [row], "failed": False})
+            return
         if path == "/api/ai/status":
             route.fulfill(status=200, content_type="application/json", body=json.dumps({"chatEnabled": False, "protocols": ["openai_compatible"], "keyStorage": "encrypted"}))
             return
@@ -431,6 +440,36 @@ def test_overview_stats_limit_notice(browser, cloud_url):
         context.close()
 
 
+def test_official_pricing(browser, cloud_url):
+    errors, console_errors = [], []
+    context, page = new_page(browser, errors, console_errors)
+    state = {"configs": [dict(config("cfg-1", "DeepSeek"), baseUrl="https://api.deepseek.com")],
+             "prices": [], "events": [], "calls": []}
+    install_ai2_mock(context, state)
+    try:
+        seed()
+        goto_ai(page, cloud_url)
+        login(page, f"{AI_USER}@test.com")
+        page.locator('[data-ai-tab="pricing"]').click()
+        panel = page.locator(".official-rates")
+        panel.get_by_text("deepseek-flash", exact=True).first.wait_for(timeout=6000)
+        assert "0.04" in panel.inner_text()
+        panel.get_by_role("button", name="立即更新").click()
+        panel.get_by_role("button", name="立即更新").wait_for()
+        assert state["forced"]
+        panel.locator(".select-trigger").click()
+        page.locator(".select-option", has_text="锁定当前价目表").click()
+        panel.get_by_text("已锁定当前版本", exact=False).wait_for(timeout=5000)
+        assert state["mode"] == "locked"
+        page.set_viewport_size({"width": 320, "height": 740})
+        page.wait_for_timeout(350)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), page.evaluate("""()=>[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>321).map(e=>[e.className,e.getBoundingClientRect().right]).slice(-14)""")
+        assert not errors, errors
+        print("PASS official rate table, forced refresh, lock and mobile width")
+    finally:
+        context.close()
+
+
 def main():
     mock_port = free_port()
     server = QuietServer(("127.0.0.1", mock_port), MockHandler)
@@ -449,6 +488,7 @@ def main():
             except Exception:
                 browser = playwright.chromium.launch(headless=True)
             try:
+                test_official_pricing(browser, cloud_url)
                 test_ai_workspace_pricing_usage_and_drawer(browser, cloud_url)
                 test_ai_workspace_mobile(browser, cloud_url)
                 test_ai_workspace_320(browser, cloud_url)

@@ -206,7 +206,7 @@ const MAX_MODEL_ID = 200
 export interface AiChatStore {
   getProviderConfig(userId: string, id: string): Promise<AiProviderConfigRow | null>
   getDefaultProviderConfig(userId: string): Promise<AiProviderConfigRow | null>
-  getActivePricing(userId: string, providerConfigId: string, model: string, at: string): Promise<AiModelPricingRow | null>
+  getActivePricing(userId: string, providerConfigId: string, model: string, at: string, config?:AiProviderConfigRow): Promise<AiModelPricingRow | null>
   insertUsageEvent(input: AiUsageEventInsert): Promise<AiUsageEventRow | null>
 }
 
@@ -714,7 +714,7 @@ export async function runAiChat(
   const latencyMs = Math.max(0, Date.now() - startedAt)
   const billedModel = result.model.trim() || model
   const pricing = await deps.store
-    .getActivePricing(userId, config.id, billedModel, occurredAt)
+    .getActivePricing(userId, config.id, billedModel, occurredAt, config)
     .catch(() => null)
   const price = pricing
     ? {
@@ -739,7 +739,7 @@ export async function runAiChat(
     output_tokens: result.usage.outputTokens,
     total_tokens: result.usage.totalTokens,
     usage_source: usageSourceOf(result),
-    pricing_id: pricing?.id ?? null,
+    pricing_id: pricing?.id || null,
     pricing_version: pricing?.pricing_version ?? null,
     price_currency: pricing?.currency ?? null,
     input_price_per_million: pricing?.input_price_per_million ?? null,

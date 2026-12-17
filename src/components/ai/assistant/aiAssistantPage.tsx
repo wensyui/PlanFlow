@@ -1,3 +1,4 @@
+import { assistantDrafts } from '../../../lib/ai/aiPageCache'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import {
   AlertTriangle, ArrowDown, ChevronLeft, Copy, Loader2, Lock, MoreHorizontal, Plus, RotateCcw,
@@ -378,7 +379,14 @@ export function AiAssistantPage({
   useMobileBackLayer(toolsOpen, () => setToolsOpen(false))
   const [conversationLoading, setConversationLoading] = useState(cachedConversation === null)
   const [conversationError, setConversationError] = useState('')
-  const [input, setInput] = useState('')
+  const [input, setText] = useState(()=>userId?assistantDrafts.get(userId)??'':'')
+  function setInput(value:string){
+    if(userId){
+      if(value)assistantDrafts.set(userId,value)
+      else assistantDrafts.delete(userId)
+    }
+    setText(value)
+  }
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
   const [lastQuestion, setLastQuestion] = useState('')
@@ -794,6 +802,7 @@ export function AiAssistantPage({
       if (!token) throw new Error('登录状态已失效，请重新登录后再试。')
       await clearAiConversation(token)
       setMessages([])
+      setInput('')
       setCachedConversation(userId, [])
       setSendError('')
       setConversationError('')
