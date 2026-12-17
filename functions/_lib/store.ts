@@ -1,5 +1,6 @@
 import { HttpError } from './http'
 import { supabaseAnonKey, supabaseServiceRoleKey, supabaseUrl } from './config'
+import type { ReminderReceipt } from '../../src/lib/webPush'
 import type { Env, FetchLike, PushDeliveryRow, PushSubscriptionRow } from './types'
 
 type SubscriptionInsert = Pick<PushSubscriptionRow, 'user_id' | 'endpoint' | 'p256dh' | 'auth' | 'user_agent' | 'timezone' | 'consent_version'>
@@ -72,6 +73,7 @@ export interface PushStore {
   listUserSubscriptions(userId: string): Promise<Array<Pick<PushSubscriptionRow, 'id' | 'user_agent' | 'timezone' | 'enabled' | 'created_at' | 'last_seen_at' | 'last_sent_at' | 'last_error' | 'failure_count' | 'consent_version' | 'user_id'>>>
   listEnabledSubscriptions(limit: number): Promise<PushSubscriptionRow[]>
   getProjects(userId: string): Promise<unknown[] | null>
+  recentDeliveries(userId: string, subscriptionId: string, since: string): Promise<ReminderReceipt[]>
   getDelivery(subscriptionId: string, taskId: string, kind: string, localDate: string): Promise<PushDeliveryRow | null>
   insertDelivery(input: DeliveryInsert): Promise<PushDeliveryRow | null>
   claimRetry(row: PushDeliveryRow, at: string): Promise<PushDeliveryRow | null>
@@ -195,6 +197,12 @@ export class SupabaseStore implements PushStore {
     )
     const projects = rows[0]?.projects
     return Array.isArray(projects) ? projects : null
+  }
+
+  async recentDeliveries(userId: string, subscriptionId: string, since: string) {
+    return this.requestJson<ReminderReceipt[]>(
+      `push_deliveries?user_id=eq.${encodeURIComponent(userId)}&subscription_id=eq.${encodeURIComponent(subscriptionId)}&local_date=gte.${since}&select=task_id,kind,local_date,status&order=local_date.desc`,
+    )
   }
 
   async getDelivery(subscriptionId: string, taskId: string, kind: string, localDate: string): Promise<PushDeliveryRow | null> {

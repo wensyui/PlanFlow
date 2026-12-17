@@ -126,6 +126,7 @@ export interface CheckinSummary {
 export interface CheckinTask {
   reminderEnabled?: boolean
   reminderTime?: string
+  reminderRescheduledAt?: string
   id: string; title: string; description: string; startDate: string; endDate: string;
   createdAt: string; updatedAt?: string; copiedFrom?: string
 }

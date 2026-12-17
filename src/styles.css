@@ -3378,3 +3378,6 @@ button.task-check.checked,button.task-status-icon.box-done{background:#39956e;co
 .reminder-time small { margin-top:4px }
 .form-stack label.reminder-check, .reminder-preferences label.reminder-check { display:flex; flex-direction:row; align-items:center; justify-content:flex-start; gap:9px; cursor:pointer }
 label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; accent-color:var(--accent) }
+
+.reminder-preview { display:grid; gap:6px; padding:12px; border:1px solid var(--line); border-radius:12px; overflow-wrap:anywhere; font-size:13px }
+.reminder-preview small { color:var(--muted,#687086); line-height:1.6; font-size:12px }

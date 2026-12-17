@@ -403,6 +403,21 @@ try {
     assert.equal(ownBody.current.enabled, true)
     assert.equal(JSON.stringify(ownBody).includes(endpoint), false)
     assert.equal(ownBody.current.grouped, undefined)
+    const withReceipts = token => new Request(status(token).url + '&receipts=1', { headers: status(token).headers })
+    let reads = 0
+    const fetchReceipts = async (url, init) => {
+      if (!String(url).includes('/push_deliveries?')) return backend.fetch(url, init)
+      reads++
+      const params = new URL(url).searchParams
+      assert.equal(params.get('user_id'), 'eq.' + backend.users.get('token-a'))
+      assert.equal(params.get('subscription_id'), 'eq.' + backend.subs[0].id)
+      assert.equal(params.get('select'), 'task_id,kind,local_date,status')
+      return Response.json([])
+    }
+    const scoped = await handleStatus({ request: withReceipts('token-a'), env }, fetchReceipts)
+    assert.deepEqual((await scoped.json()).receipts, [])
+    await handleStatus({ request: withReceipts('token-b'), env }, fetchReceipts)
+    assert.equal(reads, 1)
     backend.subs.push({ ...backend.subs[0], id: 'later', endpoint: 'https://push.example/later', last_seen_at: '2099-01-01T00:00:00Z' })
     const grouped = await handleStatus({ request: status('token-a'), env }, backend.fetch.bind(backend))
     assert.equal((await grouped.json()).current.grouped, true)
@@ -580,6 +595,9 @@ try {
     async listUserSubscriptions(userId) { return this.subs.filter(row => row.user_id === userId) }
     async listEnabledSubscriptions(limit) { return this.subs.filter(row => row.enabled).slice(0, limit) }
     async getProjects(userId) { return this.projects.get(userId) || null }
+    async recentDeliveries(userId, subId, since) {
+      return [...this.deliveries.values()].filter(row=>row.user_id===userId && row.subscription_id===subId && row.local_date>=since)
+    }
     async getDelivery(subscriptionId, taskId, kind, localDate) { return this.deliveries.get(`${subscriptionId}:${taskId}:${kind}:${localDate}`) || null }
     async insertDelivery(row) { const key = `${row.subscription_id}:${row.task_id}:${row.kind}:${row.local_date}`; if (this.deliveries.has(key)) return null; const created = { ...row, id: `d-${this.deliveries.size + 1}`, status: 'pending', attempts: 0, last_attempt_at: row.last_attempt_at ?? new Date().toISOString(), next_attempt_at: null, sent_at: null, error: null, created_at: new Date().toISOString() }; this.deliveries.set(key, created); return created }
     async claimRetry(snapshot, at) {
@@ -650,6 +668,8 @@ try {
     const store = new MemoryStore()
     const projects = store.projects.get('u-a')
     const tasks = projects[0].stages[0].tasks
+    tasks[1].plannedStart = '2026-12-07T09:00'
+    tasks[1].plannedEnd = '2026-12-07T10:00'
     tasks.push({ ...tasks[1], id: 'future', dueDate: '2026-12-08' })
     projects.push({ ...projects[0], stages: [], id: '__planflow_meta__', isSystem: true, planflowMeta: {
       reminderSettings: { dailyPlanEnabled: true, taskAdvanceDays: 1 },
@@ -744,6 +764,7 @@ try {
     const store = new MemoryStore()
     const projects = store.projects.get('u-a')
     const tasks = projects[0].stages[0].tasks
+    tasks[1].plannedSlots = [{ start: '2026-12-07T09:00', end: '2026-12-07T10:00' }]
     tasks[2].reminderEnabled = false
     tasks.push({ ...tasks[1], id: 'next', dueDate: '2026-12-14' })
     const meta = {
@@ -768,6 +789,52 @@ try {
     await run('08:30')
     await run('23:59')
     assert.deepEqual(sent.slice(2), ['due-today/t-today','due-soon/next'])
+  })
+
+  test('a late-created task gets one advance notice and a separate deadline notice', async () => {
+    const store = new MemoryStore()
+    const projects = store.projects.get('u-a')
+    const stage = projects[0].stages[0]
+    stage.tasks = [{ ...stage.tasks[1], dueDate:'2026-12-09' }]
+    projects.push({ ...projects[0], stages: [], id: '__planflow_meta__', isSystem: true, planflowMeta: {
+      reminderSettings: { taskAdvanceDays: 3, dailyPlanEnabled: true },
+    } })
+    const kinds = []
+    for (const date of ['07','07','08','09']) {
+      await dispatchPush({store,env,now:new Date(`2026-12-${date}T10:00:00Z`),send:async (_,item)=>{
+        kinds.push(item.kind)
+        return {status:201,ok:true}
+      }})
+    }
+    assert.deepEqual(kinds,['due-soon','due-today'])
+  })
+
+  test('rescheduling a habit allows one new future slot but never overrides completion', async () => {
+    const store = new MemoryStore()
+    const projects = store.projects.get('u-a')
+    const habit = { id:'h', title:'habit', reminderEnabled:true, reminderTime:'06:00' }
+    const meta = {checkinTasks:[habit], checkinRecords:[]}
+    projects.splice(0,1,{ ...projects[0], stages: [], id: '__planflow_meta__', isSystem:true,planflowMeta:meta })
+    let count = 0
+    const run = time => dispatchPush({store,env,now:new Date(`2026-12-07T${time}:00Z`),send:async ()=>{
+      count++
+      return {status:201,ok:true}
+    }})
+    await run('06:00')
+    habit.reminderTime = '06:09'
+    await run('06:10')
+    habit.reminderTime = '07:35'
+    habit.reminderRescheduledAt = '2026-12-07T07:30'
+    await run('07:29')
+    assert.equal(count,1)
+    await run('07:30')
+    await run('07:40')
+    assert.equal(count,2)
+    meta.checkinRecords.push({id:'r',taskId:'h',date:'2026-12-07',checkedAt:'2026-12-07T07:41:00Z'})
+    habit.reminderTime = '08:00'
+    habit.reminderRescheduledAt = '2026-12-07T08:00'
+    await run('08:00')
+    assert.equal(count,2)
   })
 
   test('Cron dispatch respects the subscriber timezone boundary', async () => {

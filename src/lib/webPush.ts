@@ -1,5 +1,5 @@
 import type { Project, Priority } from '../types'
-import { scheduledTime, taskReminderKind } from './reminders'
+import { firstScheduledTime, scheduledTime, taskReminderKind } from './reminders'
 import { isCheckinActive } from './checkin'
 import { getPlanMeta } from './meta'
 import { dateToDayNumber } from '../date'
@@ -23,7 +23,8 @@ export interface PageReminder {
   taskId: string
   dedupeKey: string
   body: string
-  target: { page: 'today' | 'checkin' }
+  target: { page: 'schedule' | 'checkin' }
+  slot?: string
 }
 
 export type PushReminder = PageReminder | TaskReminder
@@ -414,7 +415,7 @@ export function collectPushReminders(
   const settings = meta.reminderSettings
   const ready = (time: string) => !options.localTime || options.localTime >= scheduledTime(time)
   const tasksReady = !options.pagesOnly && ready(settings?.taskReminderTime ?? options.fallbackTime ?? '09:00')
-  let total = 0, late = 0, high = 0
+  const scheduled = new Map<string, { time: string; title: string }>()
   const ownerKey = options.ownerKey ?? 'local'
   const reminders: TaskReminder[] = []
   for (const project of projects) {
@@ -424,10 +425,9 @@ export function collectPushReminders(
       for (const task of stage.tasks) {
         if (task.status === 'done' || task.reminderEnabled === false) continue
         const dueDate = task.dueDate?.slice(0, 10) || ''
-        if (dueDate && dueDate <= today) {
-          total++
-          if (dueDate < today) late++
-          if (task.priority === 'high') high++
+        if (settings?.dailyPlanEnabled) {
+          const time = firstScheduledTime(task, today)
+          if (time) scheduled.set(task.id, { time, title: task.title })
         }
         if (!tasksReady) continue
         const kind = taskReminderKind(task, today, settings, options.importantWindowDays ?? 3)
@@ -450,16 +450,19 @@ export function collectPushReminders(
   }
   const rank: Record<PushReminderKind, number> = { overdue: 0, 'due-today': 1, important: 2, 'due-soon': 3 }
   const pages: PageReminder[] = []
-  if (settings?.dailyPlanEnabled && total && ready(settings.dailyPlanTime)) {
-    pages.push({ kind: 'daily-plan', taskId: 'daily-plan', target: { page: 'today' },
+  if (settings?.dailyPlanEnabled && scheduled.size && ready(settings.dailyPlanTime)) {
+    const entries = [...scheduled.values()].sort((a,b) => a.time.localeCompare(b.time))
+    const preview = entries.slice(0,3).map(item => `${item.time} ${item.title.slice(0,28)}`).join('、')
+    pages.push({ kind: 'daily-plan', taskId: 'daily-plan', target: { page: 'schedule' },
       dedupeKey: `${ownerKey}:daily-plan:${today}`,
-      body: `今天有 ${total} 项待完成，其中 ${late} 项已逾期，${high} 项为高优先级。` })
+      body: `今天有 ${scheduled.size} 项安排：${preview}${entries.length > 3 ? '…' : ''}` })
   }
   const checked = new Set(meta.checkinRecords.filter(record => record.date === today).map(record => record.taskId))
   for (const task of meta.checkinTasks) {
     if (!task.reminderEnabled || checked.has(task.id) || !isCheckinActive(task, today) || !ready(task.reminderTime ?? '09:00')) continue
-    pages.push({ kind: 'checkin', taskId: task.id, target: { page: 'checkin' },
-      dedupeKey: `${ownerKey}:checkin:${task.id}:${today}`, body: `今天还没打卡：${task.title}` })
+    const slot = task.reminderRescheduledAt?.startsWith(today + 'T') ? task.reminderRescheduledAt.slice(11) : undefined
+    pages.push({ kind: 'checkin', taskId: task.id, target: { page: 'checkin' }, slot,
+      dedupeKey: `${ownerKey}:checkin:${task.id}:${today}:${slot ?? ''}`, body: `今天还没打卡：${task.title}` })
   }
   return [...pages, ...reminders.sort((a, b) => rank[a.kind] - rank[b.kind] || a.dueDate.localeCompare(b.dueDate))]
 }
@@ -486,4 +489,32 @@ export function buildPushMessage(reminder: PushReminder): PushNotificationPayloa
     reminderKey: reminder.dedupeKey,
     data: reminder.target,
   }
+}
+
+export interface ReminderReceipt {
+  task_id: string
+  kind: string
+  local_date: string
+  status: 'sent' | 'pending' | 'failed' | 'invalid'
+}
+
+// Keep the real delivery date for diagnostics. Scope advance notices by deadline
+// and only give an explicitly rescheduled check-in a second key for that day.
+export function deliveryTaskId(item: PushReminder) {
+  if (item.kind === 'due-soon') return JSON.stringify([item.taskId, item.dueDate])
+  if (item.kind === 'checkin' && item.slot) return JSON.stringify([item.taskId, item.slot])
+  return item.taskId
+}
+
+export function findReceipt(rows: ReminderReceipt[], item: PushReminder, day: string) {
+  const key = deliveryTaskId(item)
+  return rows.find(row => {
+    if (row.kind !== item.kind || row.local_date > day) return false
+    if (item.kind === 'checkin' && !item.slot && row.local_date === day
+      && row.task_id.startsWith('[' + JSON.stringify(item.taskId) + ',')) return true
+    if (item.kind !== 'due-soon') return row.task_id === key && row.local_date === day
+    if (row.status === 'failed' && row.local_date !== day) return false
+    // Previous clients stored only the task id on the exact advance date.
+    return row.task_id === key || row.task_id === item.taskId
+  })
 }

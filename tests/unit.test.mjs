@@ -1867,7 +1867,30 @@ try {
       assert.equal(payload.tag, 'planflow-task-overdue')
       assert.deepEqual(payload.data, { projectId: 'main', stageId: 'main-s', taskId: 'overdue' })
     }],
-    ['personal reminders use exact calendar offsets across years and keep the due date', () => {
+    ['daily plan only counts active scheduled tasks once, including overnight overlap', () => {
+      const slot = (start,end) => ({start:'2026-12-17T'+start,end:'2026-12-17T'+end})
+      const data = upsertPlanMeta([project('p',[
+        task('late',{dueDate:'2026-12-01'}), task('today',{dueDate:'2026-12-17'}),
+        task('done',{status:'done',plannedSlots:[slot('10:00','11:00')]}),
+        task('muted',{reminderEnabled:false,plannedSlots:[slot('11:00','12:00')]}),
+        task('split',{plannedSlots:[slot('16:00','17:00'),slot('09:00','10:00')]}),
+        task('overnight',{plannedStart:'2026-12-16T23:00',plannedEnd:'2026-12-17T01:00'}),
+        task('midnight',{plannedStart:'2026-12-16T22:00',plannedEnd:'2026-12-17T00:00'}),
+      ])],{...defaultPlanMeta(), reminderSettings:{dailyPlanEnabled:true,dailyPlanTime:'08:00',taskReminderTime:'09:00'}})
+      const [plan] = collectPushReminders(data,'2026-12-17',{pagesOnly:true})
+      assert.equal(plan.body,'今天有 2 项安排：00:00 overnight、09:00 split')
+      assert.equal(plan.target.page,'schedule')
+      assert.deepEqual(collectPushReminders(data,'2026-12-18',{pagesOnly:true}),[])
+    }],
+    ['only a changed future ten-minute slot re-arms a check-in', () => {
+      const {rescheduleCheckin} = require(path.join(outDir,'lib','reminders.js'))
+      const now = new Date(2026,11,17,6,12)
+      const habit = {reminderTime:'06:05'}
+      assert.equal(rescheduleCheckin(habit,'06:09',now),undefined)
+      assert.equal(rescheduleCheckin(habit,'06:19',now),undefined)
+      assert.equal(rescheduleCheckin(habit,'06:21',now),'2026-12-17T06:20')
+    }],
+    ['personal reminders use calendar windows across years and keep the due date', () => {
       const { scheduledTime, defaultReminders, mergeReminders } = require(path.join(outDir, 'lib', 'reminders.js'))
       assert.equal(scheduledTime('00:09'), '00:00')
       assert.equal(scheduledTime('08:30'), '08:30')
@@ -1878,15 +1901,15 @@ try {
       for (const [days, date] of [[0,'2027-01-01'],[1,'2026-12-31'],[3,'2026-12-29'],[7,'2026-12-25']]) {
         const meta = { ...defaultPlanMeta(), reminderSettings: { ...defaultReminders, taskAdvanceDays: days, dailyPlanEnabled: true } }
         const projects = upsertPlanMeta([project('main', [
-          task('active', { dueDate: '2027-01-01', priority: 'high' }),
+          task('active', { dueDate: '2027-01-01', priority: 'high', plannedStart:'2027-01-01T08:00', plannedEnd:'2027-01-01T09:00' }),
           task('muted', { dueDate: '2027-01-01', reminderEnabled: false }),
         ])], meta)
-        assert.equal(collectPushReminders(projects, '2026-12-30').length, 0)
+        assert.equal(collectPushReminders(projects, '2026-12-30').length, days >= 2 ? 1 : 0)
         if (days) assert.deepEqual(collectPushReminders(projects, date).map(item => item.kind), ['due-soon'])
         const due = collectPushReminders(projects, '2027-01-01')
         assert.deepEqual(due.map(item => item.kind), ['daily-plan','due-today'])
-        assert.deepEqual(buildPushMessage(due[0]).data, { page: 'today' })
-        assert.match(due[0].body, /1 项待完成/)
+        assert.deepEqual(buildPushMessage(due[0]).data, { page: 'schedule' })
+        assert.match(due[0].body, /1 项安排/)
       }
     }],
     ['web push API uses auth headers and reports invalid subscriptions', async () => {

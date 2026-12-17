@@ -254,6 +254,7 @@ function normalizeCheckinTask(raw: unknown, index: number, ctx: Ctx): CheckinTas
   if (startDate && endDate && endDate < startDate) repair(ctx, `${label} 的结束日期早于开始日期，已保留原值等待修正`)
   return {
     ...(typeof raw.reminderEnabled === 'boolean' ? { reminderEnabled: raw.reminderEnabled } : {}),
+    ...(isDateTimeLocal(raw.reminderRescheduledAt) ? { reminderRescheduledAt: raw.reminderRescheduledAt } : {}),
     ...(validTime(raw.reminderTime) ? { reminderTime: raw.reminderTime } : {}),
     id: uniqueId(raw.id, `auto-checkin-${index}`, ctx, label),
     title: asString(raw.title, `常驻任务 ${index + 1}`, ctx, label, 'title'),

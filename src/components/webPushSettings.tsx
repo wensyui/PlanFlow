@@ -1,3 +1,6 @@
+import { ReminderPreview } from './reminderSettings'
+import type { Project } from '../types'
+import type { ReminderReceipt } from '../lib/webPush'
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Bell, BellOff, CheckCircle2, Loader2 } from 'lucide-react'
 import {
@@ -17,6 +20,9 @@ import { removePushSubscription, getPushSubscriptionStatus, sendTestPush, submit
 type WebPushPhase = 'checking' | 'login' | 'unconfigured' | 'unsupported' | 'denied' | 'ready' | 'subscribed' | 'saving' | 'error'
 
 interface WebPushSettingsProps {
+  projects: Project[]
+  today: string
+  minute: string
   userId: string | null
   userEmail: string | null
   cloudSession: boolean
@@ -50,10 +56,11 @@ function phaseIcon(phase: WebPushPhase) {
   return <Bell size={18}/>
 }
 
-export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,getAccessToken}:WebPushSettingsProps) {
+export function WebPushSettings({projects,today,minute,userId,userEmail,cloudSession,onLogin,onNotify,getAccessToken}:WebPushSettingsProps) {
   const publicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim() || ''
   const [phase, setPhase] = useState<WebPushPhase>('checking')
   const [message, setMessage] = useState('')
+  const [receipts,setReceipts] = useState<ReminderReceipt[]>()
   const [grouped, setGrouped] = useState(false)
   const [testLoading, setTestLoading] = useState(false)
   const [testMessage, setTestMessage] = useState('')
@@ -61,6 +68,7 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
 
   useEffect(() => {
     let cancelled = false
+    setReceipts(undefined)
     setGrouped(false)
     if (!cloudSession || !userId) {
       setPhase('login')
@@ -113,6 +121,7 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
         try {
           const serverStatus = await getPushSubscriptionStatus(state.subscription.endpoint, token)
           if (cancelled) return
+          setReceipts(serverStatus.receipts)
           if (!serverStatus.configured) {
             setPhase('error')
             setMessage('服务端通知配置不可用，请稍后重试')
@@ -294,6 +303,7 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
       </button>
       {testMessage && <small>{testMessage}</small>}
     </div>}
+    <ReminderPreview projects={projects} today={today} minute={minute} receipts={phase==='subscribed' && !grouped ? receipts : undefined}/>
     <p className="web-push-note">关闭系统通知只影响当前设备，站内提醒始终保留。需要 HTTPS 和已安装/已激活的 PWA。</p>
   </div>
 }

@@ -1,4 +1,4 @@
-import type { PushSubscriptionPayload } from './webPush'
+import type { ReminderReceipt, PushSubscriptionPayload } from './webPush'
 
 export interface PushSubscribeRequest {
   subscription: PushSubscriptionPayload
@@ -101,6 +101,7 @@ async function requestJson<T>(
 }
 
 export interface PushSubscriptionStatus {
+  receipts?: ReminderReceipt[]
   configured: boolean
   current: { present: boolean; enabled: boolean; grouped?: boolean } | null
 }
@@ -111,7 +112,7 @@ export async function getPushSubscriptionStatus(
   options: PushApiOptions = {},
 ): Promise<PushSubscriptionStatus> {
   if (!endpoint.trim()) throw new PushApiError('缺少 Push 订阅地址', 400, 'missing_endpoint')
-  const url = `${apiUrl(options.apiBase, '/status')}?endpoint=${encodeURIComponent(endpoint)}`
+  const url = `${apiUrl(options.apiBase, '/status')}?receipts=1&endpoint=${encodeURIComponent(endpoint)}`
   return requestJson<PushSubscriptionStatus>(url, accessToken, options, { method: 'GET' })
 }
 

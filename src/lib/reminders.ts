@@ -1,5 +1,6 @@
-import type { ReminderSettings, Task } from '../types'
-import { dateToDayNumber } from '../date'
+import type { CheckinTask, ReminderSettings, Task } from '../types'
+import { dateFromDayNumber, dateToDayNumber, localDateTimeString } from '../date'
+import { taskSlots } from './plan'
 
 export const REMINDER_INTERVAL = 10
 export const defaultReminders: ReminderSettings = {
@@ -46,6 +47,31 @@ export function taskReminderKind(task: Task, today: string, settings?: ReminderS
   if (due === null || day === null) return
   if (due < day) return settings?.overdueEnabled === false ? undefined : 'overdue'
   if (due === day) return 'due-today'
-  if (settings) return due - day === settings.taskAdvanceDays ? 'due-soon' : undefined
+  if (settings) return due - day <= settings.taskAdvanceDays ? 'due-soon' : undefined
   if (task.priority === 'high' && due - day <= legacyWindow) return 'important'
+}
+
+export function shiftDay(day: string, offset: number) {
+  return dateFromDayNumber(dateToDayNumber(day)! + offset)
+}
+
+// Stored timeline slots are local wall times. End at midnight excludes the next day.
+export function firstScheduledTime(task: Task, today: string) {
+  const start = today + 'T00:00'
+  const end = today + 'T24:00'
+  let first = ''
+  for (const slot of taskSlots(task)) {
+    if (slot.end <= slot.start || slot.start >= end || slot.end <= start) continue
+    const time = slot.start < start ? '00:00' : slot.start.slice(11,16)
+    if (!first || time < first) first = time
+  }
+  return first
+}
+
+export function rescheduleCheckin(task: CheckinTask, newTime: string | undefined, now: Date) {
+  const slot = scheduledTime(newTime ?? '09:00')
+  const local = localDateTimeString(now)
+  const next = local.slice(0,11) + slot
+  if (scheduledTime(task.reminderTime ?? '09:00') !== slot && next > local) return next
+  return task.reminderRescheduledAt === next ? next : undefined
 }

@@ -130,7 +130,10 @@ def test_settings_explains_login_requirement(browser, url):
     errors, console_errors = [], []
     context, page = new_page(browser, errors, console_errors)
     try:
-        seed_local_projects(page, url, [valid_project("push-settings", "设置项目")])
+        project = valid_project("push-settings", "设置项目", "时间轴测试")
+        today = page.evaluate("new Date().toLocaleDateString('sv-SE')")
+        project["stages"][0]["tasks"][0].update(dueDate="", plannedStart=today+"T09:00", plannedEnd=today+"T10:00")
+        seed_local_projects(page, url, [project])
         page.goto(f"{url}/#settings", wait_until="domcontentloaded")
         wait_app(page)
         panel = page.locator('[data-settings="web-push"]')
@@ -146,6 +149,13 @@ def test_settings_explains_login_requirement(browser, url):
         page.reload()
         wait_app(page)
         assert prefs.get_by_label("今日计划提醒时间").input_value() == "08:35"
+        prefs.get_by_label("今日计划提醒时间").fill("00:00")
+        page.locator(".reminder-preview").get_by_text("今日计划 · 已到 00:00", exact=False).wait_for(timeout=5000)
+        page.get_by_role("button", name="查看提醒").click()
+        page.locator(".notification-item").filter(has_text="09:00 时间轴测试").click(timeout=5000)
+        page.wait_for_url("**/#schedule", timeout=5000)
+        assert page.locator('input[aria-label="计划日期"]').input_value() == today
+        print("PASS scheduled-only summary opens today's timeline")
         page.set_viewport_size({"width": 390, "height": 844})
         page.goto(f"{url}/#checkin", wait_until="domcontentloaded")
         page.locator(".page-actions").get_by_role("button", name="新建常驻任务").click()

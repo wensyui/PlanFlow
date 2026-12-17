@@ -1,5 +1,6 @@
 import { pushRecipients } from './pushRecipients'
-import { buildPushMessage, collectPushReminders } from '../../src/lib/webPush'
+import { shiftDay } from '../../src/lib/reminders'
+import { buildPushMessage, collectPushReminders, deliveryTaskId, findReceipt } from '../../src/lib/webPush'
 import { normalizeProjects } from '../../src/normalize'
 import type { PushReminder } from '../../src/lib/webPush'
 import { HttpError, constantTimeEqual } from './http'
@@ -47,7 +48,8 @@ async function claimDelivery(
   localDate: string,
   now: Date,
 ): Promise<PushDeliveryRow | null> {
-  const existing = await store.getDelivery(subscription.id, reminder.taskId, reminder.kind, localDate)
+  const key = deliveryTaskId(reminder)
+  const existing = await store.getDelivery(subscription.id, key, reminder.kind, localDate)
   if (existing) {
     // Pending can mean the provider accepted a send but the receipt write failed.
     // Only explicitly failed deliveries may be claimed again.
@@ -58,7 +60,7 @@ async function claimDelivery(
   const created = await store.insertDelivery({
     subscription_id: subscription.id,
     user_id: subscription.user_id,
-    task_id: reminder.taskId,
+    task_id: key,
     kind: reminder.kind,
     local_date: localDate,
     last_attempt_at: iso(now),
@@ -134,9 +136,15 @@ export async function dispatchPush(deps: DispatchDependencies): Promise<Dispatch
       ownerKey: subscription.user_id,
       localTime: `${String(local.hour).padStart(2, '0')}:${String(local.minute).padStart(2, '0')}`,
       fallbackTime: `${String(reminderHour).padStart(2, '0')}:00`,
-    }).slice(0, MAX_REMINDERS_PER_SUBSCRIPTION)
+    })
     counts.candidates += reminders.length
+    if (!reminders.length) continue
+    const history = await deps.store.recentDeliveries(subscription.user_id, subscription.id, shiftDay(local.date, -7))
+    let claimedHere = 0
     for (const reminder of reminders) {
+      const receipt = findReceipt(history, reminder, local.date)
+      if (receipt && receipt.status !== 'failed') { counts.skipped++; continue }
+      if (claimedHere >= MAX_REMINDERS_PER_SUBSCRIPTION) break
       if (counts.claimed >= MAX_DELIVERIES_PER_RUN) return counts
       const delivery = await claimDelivery(deps.store, subscription, reminder, local.date, now)
       if (!delivery) {
@@ -144,6 +152,7 @@ export async function dispatchPush(deps: DispatchDependencies): Promise<Dispatch
         continue
       }
       counts.claimed += 1
+      claimedHere++
       try {
         const result = await send(subscription, reminder, deps.env, fetcher)
         if (result.ok) {

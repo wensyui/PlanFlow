@@ -1,4 +1,6 @@
 import { pushRecipients } from '../../_lib/pushRecipients'
+import { shiftDay } from '../../../src/lib/reminders'
+import { supabaseServiceRoleKey } from '../../_lib/config'
 import { authenticate } from '../../_lib/auth'
 import { errorResponse, getRequestId, HttpError, methodNotAllowed, json } from '../../_lib/http'
 import { SupabaseStore } from '../../_lib/store'
@@ -17,12 +19,20 @@ export async function handleStatus(context: PagesContext, fetcher = fetch): Prom
     const current = await store.findUserSubscriptionByEndpoint(endpoint, auth.userId)
     const grouped = current?.enabled && current.failure_count < 5
       && !pushRecipients(await store.listUserSubscriptions(auth.userId)).some(row => row.id === current.id)
+    let receipts
+    if (current?.enabled && !grouped && current.failure_count < 5 && new URL(request.url).searchParams.get('receipts') === '1') {
+      try {
+        const service = new SupabaseStore(env, supabaseServiceRoleKey(env), true, fetcher, getRequestId(request))
+        receipts = await service.recentDeliveries(auth.userId, current.id, shiftDay(new Date().toISOString().slice(0,10), -8))
+      } catch { console.warn('push_receipts_unavailable') }
+    }
     return json({
+      receipts,
       configured: Boolean(env.VAPID_PRIVATE_KEY_JWK && env.VAPID_SUBJECT),
       current: current
         ? { present: true, enabled: current.enabled && current.failure_count < 5, ...(grouped ? { grouped: true } : {}) }
         : { present: false, enabled: false },
-    })
+    }, 200, { 'Cache-Control': 'private, no-store' })
   }
   const rows = await store.listUserSubscriptions(auth.userId)
   return json({
