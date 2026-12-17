@@ -1,12 +1,15 @@
-import { AgentPanel } from './agentPanel'
+import { ReadAgent, type AgentReply } from '../../../lib/ai/agent/runtime'
+import { createCommandContext } from '../../../lib/ai/commands'
+import { aiRequestJson } from '../../../lib/ai/apiClient'
+import { AgentProgress, agentSnapshot, needsAnalysis, type AgentSnapshot } from './agentPanel'
 import { assistantDrafts } from '../../../lib/ai/aiPageCache'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import {
   AlertTriangle, ArrowDown, ChevronLeft, Copy, Loader2, Lock, MoreHorizontal, Plus, RotateCcw,
-  Send, Square, Trash2,
+  Send, Square, Trash2, Sparkles, SlidersHorizontal, ChartNoAxesCombined, CalendarDays, ListChecks,
 } from 'lucide-react'
 import type { Project } from '../../../types'
-import { EmptyState, Modal, Select } from '../../common'
+import { Modal, Select } from '../../common'
 import { useMobileBackLayer } from '../../../lib/mobileBackGuard'
 import { AiAssistantMark } from '../aiAssistantMark'
 import { AiManagementMark } from '../aiManagementMark'
@@ -86,16 +89,16 @@ interface ChatMessage {
   errorCode?: string | null
   errorMessage?: string | null
   model?: string | null
+  agent?: AgentSnapshot
+  analysis?: boolean
   persisted?: boolean
 }
 
 const MAX_QUESTION_CHARS = 4_000
 const EXAMPLE_QUESTIONS = [
-  '今天有哪些任务？',
-  '明天有哪些任务？',
-  '帮我看看项目进度',
-  '把「复习高数」的截止日期改到 12/15',
-  '创建一个常驻打卡「洗澡」，没有开始和截止日期',
+  { icon: ChartNoAxesCombined, title: '项目诊断', text: '结合逾期任务和剩余工作量，分析哪个项目最需要关注。' },
+  { icon: CalendarDays, title: '今天先做什么', text: '结合今天的日程和截止日期，建议我优先做哪些任务？' },
+  { icon: ListChecks, title: '一周复盘', text: '对比最近两周的完成情况和专注时间，给我三条建议。' },
 ]
 
 function localId(prefix: string): string {
@@ -392,7 +395,17 @@ export function AiAssistantPage({
   const [sendError, setSendError] = useState('')
   const [lastQuestion, setLastQuestion] = useState('')
   const [nearBottom, setNearBottom] = useState(true)
-  const [agentMode, setAgentMode] = useState(false)
+  const [mode, setMode] = useState<'auto' | 'agent' | 'chat'>('auto')
+  const [options, setOptions] = useState(false)
+  const [native, setNative] = useState(true)
+  const [budget, setBudget] = useState('')
+  const generation = useRef<number | null>(null)
+  const pending = useRef<ReadAgent | null>(null)
+  const analyzing = useRef(false)
+  useEffect(() => {
+    pending.current = null
+    if (analyzing.current) activeRequestRef.current?.abort()
+  }, [projects, today, configId, model, cloudSession])
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
   const [clearLoading, setClearLoading] = useState(false)
   const [viewportHeight, setViewportHeight] = useState<number | null>(null)
@@ -547,8 +560,11 @@ export function AiAssistantPage({
         }
         const view = await getAiConversation(token)
         if (cancelled || !isAiCacheEpochCurrent(accountEpoch)) return
-        const next = view.messages.map(fromView)
+        const next = view.messages.map((item, index) => ({
+          ...fromView(item), analysis: !!view.messages[index - 1]?.clientMessageId?.startsWith('agent-'),
+        }))
         if (!localConversationChangedRef.current) {
+          generation.current = view.conversation.generation
           setCachedConversation(userId, next)
           setMessages(next)
         }
@@ -705,7 +721,7 @@ export function AiAssistantPage({
 
   async function sendQuestion(text = input) {
     const question = text.trim()
-    if (!question || sending) return
+    if (!question || sending || conversationLoading || clearLoading) return
     if (!cloudSession || !userId) { onLogin(); return }
     if (!configId) { setSendError('请先选择 AI 服务。'); return }
     if (serverChatEnabled === false) {
@@ -716,10 +732,13 @@ export function AiAssistantPage({
       setSendError(`问题不能超过 ${MAX_QUESTION_CHARS} 字符。`)
       return
     }
+    const epoch = getAiCacheEpoch(userId)
     const token = await getAccessToken()
+    if (!isAiCacheEpochCurrent(epoch)) return
     if (!token) { setSendError('登录状态已失效，请重新登录后再试。'); return }
 
-    const built = buildChatContext(projects, question, { today })
+    if (activeRequestRef.current || clearLoading) return
+    const useAgent = mode === 'agent' || (mode === 'auto' && (pending.current || needsAnalysis(question, !!messages[messages.length - 1]?.analysis)))
     const assistantId = localId('assistant')
     const userMessage: ChatMessage = {
       id: localId('user'),
@@ -752,6 +771,45 @@ export function AiAssistantPage({
     const controller = new AbortController()
     activeRequestRef.current = controller
     try {
+      if (useAgent) {
+        const guard = () => {
+          controller.signal.throwIfAborted()
+          if (!isAiCacheEpochCurrent(epoch)) throw new Error('账号状态已改变。')
+        }
+        const recent = messages.filter(m => m.status === 'complete' && !m.operation && m.content)
+          .slice(-6).map(m => [m.role, m.content.slice(0, 320)])
+        analyzing.current = true
+        if (generation.current == null) {
+          const current = await getAiConversation(token)
+          guard()
+          generation.current = current.conversation.generation
+        }
+        const run = pending.current ?? new ReadAgent(createCommandContext(projects, { today, permissions: ['plan:read'] }),
+          native, budget ? Number(budget) : undefined, JSON.stringify(recent))
+        pending.current = null
+        let persisted = false
+        const timer = setTimeout(() => { controller.abort(); setSendError('分析超时，请缩小问题范围。') }, 120000)
+        try {
+          const answer = await run.run(question, async (steps, useNative) => {
+            const result = await aiRequestJson<AgentReply>('/chat', token, {}, {
+              method: 'POST', signal: controller.signal,
+              headers: { 'X-PlanFlow-Mode': 'agent-read', 'X-PlanFlow-Tools': useNative ? 'native' : 'json' },
+              body: JSON.stringify({ providerConfigId: configId, model: model || undefined, messages: steps,
+                agentTurn: { question, generation: generation.current, canFinish: run.canFinish },
+                timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, maxOutputTokens: 1800 }),
+            })
+            persisted = result.persisted === true
+            return result
+          }, guard, () => patchAssistant(assistantId, { analysis: true, agent: agentSnapshot(run) }))
+          guard()
+          if (run.waiting) pending.current = run
+          patchAssistant(assistantId, { status: 'complete', content: answer, agent: agentSnapshot(run), persisted })
+        } finally {
+          clearTimeout(timer)
+        }
+        return
+      }
+      const built = buildChatContext(projects, question, { today })
       await streamAiChat(token, question, built.context, {
         providerConfigId: configId,
         ...(model ? { model } : {}),
@@ -767,12 +825,13 @@ export function AiAssistantPage({
       if (controller.signal.aborted || code === 'aborted') {
         patchAssistant(assistantId, { status: 'cancelled', errorCode: 'provider_aborted' })
       } else {
-        const message = labErrorMessage(error)
+        const message = useAgent && error instanceof Error ? error.message : labErrorMessage(error)
         patchAssistant(assistantId, { status: 'error', errorCode: code || 'stream_error' })
         setSendError(message)
       }
     } finally {
       if (activeRequestRef.current === controller) {
+        analyzing.current = false
         activeRequestRef.current = null
         setSending(false)
       }
@@ -780,6 +839,8 @@ export function AiAssistantPage({
   }
 
   function stopGeneration() {
+    analyzing.current = false
+    pending.current = null
     localConversationChangedRef.current = true
     activeRequestRef.current?.abort()
     activeRequestRef.current = null
@@ -802,7 +863,9 @@ export function AiAssistantPage({
       if (sending) stopGeneration()
       const token = await getAccessToken()
       if (!token) throw new Error('登录状态已失效，请重新登录后再试。')
-      await clearAiConversation(token)
+      const cleared = await clearAiConversation(token)
+      generation.current = cleared.generation
+      pending.current = null
       setMessages([])
       setInput('')
       setCachedConversation(userId, [])
@@ -850,7 +913,7 @@ export function AiAssistantPage({
       <div className="ai-assistant-title">
         <div className="eyebrow">AI ASSISTANT</div>
         <h1><span className="ai-assistant-title-mark"><AiAssistantMark size={18}/></span>AI 助手</h1>
-        <p>直接提问或描述操作：普通问题由模型回答，数据查询使用真实任务；业务操作只生成候选，确认后才执行。</p>
+        <p>直接提问即可分析项目和日程。修改任务前，我会先请你确认。</p>
       </div>
       <div className="ai-assistant-toolbar">
         <button
@@ -863,12 +926,12 @@ export function AiAssistantPage({
           <MoreHorizontal size={18}/>
         </button>
         <div className={`ai-assistant-tools ${toolsOpen ? 'open' : ''}`}>
-          <label>Provider
+          <label>服务
             <Select value={configId} onChange={event => setConfigId(event.target.value)} disabled={configsLoading || configs.length === 0}>
               {configs.map(config => <option key={config.id} value={config.id}>{configLabel(config)}</option>)}
             </Select>
           </label>
-          <label>Model
+          <label>模型
             <Select value={model} onChange={event => setModel(event.target.value)} disabled={!configId || availableModels.length === 0}>
               {availableModels.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
             </Select>
@@ -877,7 +940,7 @@ export function AiAssistantPage({
             {configsLoading || modelsLoading ? <Loader2 size={12} className="ai-spinner"/> : null}
             {serverChatEnabled === true ? '服务端已启用' : serverChatEnabled === false ? '服务端未启用' : '服务端状态未知'}
           </span>
-          <button type="button" className="secondary-btn small" onClick={() => setConfirmClearOpen(true)} disabled={agentMode || (messages.length === 0 && !sending && !conversationError)}>
+          <button type="button" className="secondary-btn small" onClick={() => setConfirmClearOpen(true)} disabled={messages.length === 0 && !sending && !conversationError}>
             <Plus size={14}/> 新建会话
           </button>
         </div>
@@ -895,20 +958,21 @@ export function AiAssistantPage({
       <AlertTriangle size={14}/><span>会话历史读取失败：{conversationError}</span>
     </div>}
 
-    {agentMode ? <AgentPanel key={JSON.stringify([userId, configId, model])} projects={projects} today={today}
-      userId={userId} configId={configId} model={model} token={getAccessToken} close={() => setAgentMode(false)}/> : <>
     <section className="ai-assistant-thread" ref={threadRef} onScroll={handleThreadScroll} aria-live="polite">
       {conversationLoading
         ? <div className="ai-assistant-loading"><Loader2 size={16} className="ai-spinner"/> 正在读取会话…</div>
         : messages.length === 0
           ? <div className="ai-assistant-empty">
-              <EmptyState icon={<AiAssistantMark size={20}/>} title="开始和 AI 助手对话" desc="问一个关于今天、项目或统计的问题；也可以直接描述要创建或修改的任务。"/>
-              <div className="ai-assistant-examples">
-                {EXAMPLE_QUESTIONS.map(question => <button key={question} type="button" className="ai-assistant-example" onClick={() => setInput(question)}>{question}</button>)}
+              <div className="agent-welcome"><AiAssistantMark size={32}/><h2>今天想推进什么？</h2>
+                <p>告诉我你的目标，或从下面选一个问题。</p></div>
+              <div className="agent-starters">
+                {EXAMPLE_QUESTIONS.map(({ icon: Icon, title, text }) => <button key={title} type="button"
+                  onClick={() => { setInput(text); composerRef.current?.focus() }}><Icon size={18}/><b>{title}</b><span>{text}</span></button>)}
               </div>
             </div>
           : messages.map((message, index) => <div key={message.id} className={`ai-assistant-message ${message.role} ${message.status}`}>
-              {message.role === 'assistant' && <div className="ai-assistant-message-head"><AiAssistantMark size={13}/> <b>AI 助手</b>{message.model && <span>{message.model}</span>}</div>}
+              {message.role === 'assistant' && <div className="ai-assistant-message-head"><AiAssistantMark size={13}/> <b>{message.analysis ? 'PlanFlow Agent' : 'AI 助手'}</b>{message.model && <span>{message.model}</span>}</div>}
+              {message.agent && <AgentProgress answered={index < messages.length - 1} data={message.agent} running={message.status === 'streaming'}/>}
               <div className="ai-assistant-bubble">
                 {message.role === 'user'
                   ? <p className="ai-assistant-user-text">{message.content}</p>
@@ -954,7 +1018,14 @@ export function AiAssistantPage({
 
     <div className="ai-assistant-composer-wrap">
       {sendError && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{sendError}</span></div>}
-      <button type="button" className="text-btn agent-entry" disabled={sending || !configId || serverChatEnabled === false} onClick={() => setAgentMode(true)}>Agent · 只读分析</button>
+        <div className="agent-controls">
+          <div role="group" aria-label="回答方式">
+            {(['auto','agent','chat'] as const).map((id, i) => <button type="button" key={id} disabled={sending}
+              aria-pressed={mode === id} onClick={() => { pending.current = null; setMode(id) }}>
+              {i === 0 && <Sparkles size={13}/>}{['自动','深度分析','普通对话'][i]}</button>)}
+          </div>
+          <button type="button" aria-label="分析选项" title="分析选项" onClick={() => setOptions(true)}><SlidersHorizontal size={16}/></button>
+        </div>
       <form className="ai-assistant-composer" onSubmit={submit}>
         <div className="ai-assistant-composer-row">
           <textarea
@@ -971,22 +1042,30 @@ export function AiAssistantPage({
             }}
             maxLength={MAX_QUESTION_CHARS}
             rows={1}
-            placeholder={sending ? '正在生成…' : '问任务、项目，或描述要改的内容'}
+            placeholder={sending ? '正在生成…' : pending.current ? '补充信息，继续分析…' : mode === 'agent' ? '输入分析目标，仅读取数据…' : '问项目进度、分析工时，或描述要改的内容'}
             disabled={sending}
             aria-label="AI 助手输入框"
           />
           {sending
             ? <button type="button" className="secondary-btn" onClick={stopGeneration} aria-label="停止生成"><Square size={14}/></button>
-            : <button type="submit" className="primary-btn" disabled={!input.trim() || !configId || serverChatEnabled === false} aria-label="发送"><Send size={15}/></button>}
+            : <button type="submit" className="primary-btn" disabled={conversationLoading || clearLoading || !input.trim() || !configId || serverChatEnabled === false} aria-label="发送"><Send size={15}/></button>}
         </div>
         <div className="ai-assistant-composer-actions">
           <small>{input.length}/{MAX_QUESTION_CHARS} · Enter 发送</small>
         </div>
       </form>
-      <p className="ai-assistant-hint">对话会保存到当前账号；任务操作只生成候选，确认后仍走现有校验和 updateProjects。新建会话不会回滚已执行的操作。</p>
+      <p className="ai-assistant-hint">对话保存在当前账号。分析按轮计费，修改任务前会请你确认。</p>
     </div>
 
-    </>}
+    {options && <Modal title="分析设置" onClose={() => setOptions(false)}>
+      <div className="agent-settings">
+        <p>自动模式会根据问题调用只读工具。深度分析最多 8 轮，按轮计费。普通对话保留任务操作预览。</p>
+        <label>工具调用<select value={native ? 'native' : 'json'} onChange={e => setNative(e.target.value === 'native')}>
+          <option value="native">原生优先</option><option value="json">JSON 兼容</option></select></label>
+        <label>费用提醒（元）<input type="number" min="0.01" step="0.01" placeholder="不限" value={budget} onChange={e => setBudget(e.target.value)}/></label>
+        <small>设置对新分析生效。每轮结束后检查，达到额度或价格未知时停止后续调用，单轮可能超额。</small>
+        <button className="primary-btn" onClick={() => setOptions(false)}>完成</button>
+      </div></Modal>}
     {confirmClearOpen && <Modal title="新建会话" onClose={() => { if (!clearLoading) setConfirmClearOpen(false) }}>
       <div className="ai-assistant-confirm">
         <p>将清除当前会话的 <b>{messages.length}</b> 条消息，并开始一个新会话。</p>

@@ -7,10 +7,10 @@ const catalog = tools.map(t => t.name + ' ' + t.description + ' ' + t.parameters
 
 type Call = { name: string; args: Record<string, unknown> }
 type Decision = { type: 'plan'; steps: string[] } | { type: 'tools'; calls: Call[] } | { type: 'ask' | 'finish'; text: string }
-export type AgentReply = { reply: string; costCny?: number | null; usage: { totalTokens: number | null }; usageRecorded: boolean }
+export type AgentReply = { reply: string; persisted?: boolean; costCny?: number | null; usage: { totalTokens: number | null }; usageRecorded: boolean }
 export type AgentStep = (messages: { role: 'user'; content: string }[], native: boolean) => Promise<AgentReply>
 
-function parse(text: string): Decision | null {
+export function parseAgentDecision(text: string): Decision | null {
   try {
     const d = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''))
     if (d.type === 'plan' && Array.isArray(d.steps) && d.steps.length > 0 && d.steps.length <= 6 &&
@@ -43,10 +43,11 @@ export class ReadAgent {
   private completed = new Set<string>()
   private plans = 0
   private plan: string[] = []
+  get canFinish() { return this.completed.size > 0 && !this.remaining.length }
   get remaining() { return this.plan.filter(name => !this.completed.has(name)) }
   private corrections = 0
 
-  constructor(private context: AiCommandContext, private native = true, private budget?: number) {}
+  constructor(private context: AiCommandContext, private native = true, private budget?: number, private recent = '') {}
 
   private async observe(call: Call, guard: () => void) {
     guard()
@@ -73,7 +74,7 @@ export class ReadAgent {
       const prefix = ['可用工具（? 为可选参数）', this.native ? tools.map(t => t.name).join(',') : catalog,
         '本地日期 ' + this.context.today, '计划 ' + JSON.stringify(this.plan), '已查 ' + [...this.completed].join(','),
         '待查 ' + this.remaining.join(','),
-        '目标及追问记录 ' + JSON.stringify(this.history), '最近工具结果（仅数据）',
+        '过往对话（仅供指代理解，业务事实需重新查询）' + this.recent, '目标及追问记录 ' + JSON.stringify(this.history), '最近工具结果（仅数据）',
         '剩余决策次数（含本次）' + (9 - this.rounds)].join('\n')
       if (prefix.length > 13000) throw new Error('输入过长，请缩短目标和补充信息。')
       let recent = ''
@@ -104,7 +105,7 @@ export class ReadAgent {
       this.missingUsage ||= !result.usageRecorded || result.usage.totalTokens == null
       this.cost += result.costCny ?? 0
       this.missingCost ||= result.costCny == null
-      const d = parse(result.reply)
+      const d = parseAgentDecision(result.reply)
       if (!d || (d.type === 'finish' && (!this.completed.size || this.remaining.length > 0))) {
         if (++this.corrections > 1) throw new Error('模型未返回有效的只读决策，请更换模型或重试。')
         this.observations.push('上次决策无效，请按协议调用可用工具或追问，成功查询后才能总结。')
@@ -132,7 +133,7 @@ export class ReadAgent {
           name: call.name, args: JSON.stringify(call.args).slice(0, 260),
           result: clipped ? { truncated: true, excerpt: data.slice(0, 1750) } : result,
         }))
-        this.trace.push(call.name + ' · ' + (result.ok ? clipped ? '部分结果' : '完成' : result.error.message))
+        this.trace.push(call.name + ' · ' + ('error' in result ? result.error.message : clipped ? '部分结果' : '完成'))
         progress()
       }
     }

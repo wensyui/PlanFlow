@@ -650,6 +650,25 @@ export class AiAdminStore {
     return rows.length > 0
   }
 
+  // Insert both sides in one statement. The generation guard rejects late replies after a clear.
+  async saveAgentTurn(userId: string, generation: number, question: string, answer: string, model: string, requestId: string) {
+    const conversation = await this.getOrCreateConversation(userId)
+    if (Number(conversation.generation) !== generation) return false
+    const parent = crypto.randomUUID()
+    const common = { conversation_id: conversation.id, generation, user_id: userId, model, request_id: requestId,
+      status: 'complete', feature: 'query' }
+    const response = await this.request('ai_chat_messages', {
+      method: 'POST',
+      body: JSON.stringify([
+        { ...common, id: parent, role: 'user', content: question, client_message_id: 'agent-' + parent, reply_to_message_id: null },
+        { ...common, id: crypto.randomUUID(), role: 'assistant', content: answer, client_message_id: null, reply_to_message_id: parent },
+      ]),
+    })
+    if (!response.ok) return false
+    await this.trimChatMessages(userId, conversation.id, generation).catch(() => undefined)
+    return true
+  }
+
   async insertChatUserMessage(
     input: AiChatUserMessageInsert,
   ): Promise<{ message: AiChatMessageRow; duplicate: boolean }> {

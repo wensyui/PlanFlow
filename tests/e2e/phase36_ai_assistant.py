@@ -80,13 +80,23 @@ def install_ai_routes(context, state):
                 {"type": "tools", "calls": [{"name": "project_load", "args": {}}]},
                 {"type": "ask", "text": "每天有几小时？"},
                 {"type": "finish", "text": "已分析项目工作量"},
+                {"type": "tools", "calls": [{"name": "query_projects", "args": {}}]},
+                {"type": "finish", "text": "优先推进测试项目"},
             ]
             index = state.get("agent_steps", 0)
             state["agent_steps"] = index + 1
             if index == 3:
                 payload = "".join(m["content"] for m in request.post_data_json["messages"])
                 assert "unfinished" in payload and "两小时" in payload
-            json_route(route, {"reply": json.dumps(decisions[index]), "costCny": 0.01,
+            if index == 4:
+                assert "已分析项目工作量" in "".join(m["content"] for m in request.post_data_json["messages"])
+            if "text" in decisions[index]:
+                turn = request.post_data_json["agentTurn"]
+                assert turn["generation"] == state["generation"]
+                for role, content in [("user", turn["question"]), ("assistant", decisions[index]["text"])]:
+                    state["messages"].append({"id": f"agent-{role}-{index}", "role": role, "content": content,
+                                              "status": "complete", "feature": "query", "clientMessageId": f"agent-{index}" if role == "user" else None})
+            json_route(route, {"persisted": True, "reply": json.dumps(decisions[index]), "costCny": 0.01,
                                "usage": {"totalTokens": 10}, "usageRecorded": True})
             return
         if path == "/api/ai/configs" and request.method == "GET":
@@ -318,17 +328,16 @@ def run_desktop(browser, url, state):
         page.wait_for_selector("text=服务端已启用", timeout=10000)
         page.wait_for_selector("text=历史回答", timeout=15000)
         print(f"PASS assistant first data load completed in {round((time.monotonic() - data_load_started) * 1000)}ms")
-        page.locator(".agent-entry").click()
-        page.get_by_label("Agent 输入框").fill("分析项目工作量")
-        page.get_by_role("button", name="分析", exact=True).click()
-        page.get_by_text("每天有几小时？", exact=True).wait_for(timeout=8000)
-        page.get_by_label("Agent 输入框").fill("两小时")
-        page.get_by_role("button", name="继续", exact=True).click()
-        page.get_by_text("已分析项目工作量", exact=True).wait_for(timeout=8000)
-        assert "40 tokens" in page.locator(".agent-thread").inner_text()
-        page.get_by_role("button", name="返回对话", exact=True).click()
-        page.wait_for_selector("text=历史回答")
-        print("PASS read-only agent plan, query, resume and return")
+        for question, answer in [("分析项目工作量", "每天有几小时？"), ("两小时", "已分析项目工作量"), ("那我应该先做哪个？", "优先推进测试项目")]:
+            page.get_by_label("AI 助手输入框").fill(question)
+            page.get_by_role("button", name="发送", exact=True).click()
+            page.get_by_text(answer, exact=True).wait_for(timeout=8000)
+        assert "40 tokens" in page.locator(".agent-progress").nth(1).text_content()
+        assert page.locator(".ai-assistant-message").count() == 8
+        page.reload()
+        page.wait_for_selector("text=优先推进测试项目", timeout=15000)
+        assert page.locator(".ai-assistant-message").count() == 8
+        print("PASS automatic analysis, followup, context and history after reload")
         assert not page.locator(".ai-assistant-back").is_visible()
         # P1-4.1: desktop has no three-dot tool menu; model config and new chat share one row.
         assert not page.locator(".ai-assistant-tools-toggle").is_visible()
@@ -416,7 +425,7 @@ def run_desktop(browser, url, state):
         page.get_by_role("button", name="新建会话").click()
         page.wait_for_selector("text=确认清除并新建", timeout=8000)
         page.get_by_role("button", name="确认清除并新建").click()
-        page.wait_for_selector("text=开始和 AI 助手对话", timeout=10000)
+        page.wait_for_selector("text=今天想推进什么？", timeout=10000)
         assert state.get("cleared") == 1, state
         assert page.locator(".ai-assistant-message").count() == 0
 
@@ -530,7 +539,7 @@ def run_desktop(browser, url, state):
         page.get_by_role("button", name="新建会话").click()
         page.wait_for_selector("text=确认清除并新建", timeout=8000)
         page.get_by_role("button", name="确认清除并新建").click()
-        page.wait_for_selector("text=开始和 AI 助手对话", timeout=10000)
+        page.wait_for_selector("text=今天想推进什么？", timeout=10000)
         assert wait_cloud(has_task(NEW_TITLE)), "clearing chat must not roll back executed operations"
 
         assert not errors, errors

@@ -1,3 +1,4 @@
+import { parseAgentDecision } from '../../../src/lib/ai/agent/runtime'
 import { authenticate } from '../../_lib/auth'
 import { checkRateLimit } from '../../_lib/rateLimit'
 import { HttpError, errorResponse, json, methodNotAllowed } from '../../_lib/http'
@@ -63,7 +64,19 @@ export async function handleChat(
     ? { ...dependencies, chatEnabled, writeEnabled }
     : createAiChatDependencies(env, serverChatRequestId(request))
   if (request.headers.get('X-PlanFlow-Mode') === 'agent-read') {
-    return json(await runAiChat(auth.userId, { ...body, feature: 'query', context: undefined }, { ...deps, agentRead: true, nativeTools: request.headers.get('X-PlanFlow-Tools') === 'native' }))
+    const { agentTurn, ...input } = body as AiChatInput & { agentTurn?: { question: string; generation: number; canFinish: boolean } }
+    const result = await runAiChat(auth.userId, { ...input, feature: 'query', context: undefined },
+      { ...deps, agentRead: true, nativeTools: request.headers.get('X-PlanFlow-Tools') === 'native' })
+    if (!agentTurn || !('reply' in result)) return json(result)
+    const decision = parseAgentDecision(result.reply)
+    let persisted = false
+    if (typeof agentTurn.question === 'string' && agentTurn.question.trim() && agentTurn.question.length <= 4000 &&
+        Number.isSafeInteger(agentTurn.generation) && deps.store.saveAgentTurn && !request.signal.aborted &&
+        (decision?.type === 'ask' || (decision?.type === 'finish' && agentTurn.canFinish === true))) {
+      persisted = await deps.store.saveAgentTurn(auth.userId, agentTurn.generation, agentTurn.question.trim(),
+        decision.text, result.model, result.requestId).catch(() => false)
+    }
+    return json({ ...result, persisted })
   }
   return json(await runAiChat(auth.userId, body, deps))
 }

@@ -340,6 +340,30 @@ try {
     assert.equal((await rejected.json()).code, 'agent_tools_rejected')
   })
 
+  test('agent saves only visible model replies for the authenticated conversation', async () => {
+    const store = new MockStore()
+    const owner = nextUserId()
+    store.addConfig(await makeConfig({ owner }))
+    authUsers.set(owner, owner)
+    const saved = []
+    store.saveAgentTurn = async (...args) => { saved.push(args); return true }
+    const provider = new MockProvider()
+    for (const [decision, canFinish, persisted] of [
+      [{ type: 'tools', calls: [{ name: 'query_projects', args: {} }] }, false, false],
+      [{ type: 'ask', text: 'Which?' }, false, true],
+      [{ type: 'finish', text: 'Answer' }, false, false],
+      [{ type: 'finish', text: 'Answer' }, true, true],
+    ]) {
+      provider.result = { ...provider.result, text: JSON.stringify(decision) }
+      const response = await callChat(makeRequest(owner, {
+        messages: [{ role: 'user', content: 'private tool context' }],
+        agentTurn: { question: 'Goal', generation: 3, canFinish },
+      }, { headers: { 'X-PlanFlow-Mode': 'agent-read' } }), makeDeps(store, provider))
+      assert.equal((await response.json()).persisted, persisted)
+    }
+    assert.deepEqual(saved.map(a => a.slice(0, 4)), [[owner, 3, 'Goal', 'Which?'], [owner, 3, 'Goal', 'Answer']])
+  })
+
   test('mutate mode returns a server-validated proposal without executing it', async () => {
     const store = new MockStore()
     const owner = nextUserId()
