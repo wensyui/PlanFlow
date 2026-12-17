@@ -529,11 +529,12 @@ function runReminderQuery(context: AiCommandContext, params: ReminderQueryParams
   const today = params.today ?? context.today
   const reminders = collectPushReminders([...context.projects], today, {
     importantWindowDays: params.importantWindowDays,
-  })
-  const counts = { overdue: 0, dueToday: 0, important: 0 }
+  }).filter(item => 'taskTitle' in item)
+  const counts: { overdue: number; dueToday: number; important: number; dueSoon?: number } = { overdue: 0, dueToday: 0, important: 0 }
   const items = reminders.map(reminder => {
     if (reminder.kind === 'overdue') counts.overdue += 1
     else if (reminder.kind === 'due-today') counts.dueToday += 1
+    else if (reminder.kind === 'due-soon') counts.dueSoon = (counts.dueSoon ?? 0) + 1
     else counts.important += 1
     return {
       kind: reminder.kind,

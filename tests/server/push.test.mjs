@@ -681,6 +681,36 @@ try {
     assert.equal(retryStore.subs[0].failure_count, 3)
   })
 
+  test('personal reminders round down, respect opt-outs and deduplicate per device and day', async () => {
+    const store = new MemoryStore()
+    const projects = store.projects.get('u-a')
+    const tasks = projects[0].stages[0].tasks
+    tasks[2].reminderEnabled = false
+    tasks.push({ ...tasks[1], id: 'next', dueDate: '2026-12-14' })
+    const meta = {
+      reminderSettings: { taskAdvanceDays: 7, taskReminderTime: '08:35', dailyPlanEnabled: true, dailyPlanTime: '07:09', overdueEnabled: false },
+      checkinTasks: ['morning','done','disabled','expired'].map(id => ({
+        id, title: id, reminderTime: '00:09', reminderEnabled: id !== 'disabled', endDate: id === 'expired' ? '2026-12-06' : '',
+      })),
+      checkinRecords: [{ id: 'r', taskId: 'done', date: '2026-12-07', checkedAt: '2026-12-07T00:00:00Z' }],
+    }
+    projects.push({ ...projects[0], stages: [], id: '__planflow_meta__', isSystem: true, planflowMeta: meta })
+    const sent = []
+    const run = time => dispatchPush({ store, env, now: new Date(`2026-12-07T${time}:00Z`),
+      send: async (_, item) => {
+        sent.push(item.kind + '/' + item.taskId)
+        return { status: 201, ok: true, invalidSubscription: false, retryable: false }
+      } })
+    await run('00:00')
+    assert.deepEqual(sent, ['checkin/morning'])
+    await run('07:00')
+    await run('08:29')
+    assert.deepEqual(sent, ['checkin/morning','daily-plan/daily-plan'])
+    await run('08:30')
+    await run('23:59')
+    assert.deepEqual(sent.slice(2), ['due-today/t-today','due-soon/next'])
+  })
+
   test('Cron dispatch respects the subscriber timezone boundary', async () => {
     const store = new MemoryStore()
     store.subs[0].timezone = 'Asia/Shanghai'

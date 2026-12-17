@@ -53,8 +53,9 @@ def fake_push_init_script():
         const registration = {{
           pushManager: {{
             async getSubscription() {{ return subscription }},
-            async subscribe() {{
+            async subscribe(options) {{
               if (!subscription) subscription = new FakePushSubscription()
+              subscription.options = options
               return subscription
             }},
           }},
@@ -92,6 +93,14 @@ def test_deep_link_opens_target_task(browser, url):
         assert "pushProject" not in page.url
         assert "pushTask" not in page.url
         assert not errors, errors
+        page.locator('.task-drawer [aria-label="编辑任务"]').click()
+        toggle = page.locator('.task-form input[name="reminderEnabled"]')
+        assert toggle.is_checked()
+        toggle.uncheck()
+        page.locator('.task-form button[type=submit]').click()
+        page.wait_for_function('''() => JSON.parse(localStorage.getItem('planflow-v1-projects'))
+            .find(p=>p.id==='push-target').stages[0].tasks[0].reminderEnabled === false''', timeout=5000)
+        print("PASS task notification opt-out")
         print("PASS notification deep link opens the target task and clears query params")
     finally:
         context.close()
@@ -130,6 +139,29 @@ def test_settings_explains_login_requirement(browser, url):
         assert "登录云端账号后可开启" in panel.inner_text()
         assert "站内提醒" in panel.inner_text()
         assert not errors, errors
+        prefs = page.locator('.reminder-preferences')
+        prefs.get_by_label("今日计划提醒", exact=True).check()
+        prefs.get_by_label("今日计划提醒时间").fill("08:35")
+        prefs.get_by_text("计划于 08:30 提醒，提前 5 分钟").wait_for()
+        page.reload()
+        wait_app(page)
+        assert prefs.get_by_label("今日计划提醒时间").input_value() == "08:35"
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.goto(f"{url}/#checkin", wait_until="domcontentloaded")
+        page.locator(".page-actions").get_by_role("button", name="新建常驻任务").click()
+        form = page.locator(".checkin-form")
+        form.locator("input").first.fill("阅读")
+        assert not form.get_by_label("每日提醒").is_checked()
+        form.get_by_label("每日提醒").check()
+        form.get_by_label("打卡提醒时间").fill("23:59")
+        form.get_by_text("计划于 23:50 提醒，提前 9 分钟").wait_for()
+        form.locator("button[type=submit]").click()
+        page.locator(".checkin-card").get_by_text("提醒 23:50").wait_for(timeout=5000)
+        page.reload()
+        page.locator(".checkin-card").get_by_text("提醒 23:50").wait_for(timeout=5000)
+        assert not errors, errors
+        print("PASS mobile check-in time")
+        print("PASS reminder preferences retain original minutes and show rounded time")
         print("PASS Web Push settings explains the cloud-login requirement")
     finally:
         context.close()

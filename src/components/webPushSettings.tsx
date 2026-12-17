@@ -36,10 +36,10 @@ function phaseText(phase: WebPushPhase, permission: PushPermission): string {
   if (phase === 'denied') return '通知权限已被拒绝，请在浏览器站点设置中重新允许；站内提醒仍可用。'
   if (phase === 'checking') return '正在检查当前设备的通知状态…'
   if (phase === 'saving') return '正在更新订阅…'
-  if (phase === 'subscribed') return '已开启；到期、逾期和高优先级任务会通过系统通知提醒。'
+  if (phase === 'subscribed') return '已开启，按下方偏好和各项打卡设置提醒。'
   if (phase === 'error') return '系统通知连接失败，站内提醒仍可用。'
   if (permission === 'denied') return '通知权限已被拒绝；站内提醒仍可用。'
-  return '未开启；到期、逾期和高优先级任务当前只显示在站内提醒。'
+  return '未开启，当前只显示站内提醒。'
 }
 
 function phaseIcon(phase: WebPushPhase) {
@@ -284,6 +284,6 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
       </button>
       {testMessage && <small>{testMessage}</small>}
     </div>}
-    <p className="web-push-note">系统通知用于到期、逾期和高优先级任务；关闭后只影响当前设备，站内提醒始终保留。需要 HTTPS 和已安装/已激活的 PWA。</p>
+    <p className="web-push-note">关闭系统通知只影响当前设备，站内提醒始终保留。需要 HTTPS 和已安装/已激活的 PWA。</p>
   </div>
 }

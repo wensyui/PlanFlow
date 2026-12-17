@@ -1,4 +1,7 @@
 import type { Project, Priority } from '../types'
+import { scheduledTime, taskReminderKind } from './reminders'
+import { isCheckinActive } from './checkin'
+import { getPlanMeta } from './meta'
 import { dateToDayNumber } from '../date'
 
 export interface PushTaskTarget {
@@ -13,9 +16,19 @@ export interface PushSubscriptionPayload {
   keys: { p256dh: string; auth: string }
 }
 
-export type PushReminderKind = 'overdue' | 'due-today' | 'important'
+export type PushReminderKind = 'overdue' | 'due-today' | 'important' | 'due-soon'
 
-export interface PushReminder {
+export interface PageReminder {
+  kind: 'daily-plan' | 'checkin'
+  taskId: string
+  dedupeKey: string
+  body: string
+  target: { page: 'today' | 'checkin' }
+}
+
+export type PushReminder = PageReminder | TaskReminder
+
+export interface TaskReminder {
   kind: PushReminderKind
   projectId: string
   stageId: string
@@ -35,7 +48,7 @@ export interface PushNotificationPayload {
   body: string
   tag: string
   reminderKey: string
-  data: PushTaskTarget
+  data: PushReminder['target']
 }
 
 export type PushPermission = NotificationPermission | 'unsupported'
@@ -381,23 +394,14 @@ export function parsePushTargetMessage(value: unknown): PushTaskTarget | null {
   return { projectId: record.projectId, stageId: record.stageId, taskId: record.taskId }
 }
 
-function addDays(value: string, days: number): string | null {
-  const day = dateToDayNumber(value)
-  if (day === null) return null
-  const date = new Date((day + days) * 86400000)
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
-}
-
 export interface CollectPushReminderOptions {
   ownerKey?: string
   importantWindowDays?: number
+  pagesOnly?: boolean
+  localTime?: string
+  fallbackTime?: string
 }
 
-/**
- * Build the daily push candidates from the current project document.
- * Due/overdue tasks are always included; high-priority tasks without a date
- * or due within the short important window are included once per day.
- */
 export function collectPushReminders(
   projects: Project[],
   today: string,
@@ -405,21 +409,27 @@ export function collectPushReminders(
 ): PushReminder[] {
   const todayNumber = dateToDayNumber(today)
   if (todayNumber === null) return []
-  const importantLimit = addDays(today, Math.max(0, options.importantWindowDays ?? 3))
-  if (!importantLimit) return []
+  const meta = getPlanMeta(projects)
+  const settings = meta.reminderSettings
+  const ready = (time: string) => !options.localTime || options.localTime >= scheduledTime(time)
+  const tasksReady = !options.pagesOnly && ready(settings?.taskReminderTime ?? options.fallbackTime ?? '09:00')
+  let total = 0, late = 0, high = 0
   const ownerKey = options.ownerKey ?? 'local'
-  const reminders: PushReminder[] = []
+  const reminders: TaskReminder[] = []
   for (const project of projects) {
+    if (!tasksReady && !settings?.dailyPlanEnabled) break
     if (project.isSystem || project.isTemplate || project.status === 'archived') continue
     for (const stage of project.stages) {
       for (const task of stage.tasks) {
-        if (task.status === 'done') continue
-        const dueDate = task.dueDate ? task.dueDate.slice(0, 10) : ''
-        const dueDay = dueDate ? dateToDayNumber(dueDate) : null
-        let kind: PushReminderKind | null = null
-        if (dueDay !== null && dueDay < todayNumber) kind = 'overdue'
-        else if (dueDay !== null && dueDay === todayNumber) kind = 'due-today'
-        else if (task.priority === 'high' && (!dueDate || (dueDay !== null && dueDate <= importantLimit))) kind = 'important'
+        if (task.status === 'done' || task.reminderEnabled === false) continue
+        const dueDate = task.dueDate?.slice(0, 10) || ''
+        if (dueDate && dueDate <= today) {
+          total++
+          if (dueDate < today) late++
+          if (task.priority === 'high') high++
+        }
+        if (!tasksReady) continue
+        const kind = taskReminderKind(task, today, settings, options.importantWindowDays ?? 3)
         if (!kind) continue
         reminders.push({
           kind,
@@ -437,13 +447,32 @@ export function collectPushReminders(
       }
     }
   }
-  const rank: Record<PushReminderKind, number> = { overdue: 0, 'due-today': 1, important: 2 }
-  return reminders.sort((a, b) => rank[a.kind] - rank[b.kind] || a.dueDate.localeCompare(b.dueDate))
+  const rank: Record<PushReminderKind, number> = { overdue: 0, 'due-today': 1, important: 2, 'due-soon': 3 }
+  const pages: PageReminder[] = []
+  if (settings?.dailyPlanEnabled && total && ready(settings.dailyPlanTime)) {
+    pages.push({ kind: 'daily-plan', taskId: 'daily-plan', target: { page: 'today' },
+      dedupeKey: `${ownerKey}:daily-plan:${today}`,
+      body: `今天有 ${total} 项待完成，其中 ${late} 项已逾期，${high} 项为高优先级。` })
+  }
+  const checked = new Set(meta.checkinRecords.filter(record => record.date === today).map(record => record.taskId))
+  for (const task of meta.checkinTasks) {
+    if (!task.reminderEnabled || checked.has(task.id) || !isCheckinActive(task, today) || !ready(task.reminderTime ?? '09:00')) continue
+    pages.push({ kind: 'checkin', taskId: task.id, target: { page: 'checkin' },
+      dedupeKey: `${ownerKey}:checkin:${task.id}:${today}`, body: `今天还没打卡：${task.title}` })
+  }
+  return [...pages, ...reminders.sort((a, b) => rank[a.kind] - rank[b.kind] || a.dueDate.localeCompare(b.dueDate))]
 }
 
 export function buildPushMessage(reminder: PushReminder): PushNotificationPayload {
+  if ('body' in reminder) return {
+    type: 'task-reminder', title: reminder.kind === 'checkin' ? '打卡提醒' : '今日计划',
+    body: reminder.body, tag: `planflow-${reminder.kind}-${reminder.taskId}`,
+    reminderKey: reminder.dedupeKey, data: reminder.target,
+  }
   const due = reminder.dueDate ? `截止 ${reminder.dueDate}` : '无截止日期'
-  const body = reminder.kind === 'overdue'
+  const body = reminder.kind === 'due-soon'
+    ? `即将到期：${reminder.taskTitle} · ${reminder.projectTitle}（${due}）`
+    : reminder.kind === 'overdue'
     ? `已逾期：${reminder.taskTitle} · ${reminder.projectTitle}（${due}）`
     : reminder.kind === 'due-today'
       ? `今天到期：${reminder.taskTitle} · ${reminder.projectTitle}`

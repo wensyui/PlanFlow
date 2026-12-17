@@ -141,13 +141,14 @@ export async function dispatchPush(deps: DispatchDependencies): Promise<Dispatch
       continue
     }
     const local = localDateTimeForZone(now, subscription.timezone)
-    if (!local || local.hour < reminderHour) continue
+    if (!local) continue
     const rawProjects = await deps.store.getProjects(subscription.user_id)
     if (!rawProjects) continue
     const normalized = normalizeProjects(rawProjects)
     const reminders = collectPushReminders(normalized.projects, local.date, {
       ownerKey: subscription.user_id,
-      importantWindowDays: 3,
+      localTime: `${String(local.hour).padStart(2, '0')}:${String(local.minute).padStart(2, '0')}`,
+      fallbackTime: `${String(reminderHour).padStart(2, '0')}:00`,
     }).slice(0, MAX_REMINDERS_PER_SUBSCRIPTION)
     counts.candidates += reminders.length
     for (const reminder of reminders) {

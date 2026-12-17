@@ -3369,3 +3369,12 @@ button.task-check.checked,button.task-status-icon.box-done{background:#39956e;co
   .official-rates .rate-notice{padding:9px}
   .official-rates .rate-table{grid-template-columns:1.3fr 1fr 1fr 1fr;gap:6px 3px}
 }
+
+.reminder-preferences { display:grid; gap:12px; margin-top:18px; padding-top:16px; border-top:1px solid var(--line); font-size:14px }
+.reminder-preferences h3 { margin:0; font-size:15px }
+.reminder-preferences label, .reminder-time label { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+.reminder-preferences small, .reminder-time small { display:block; font-size:12px; line-height:1.6; color:var(--muted,#687086) }
+.reminder-time input[type=time] { width:130px; max-width:100%; padding:7px 10px; border:1px solid var(--line); border-radius:9px; background:var(--panel); color:inherit }
+.reminder-time small { margin-top:4px }
+.form-stack label.reminder-check, .reminder-preferences label.reminder-check { display:flex; flex-direction:row; align-items:center; justify-content:flex-start; gap:9px; cursor:pointer }
+label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; accent-color:var(--accent) }

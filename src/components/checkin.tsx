@@ -1,3 +1,5 @@
+import { ReminderTime } from './reminderSettings'
+import { scheduledTime } from '../lib/reminders'
 import { useEffect, useState } from 'react'
 import { useMobileBackLayer } from '../lib/mobileBackGuard'
 import { CalendarCheck, CalendarDays, Check, Clock3, History, MoreHorizontal, Pencil, Plus, Repeat, Trash2 } from 'lucide-react'
@@ -6,7 +8,7 @@ import { dateRangeError, fmt } from '../lib/plan'
 import { checkinRange, checkinValidityText, countDays, countRecords, isCheckinActive, recordsInRange } from '../lib/checkin'
 import { EmptyState, Modal } from './common'
 
-export interface CheckinForm { title: string; description: string; startDate: string; endDate: string }
+export interface CheckinForm { reminderEnabled?: boolean; reminderTime?: string; title: string; description: string; startDate: string; endDate: string }
 
 export function CheckinPage({tasks,records,today,onSave,onDeleteTask,onCheckIn,onDeleteRecord}:{tasks:CheckinTask[];records:CheckinRecord[];today:string;onSave:(form:CheckinForm,id?:string)=>void;onDeleteTask:(task:CheckinTask)=>void;onCheckIn:(task:CheckinTask)=>void;onDeleteRecord:(record:CheckinRecord)=>void}) {
   const [formOpen,setFormOpen] = useState(false)
@@ -33,7 +35,7 @@ export function CheckinPage({tasks,records,today,onSave,onDeleteTask,onCheckIn,o
           const activeNow = isCheckinActive(task, today)
           const todayCount = records.filter(record => record.taskId === task.id && record.date === today).length
           return <article className={`checkin-card ${activeNow ? '' : 'inactive'}`} key={task.id}>
-            <div className="checkin-card-title"><span className="checkin-card-icon"><Repeat size={17}/></span><h3 title={task.title}>{task.title}</h3>{task.copiedFrom&&<span className="copied-badge">冲突副本</span>}<div className="menu-wrap checkin-menu-wrap"><button type="button" className="icon-btn tiny checkin-menu-btn" aria-label={`${task.title} 的更多操作`} aria-expanded={menuTaskId===task.id} onClick={e=>{e.stopPropagation();setMenuTaskId(menuTaskId===task.id?null:task.id)}}><MoreHorizontal size={15}/></button>{menuTaskId===task.id&&<div className="mini-menu checkin-menu"><button type="button" onClick={()=>{setMenuTaskId(null);setDetailId(task.id)}}><CalendarCheck size={13}/> 记录详情</button><button type="button" onClick={()=>{setMenuTaskId(null);openEdit(task)}}><Pencil size={13}/> 编辑</button><button type="button" className="danger-option" onClick={()=>{setMenuTaskId(null);onDeleteTask(task)}}><Trash2 size={13}/> 删除</button></div>}</div></div>
+            <div className="checkin-card-title"><span className="checkin-card-icon"><Repeat size={17}/></span><h3 title={task.title}>{task.title}</h3>{task.reminderEnabled&&<small>提醒 {scheduledTime(task.reminderTime??'09:00')}</small>}{task.copiedFrom&&<span className="copied-badge">冲突副本</span>}<div className="menu-wrap checkin-menu-wrap"><button type="button" className="icon-btn tiny checkin-menu-btn" aria-label={`${task.title} 的更多操作`} aria-expanded={menuTaskId===task.id} onClick={e=>{e.stopPropagation();setMenuTaskId(menuTaskId===task.id?null:task.id)}}><MoreHorizontal size={15}/></button>{menuTaskId===task.id&&<div className="mini-menu checkin-menu"><button type="button" onClick={()=>{setMenuTaskId(null);setDetailId(task.id)}}><CalendarCheck size={13}/> 记录详情</button><button type="button" onClick={()=>{setMenuTaskId(null);openEdit(task)}}><Pencil size={13}/> 编辑</button><button type="button" className="danger-option" onClick={()=>{setMenuTaskId(null);onDeleteTask(task)}}><Trash2 size={13}/> 删除</button></div>}</div></div>
             <div className="checkin-count"><b className="checkin-count-number" aria-label={`今日已打卡 ${todayCount} 次`}>{todayCount}</b><span>{activeNow ? '今日打卡' : '今日不在有效期'}</span></div>
             <div className="checkin-card-actions"><button type="button" className="primary-btn" disabled={!activeNow} onClick={()=>onCheckIn(task)} title={activeNow ? '记录一次今天的打卡' : '今天不在有效日期范围'}><Check size={15}/> {activeNow ? '打卡 +1' : '今日不可打卡'}</button></div>
           </article>
@@ -86,8 +88,11 @@ function CheckinHistoryModal({tasks,records,today,onClose,onDeleteRecord}:{tasks
 }
 
 function CheckinTaskModal({task,onClose,onSubmit}:{task:CheckinTask|null;onClose:()=>void;onSubmit:(form:CheckinForm)=>void}) {
-  const [form,setForm] = useState<CheckinForm>({title:task?.title||'',description:task?.description||'',startDate:task?.startDate||'',endDate:task?.endDate||''})
+  const [form,setForm] = useState<CheckinForm>({reminderEnabled:task?.reminderEnabled??false,reminderTime:task?.reminderTime??'09:00',title:task?.title||'',description:task?.description||'',startDate:task?.startDate||'',endDate:task?.endDate||''})
   const [error,setError] = useState('')
   const submit=(event:React.FormEvent)=>{event.preventDefault();if(!form.title.trim()){setError('请填写任务名称');return}const message=dateRangeError(form.startDate,form.endDate);if(message){setError(message);return}setError('');onSubmit({...form,title:form.title.trim(),description:form.description.trim()})}
-  return <Modal title={task?'编辑常驻任务':'新建常驻任务'} onClose={onClose}><form className="form-stack checkin-form" noValidate onSubmit={submit}>{error&&<div className="form-error" role="alert">{error}</div>}<label>任务名称<input value={form.title} onChange={e=>setForm({...form,title:e.target.value})} placeholder="例如：每天阅读 30 分钟" required/></label><label>说明<textarea rows={2} value={form.description} onChange={e=>setForm({...form,description:e.target.value})} placeholder="为什么坚持这项习惯？"/></label><div className="form-two"><label>开始日期（可选）<input type="date" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})}/></label><label>结束日期（可选）<input type="date" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})}/></label></div><p className="form-hint">开始和结束日期都不填表示长期有效；只填一端表示从该日期起或到该日期止。结束日期不能早于开始日期。</p><div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>取消</button><button type="submit" className="primary-btn"><Check size={15}/> {task?'保存修改':'创建任务'}</button></div></form></Modal>
+  return <Modal title={task?'编辑常驻任务':'新建常驻任务'} onClose={onClose}><form className="form-stack checkin-form" noValidate onSubmit={submit}>{error&&<div className="form-error" role="alert">{error}</div>}<label>任务名称<input value={form.title} onChange={e=>setForm({...form,title:e.target.value})} placeholder="例如：每天阅读 30 分钟" required/></label><label>说明<textarea rows={2} value={form.description} onChange={e=>setForm({...form,description:e.target.value})} placeholder="为什么坚持这项习惯？"/></label><div className="form-two"><label>开始日期（可选）<input type="date" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})}/></label><label>结束日期（可选）<input type="date" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})}/></label></div><p className="form-hint">开始和结束日期都不填表示长期有效；只填一端表示从该日期起或到该日期止。结束日期不能早于开始日期。</p>
+    <label className="reminder-check"><input type="checkbox" checked={form.reminderEnabled} onChange={e=>setForm({...form,reminderEnabled:e.target.checked})}/>每日提醒</label>
+    {form.reminderEnabled && <ReminderTime label="打卡提醒时间" value={form.reminderTime??'09:00'} onChange={reminderTime=>setForm({...form,reminderTime})}/>}
+    <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>取消</button><button type="submit" className="primary-btn"><Check size={15}/> {task?'保存修改':'创建任务'}</button></div></form></Modal>
 }

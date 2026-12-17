@@ -1,3 +1,4 @@
+import { normalizeReminders, validTime } from './lib/reminders'
 import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinSummary, CheckinTask, FocusSession, HourlySummary, OverdueMark, PlanMeta, PomodoroSettings, Priority, Project, QuadrantLevel, Stage, Status, Subtask, Task, TimeEntry, Review, Tombstone } from './types'
 import { isDateString, isDateTimeLocal, localDateString } from './date'
 import { normalizePomodoroSettings as normalizePomodoroSettingsValue } from './lib/pomodoro'
@@ -39,7 +40,7 @@ interface Ctx {
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const PROJECT_KEYS = new Set(['id', 'title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate', 'stages', 'isDemo', 'pinned', 'notes', 'isTemplate', 'isSystem', 'planflowMeta'])
 const STAGE_KEYS = new Set(['id', 'title', 'description', 'startDate', 'endDate', 'tasks'])
-const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'manualActualHours', 'focusSeconds', 'tags', 'completedAt', 'importance', 'urgency', 'plannedStart', 'plannedEnd', 'plannedSlots', 'checkinId'])
+const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'manualActualHours', 'focusSeconds', 'tags', 'completedAt', 'importance', 'urgency', 'plannedStart', 'plannedEnd', 'plannedSlots', 'checkinId', 'reminderEnabled'])
 const SUBTASK_KEYS = new Set(['id', 'title', 'done', 'description', 'children'])
 const NOTE_KEYS = new Set(['id', 'date', 'content', 'updatedAt'])
 const RESOURCE_KEYS = new Set(['id', 'title', 'url'])
@@ -252,6 +253,8 @@ function normalizeCheckinTask(raw: unknown, index: number, ctx: Ctx): CheckinTas
   const endDate = asOptionalDate(raw.endDate, ctx, label, 'endDate')
   if (startDate && endDate && endDate < startDate) repair(ctx, `${label} 的结束日期早于开始日期，已保留原值等待修正`)
   return {
+    ...(typeof raw.reminderEnabled === 'boolean' ? { reminderEnabled: raw.reminderEnabled } : {}),
+    ...(validTime(raw.reminderTime) ? { reminderTime: raw.reminderTime } : {}),
     id: uniqueId(raw.id, `auto-checkin-${index}`, ctx, label),
     title: asString(raw.title, `常驻任务 ${index + 1}`, ctx, label, 'title'),
     description: asString(raw.description, '', ctx, label, 'description'),
@@ -443,6 +446,7 @@ function normalizePlanMeta(raw: unknown, ctx: Ctx): PlanMeta | null {
     focusSessions,
     activeTimer: normalizeActiveTimer(raw.activeTimer),
     activePomodoro: normalizeActivePomodoro(raw.activePomodoro),
+    ...(isPlainObject(raw.reminderSettings) ? { reminderSettings: normalizeReminders(raw.reminderSettings) } : {}),
     pomodoroSettings: normalizePomodoroSettings(raw.pomodoroSettings),
     checkinTasks,
     checkinRecords,
@@ -652,6 +656,7 @@ function normalizeTask(raw: Obj, index: number, stageIndex: number, ctx: Ctx, la
           ...(raw.plannedStart !== undefined ? { plannedStart: asDateTime(raw.plannedStart, ctx, label, 'plannedStart') } : {}),
           ...(raw.plannedEnd !== undefined ? { plannedEnd: asDateTime(raw.plannedEnd, ctx, label, 'plannedEnd') } : {}),
         }),
+    ...(typeof raw.reminderEnabled === 'boolean' ? { reminderEnabled: raw.reminderEnabled } : {}),
     ...(checkinId ? { checkinId } : {}),
   } as Task
 }

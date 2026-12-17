@@ -1,3 +1,4 @@
+import { mergeReminders } from './lib/reminders'
 import type { ActivePomodoro, PlanMeta, PomodoroSettings, Project, TimeEntry, Tombstone } from './types'
 import { PLAN_META_PROJECT_ID } from './types'
 import { valuesEqual } from './stableJson'
@@ -179,6 +180,7 @@ function mergeMetaValue(base: PlanMeta | undefined, local: PlanMeta | undefined,
     activeTimer: timerResolution.activeTimer,
     activePomodoro: pickActive<ActivePomodoro>(baseMeta.activePomodoro, localMeta.activePomodoro, remoteMeta.activePomodoro),
     pomodoroSettings: settings,
+    reminderSettings: mergeReminders(baseMeta.reminderSettings, localMeta.reminderSettings, remoteMeta.reminderSettings),
     // Deletion wins for the task, but a concurrent remote check-in is preserved under a
     // visible "sync kept" copy instead of being silently discarded.
     checkinTasks: mergedCheckinTasks.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),

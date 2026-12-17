@@ -33,12 +33,14 @@ self.addEventListener('message', event => {
 
 function pushTargetFromData(data) {
   if (!data || typeof data !== 'object') return null
+  if (data.page === 'today' || data.page === 'checkin') return { page: data.page }
   if (typeof data.projectId !== 'string' || typeof data.stageId !== 'string' || typeof data.taskId !== 'string') return null
   return { projectId: data.projectId, stageId: data.stageId, taskId: data.taskId }
 }
 
 function pushTargetUrl(target) {
   const url = new URL('/?push=1', self.location.origin)
+  if (target?.page) return new URL('/#' + target.page, self.location.origin).toString()
   if (target) {
     url.searchParams.set('pushProject', target.projectId)
     url.searchParams.set('pushStage', target.stageId)
@@ -77,7 +79,8 @@ self.addEventListener('notificationclick', event => {
     for (const client of clients) {
       if (new URL(client.url).origin !== self.location.origin) continue
       await client.focus()
-      if (target) client.postMessage({ type: 'PLANFLOW_OPEN_TASK', ...target })
+      if (target?.page) client.postMessage({ type: 'PLANFLOW_OPEN_PAGE', page: target.page })
+      else if (target) client.postMessage({ type: 'PLANFLOW_OPEN_TASK', ...target })
       return
     }
     if (self.clients.openWindow) await self.clients.openWindow(url)

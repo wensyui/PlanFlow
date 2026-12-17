@@ -5,6 +5,7 @@ export type QuadrantLevel = 'high' | 'low'
 export interface Subtask { id: string; title: string; done: boolean; description?: string; children?: Subtask[] }
 export interface PlannedSlot { start: string; end: string }
 export interface Task {
+  reminderEnabled?: boolean
   id: string; title: string; description: string; status: Status; priority: Priority;
   startDate: string; dueDate: string; estimatedHours: number; completionCriteria: string;
   steps: string[]; cautions: string[]; subtasks: Subtask[]; notes: { id: string; date: string; content: string; updatedAt?: string }[];
@@ -123,6 +124,8 @@ export interface CheckinSummary {
 }
 
 export interface CheckinTask {
+  reminderEnabled?: boolean
+  reminderTime?: string
   id: string; title: string; description: string; startDate: string; endDate: string;
   createdAt: string; updatedAt?: string; copiedFrom?: string
 }
@@ -132,7 +135,16 @@ export interface CheckinRecord {
   timezoneOffsetMinutes?: number; timeZone?: string
 }
 
+export interface ReminderSettings {
+  dailyPlanEnabled: boolean
+  dailyPlanTime: string
+  taskAdvanceDays: 0 | 1 | 3 | 7
+  taskReminderTime: string
+  overdueEnabled: boolean
+}
+
 export interface PlanMeta {
+  reminderSettings?: ReminderSettings
   schemaVersion: 1
   reviews: Review[]
   timeEntries: TimeEntry[]

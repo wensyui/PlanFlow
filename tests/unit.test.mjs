@@ -138,6 +138,17 @@ try {
     plannedHours: 0, timerHours: 0, focusHours: 0, actualHours: 0, ...overrides,
   })
 
+  const task = (id, overrides = {}) => ({
+    id, title: id, description: '', status: 'todo', priority: 'medium',
+    startDate: '', dueDate: '', estimatedHours: 1, completionCriteria: '',
+    steps: [], cautions: [], subtasks: [], notes: [], resources: [], ...overrides,
+  })
+  const project = (id, tasks, overrides = {}) => ({
+    id, title: id, description: '', category: '', color: '#6d75df', priority: 'medium',
+    status: 'active', startDate: '', endDate: '', stages: [{ id: `${id}-s`, title: '阶段', description: '', startDate: '', endDate: '', tasks }],
+    ...overrides,
+  })
+
   const tests = [
     ['valid demo data round-trips without changes', () => {
       const result = normalizeProjects(demo())
@@ -1832,16 +1843,6 @@ try {
       assert.equal(parsePushTargetMessage({ type: 'PLANFLOW_OPEN_TASK', projectId: 'p' }), null)
     }],
     ['web push reminder selection and notification payload are deterministic', () => {
-      const task = (id, overrides = {}) => ({
-        id, title: id, description: '', status: 'todo', priority: 'medium',
-        startDate: '', dueDate: '', estimatedHours: 1, completionCriteria: '',
-        steps: [], cautions: [], subtasks: [], notes: [], resources: [], ...overrides,
-      })
-      const project = (id, tasks, overrides = {}) => ({
-        id, title: id, description: '', category: '', color: '#6d75df', priority: 'medium',
-        status: 'active', startDate: '', endDate: '', stages: [{ id: `${id}-s`, title: '阶段', description: '', startDate: '', endDate: '', tasks }],
-        ...overrides,
-      })
       const projects = [
         project('main', [
           task('overdue', { dueDate: '2026-12-05' }),
@@ -1865,6 +1866,28 @@ try {
       assert.match(payload.body, /已逾期/)
       assert.equal(payload.tag, 'planflow-task-overdue')
       assert.deepEqual(payload.data, { projectId: 'main', stageId: 'main-s', taskId: 'overdue' })
+    }],
+    ['personal reminders use exact calendar offsets across years and keep the due date', () => {
+      const { scheduledTime, defaultReminders, mergeReminders } = require(path.join(outDir, 'lib', 'reminders.js'))
+      assert.equal(scheduledTime('00:09'), '00:00')
+      assert.equal(scheduledTime('08:30'), '08:30')
+      assert.equal(scheduledTime('23:59'), '23:50')
+      const merged = mergeReminders(undefined, { ...defaultReminders, dailyPlanEnabled: true }, { ...defaultReminders, taskAdvanceDays: 7 })
+      assert.equal(merged.dailyPlanEnabled, true)
+      assert.equal(merged.taskAdvanceDays, 7)
+      for (const [days, date] of [[0,'2027-01-01'],[1,'2026-12-31'],[3,'2026-12-29'],[7,'2026-12-25']]) {
+        const meta = { ...defaultPlanMeta(), reminderSettings: { ...defaultReminders, taskAdvanceDays: days, dailyPlanEnabled: true } }
+        const projects = upsertPlanMeta([project('main', [
+          task('active', { dueDate: '2027-01-01', priority: 'high' }),
+          task('muted', { dueDate: '2027-01-01', reminderEnabled: false }),
+        ])], meta)
+        assert.equal(collectPushReminders(projects, '2026-12-30').length, 0)
+        if (days) assert.deepEqual(collectPushReminders(projects, date).map(item => item.kind), ['due-soon'])
+        const due = collectPushReminders(projects, '2027-01-01')
+        assert.deepEqual(due.map(item => item.kind), ['daily-plan','due-today'])
+        assert.deepEqual(buildPushMessage(due[0]).data, { page: 'today' })
+        assert.match(due[0].body, /1 项待完成/)
+      }
     }],
     ['web push API uses auth headers and reports invalid subscriptions', async () => {
       const calls = []

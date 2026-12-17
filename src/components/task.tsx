@@ -47,6 +47,7 @@ export function TaskModal({task,tagOptions,dateBounds,manualActualHours: manualH
     <label>任务描述<textarea name="description" rows={2} defaultValue={task?.description} placeholder="这项任务需要完成什么？"/></label>
     <div className="form-two"><label>优先级<Select name="priority" defaultValue={task?.priority||'medium'}><option value="high">高</option><option value="medium">中</option><option value="low">低</option></Select></label><label>任务状态<Select name="status" defaultValue={task?.status||'todo'}><option value="todo">待开始</option><option value="doing">进行中</option><option value="paused">已暂停</option><option value="done">已完成</option></Select></label></div>
     <div className="form-two"><label>开始日期<input name="startDate" type="date" defaultValue={task?.startDate}/></label><label>截止日期<input name="dueDate" type="date" defaultValue={task?.dueDate}/></label></div>
+    <label className="reminder-check"><input name="reminderEnabled" type="checkbox" defaultChecked={task?.reminderEnabled!==false}/>任务提醒（按全局设置）</label>
     <div className="form-two"><label>预计耗时（小时）<input name="hours" type="number" min="0" step="0.5" defaultValue={task?.estimatedHours||2}/></label><label>手工实际耗时（小时）<input name="manualActualHours" type="number" min="0" step="0.25" defaultValue={manualHours}/></label></div>
     <p className="form-hint">手工实际耗时是未计时的补录时间，计时记录会额外累计。任务排期统一在「每日计划」中编辑。</p>
     {allowCheckin&&<div className="form-field checkin-link-field">
@@ -158,7 +159,7 @@ export function TaskDrawer({project,stage,task,onClose,onToggleSubtask,onStatus,
           <span className={`status-pill ${task.status}`}>{statusLabel[task.status]}</span>
           <span className={`priority-label ${task.priority}`}><Flag size={12}/>{priorityLabel[task.priority]}</span>
           {task.startDate&&<span className="tag-muted"><CalendarDays size={13}/>{fmt(task.startDate)} 开始</span>}
-          {task.dueDate&&<span className="tag-muted"><CalendarDays size={13}/>{fmt(task.dueDate)} 截止</span>}{scheduleSlots.length>0&&<span className="tag-muted"><Clock size={13}/>{scheduleSlots.length>1?`计划 ${scheduleSlots.length} 段 · 首段 ${scheduleSlots[0].start.replace('T',' ')}`:`${scheduleSlots[0].start.replace('T',' ')} 开始计划`}</span>}
+          <span className="tag-muted">{task.reminderEnabled===false?'提醒已关闭':'按设置提醒'}</span>{task.dueDate&&<span className="tag-muted"><CalendarDays size={13}/>{fmt(task.dueDate)} 截止</span>}{scheduleSlots.length>0&&<span className="tag-muted"><Clock size={13}/>{scheduleSlots.length>1?`计划 ${scheduleSlots.length} 段 · 首段 ${scheduleSlots[0].start.replace('T',' ')}`:`${scheduleSlots[0].start.replace('T',' ')} 开始计划`}</span>}
           {task.estimatedHours>0&&<span className="tag-muted"><Clock size={13}/>预计 {formatHours(task.estimatedHours)}h · 实际 {formatHours(task.actualHours??0)}h（手工 {formatHours(taskManual)}h + 计时 {formatHours(taskTimed)}h{(task.focusSeconds??0)>0?` + 专注 ${formatHours((task.focusSeconds??0)/3600)}h`:''}）</span>}
           {task.tags?.map(tag=><span className="task-tag" key={tag}><Tag size={11}/>{tag}</span>)}
         </div>
