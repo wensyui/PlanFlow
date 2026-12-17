@@ -62,6 +62,9 @@ export async function handleChat(
   const deps = dependencies
     ? { ...dependencies, chatEnabled, writeEnabled }
     : createAiChatDependencies(env, serverChatRequestId(request))
+  if (request.headers.get('X-PlanFlow-Mode') === 'agent-read') {
+    return json(await runAiChat(auth.userId, { ...body, feature: 'query', context: undefined }, { ...deps, agentRead: true, nativeTools: request.headers.get('X-PlanFlow-Tools') === 'native' }))
+  }
   return json(await runAiChat(auth.userId, body, deps))
 }
 

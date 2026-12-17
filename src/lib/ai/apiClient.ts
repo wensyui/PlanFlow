@@ -54,6 +54,9 @@ export async function aiRequestJson<T>(
   headers.set('Accept', 'application/json')
   if (init.body !== undefined) headers.set('Content-Type', 'application/json')
   headers.set('Authorization', `Bearer ${accessToken}`)
+  const cancel = () => controller.abort()
+  if (init.signal?.aborted) cancel()
+  init.signal?.addEventListener('abort', cancel)
   let response: Response
   try {
     response = await (options.fetcher ?? fetch)(apiUrl(options.apiBase, path), {
@@ -66,6 +69,7 @@ export async function aiRequestJson<T>(
     if (controller.signal.aborted) throw new AiApiError('AI 请求超时', 0, 'timeout')
     throw new AiApiError(error instanceof Error ? error.message : '网络请求失败', 0, 'network_error')
   } finally {
+    init.signal?.removeEventListener('abort', cancel)
     clearTimeout(timer)
   }
   if (!response.ok) throw await readError(response)

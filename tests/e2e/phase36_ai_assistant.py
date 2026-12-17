@@ -74,6 +74,21 @@ def json_route(route, payload, status=200):
 def install_ai_routes(context, state):
     def handle(route, request):
         path = urlsplit(request.url).path
+        if path == "/api/ai/chat" and request.headers.get("x-planflow-mode") == "agent-read":
+            decisions = [
+                {"type": "plan", "steps": ["project_load"]},
+                {"type": "tools", "calls": [{"name": "project_load", "args": {}}]},
+                {"type": "ask", "text": "每天有几小时？"},
+                {"type": "finish", "text": "已分析项目工作量"},
+            ]
+            index = state.get("agent_steps", 0)
+            state["agent_steps"] = index + 1
+            if index == 3:
+                payload = "".join(m["content"] for m in request.post_data_json["messages"])
+                assert "unfinished" in payload and "两小时" in payload
+            json_route(route, {"reply": json.dumps(decisions[index]), "costCny": 0.01,
+                               "usage": {"totalTokens": 10}, "usageRecorded": True})
+            return
         if path == "/api/ai/configs" and request.method == "GET":
             state["config_gets"] = state.get("config_gets", 0) + 1
             json_route(route, {"configs": [config_payload()]})
@@ -207,6 +222,7 @@ def install_ai_routes(context, state):
             return
         json_route(route, {"error": "未知 AI 路由", "code": "not_found"}, 404)
 
+    context.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
     context.route(AI_PATTERN, handle)
 
 
@@ -302,6 +318,17 @@ def run_desktop(browser, url, state):
         page.wait_for_selector("text=服务端已启用", timeout=10000)
         page.wait_for_selector("text=历史回答", timeout=15000)
         print(f"PASS assistant first data load completed in {round((time.monotonic() - data_load_started) * 1000)}ms")
+        page.locator(".agent-entry").click()
+        page.get_by_label("Agent 输入框").fill("分析项目工作量")
+        page.get_by_role("button", name="分析", exact=True).click()
+        page.get_by_text("每天有几小时？", exact=True).wait_for(timeout=8000)
+        page.get_by_label("Agent 输入框").fill("两小时")
+        page.get_by_role("button", name="继续", exact=True).click()
+        page.get_by_text("已分析项目工作量", exact=True).wait_for(timeout=8000)
+        assert "40 tokens" in page.locator(".agent-thread").inner_text()
+        page.get_by_role("button", name="返回对话", exact=True).click()
+        page.wait_for_selector("text=历史回答")
+        print("PASS read-only agent plan, query, resume and return")
         assert not page.locator(".ai-assistant-back").is_visible()
         # P1-4.1: desktop has no three-dot tool menu; model config and new chat share one row.
         assert not page.locator(".ai-assistant-tools-toggle").is_visible()
@@ -361,7 +388,7 @@ def run_desktop(browser, url, state):
         tomorrow_blocks = (tomorrow_request.get("context") or {}).get("commands", [])
         tomorrow_tasks = next(block for block in tomorrow_blocks if block.get("source") == "query_tasks")
         assert [task.get("taskId") for task in tomorrow_tasks["data"]["items"]] == ["lab-p1-t1"], tomorrow_tasks
-        assert tomorrow_tasks["data"]["items"][0]["dueDate"] == "2026-12-11", tomorrow_tasks
+        assert tomorrow_tasks["data"]["items"][0]["dueDate"] == state["tomorrow"], tomorrow_tasks
         overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
         assert overflow <= 1, f"desktop horizontal overflow: {overflow}"
         page_overflow = page.evaluate("() => document.documentElement.scrollHeight - window.innerHeight")
@@ -416,7 +443,7 @@ def run_desktop(browser, url, state):
         page.locator(".ai-op-preview").last.get_by_role("button", name="取消").click()
         page.wait_for_selector("text=已取消，不会写入任何数据。", timeout=8000)
         wait_operation_state(state, "cancelled")
-        assert task_due_date(TASK_TITLE)(STATE["data"].get("ai-user") or []) == "2026-12-11"
+        assert task_due_date(TASK_TITLE)(STATE["data"].get("ai-user") or []) == state["tomorrow"]
 
         state["operation"] = {
             "type": "task.update", "target": {"taskTitle": TASK_TITLE},
@@ -675,7 +702,9 @@ def main():
     try:
         reset_state()
         fixture = valid_project("lab-p1", "测试项目", TASK_TITLE)
-        fixture["stages"][0]["tasks"][0]["dueDate"] = "2026-12-11"
+        from datetime import date, timedelta
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        fixture["stages"][0]["tasks"][0]["dueDate"] = tomorrow
         STATE["data"]["ai-user"] = [fixture]
         proc = start_vite(port, {
             "VITE_SUPABASE_URL": f"http://127.0.0.1:{mock_port}",
@@ -685,6 +714,7 @@ def main():
         })
         url = f"http://localhost:{port}"
         state = {
+            "tomorrow": tomorrow,
             "chat_requests": [],
             "messages": [
                 {

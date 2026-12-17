@@ -1,3 +1,4 @@
+import { AgentPanel } from './agentPanel'
 import { assistantDrafts } from '../../../lib/ai/aiPageCache'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import {
@@ -391,6 +392,7 @@ export function AiAssistantPage({
   const [sendError, setSendError] = useState('')
   const [lastQuestion, setLastQuestion] = useState('')
   const [nearBottom, setNearBottom] = useState(true)
+  const [agentMode, setAgentMode] = useState(false)
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
   const [clearLoading, setClearLoading] = useState(false)
   const [viewportHeight, setViewportHeight] = useState<number | null>(null)
@@ -707,7 +709,7 @@ export function AiAssistantPage({
     if (!cloudSession || !userId) { onLogin(); return }
     if (!configId) { setSendError('请先选择 AI 服务。'); return }
     if (serverChatEnabled === false) {
-      setSendError('服务端未启用 AI 聊天。Preview 需设置 AI_CHAT_ENABLED=true。')
+      setSendError('当前环境未启用 AI 聊天，请检查服务端配置。')
       return
     }
     if (question.length > MAX_QUESTION_CHARS) {
@@ -875,7 +877,7 @@ export function AiAssistantPage({
             {configsLoading || modelsLoading ? <Loader2 size={12} className="ai-spinner"/> : null}
             {serverChatEnabled === true ? '服务端已启用' : serverChatEnabled === false ? '服务端未启用' : '服务端状态未知'}
           </span>
-          <button type="button" className="secondary-btn small" onClick={() => setConfirmClearOpen(true)} disabled={messages.length === 0 && !sending && !conversationError}>
+          <button type="button" className="secondary-btn small" onClick={() => setConfirmClearOpen(true)} disabled={agentMode || (messages.length === 0 && !sending && !conversationError)}>
             <Plus size={14}/> 新建会话
           </button>
         </div>
@@ -887,12 +889,14 @@ export function AiAssistantPage({
       <button type="button" className="text-btn" onClick={onOpenAiSettings}><AiManagementMark size={13}/> 去 AI 管理</button>
     </div>}
     {serverChatEnabled === false && <div className="ai-list-error" role="alert">
-      <AlertTriangle size={14}/><span>服务端未启用 AI 聊天；Preview 需设置 AI_CHAT_ENABLED=true，生产必须保持关闭。</span>
+      <AlertTriangle size={14}/><span>当前环境未启用 AI 聊天，请检查服务端配置。</span>
     </div>}
     {conversationError && <div className="ai-list-error" role="alert">
       <AlertTriangle size={14}/><span>会话历史读取失败：{conversationError}</span>
     </div>}
 
+    {agentMode ? <AgentPanel key={JSON.stringify([userId, configId, model])} projects={projects} today={today}
+      userId={userId} configId={configId} model={model} token={getAccessToken} close={() => setAgentMode(false)}/> : <>
     <section className="ai-assistant-thread" ref={threadRef} onScroll={handleThreadScroll} aria-live="polite">
       {conversationLoading
         ? <div className="ai-assistant-loading"><Loader2 size={16} className="ai-spinner"/> 正在读取会话…</div>
@@ -950,6 +954,7 @@ export function AiAssistantPage({
 
     <div className="ai-assistant-composer-wrap">
       {sendError && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{sendError}</span></div>}
+      <button type="button" className="text-btn agent-entry" disabled={sending || !configId || serverChatEnabled === false} onClick={() => setAgentMode(true)}>Agent · 只读分析</button>
       <form className="ai-assistant-composer" onSubmit={submit}>
         <div className="ai-assistant-composer-row">
           <textarea
@@ -981,6 +986,7 @@ export function AiAssistantPage({
       <p className="ai-assistant-hint">对话会保存到当前账号；任务操作只生成候选，确认后仍走现有校验和 updateProjects。新建会话不会回滚已执行的操作。</p>
     </div>
 
+    </>}
     {confirmClearOpen && <Modal title="新建会话" onClose={() => { if (!clearLoading) setConfirmClearOpen(false) }}>
       <div className="ai-assistant-confirm">
         <p>将清除当前会话的 <b>{messages.length}</b> 条消息，并开始一个新会话。</p>

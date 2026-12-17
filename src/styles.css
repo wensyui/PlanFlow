@@ -3381,3 +3381,10 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 
 .reminder-preview { display:grid; gap:6px; padding:12px; border:1px solid var(--line); border-radius:12px; overflow-wrap:anywhere; font-size:13px }
 .reminder-preview small { color:var(--muted,#687086); line-height:1.6; font-size:12px }
+
+.agent-entry { justify-self: start; }
+.agent-thread p, .agent-thread small { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; margin: 4px 0; }
+.agent-thread small { color: var(--muted); }
+.agent-options { display: flex; flex-wrap: wrap; gap: 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; padding: 12px; font-size: 13px; }
+.agent-options input, .agent-options select { width: 100px; font: inherit; padding: 5px; }
+.agent-options small { flex-basis: 100%; }

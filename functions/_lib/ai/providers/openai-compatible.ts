@@ -369,6 +369,7 @@ export const openAiCompatibleProvider: AIProvider = {
       temperature: request.temperature,
       max_tokens: request.maxOutputTokens,
     }
+    if (request.tools?.length) body.tools = request.tools
     if (request.responseFormat === 'json') body.response_format = { type: 'json_object' }
     const data = await requestJson(
       `${base}/chat/completions`,
@@ -392,7 +393,18 @@ export const openAiCompatibleProvider: AIProvider = {
     const choices = Array.isArray(record.choices) ? record.choices : []
     const first = choices[0] && typeof choices[0] === 'object' ? choices[0] as Record<string, unknown> : null
     const message = first?.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : null
-    const text = parseContent(message?.content)
+    let text = parseContent(message?.content)
+    if (request.tools?.length && Array.isArray(message?.tool_calls) && message.tool_calls.length) {
+      // Malformed calls still carry billable usage. Let the runtime request a correction.
+      try {
+        const calls = message.tool_calls.map(call => ({
+          name: call.function.name, args: JSON.parse(call.function.arguments),
+        }))
+        text = JSON.stringify({ type: 'tools', calls })
+      } catch {
+        text = '{}'
+      }
+    }
     if (!text.trim()) throw new AIProviderError('invalid_response', 'AI 服务未返回文本内容')
     return {
       text,

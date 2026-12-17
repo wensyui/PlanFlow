@@ -8,6 +8,7 @@ export interface AIMessage {
 
 export interface AICompletionRequest {
   messages: AIMessage[]
+  tools?: readonly unknown[]
   responseFormat: 'text' | 'json'
   maxOutputTokens: number
   temperature: number

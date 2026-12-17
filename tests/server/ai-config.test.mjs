@@ -199,6 +199,16 @@ try {
       resolver: async () => ['93.184.216.34'],
       fetcher,
     }
+    const native = await openAiCompatibleProvider.complete({
+      messages: [{ role: 'user', content: 'test' }], responseFormat: 'text',
+      tools: [{ type: 'function', function: { name: 'query_tasks' } }], maxOutputTokens: 100, temperature: 0,
+    }, { ...connection, fetcher: async (_, init) => {
+      assert.equal(JSON.parse(init.body).tools[0].function.name, 'query_tasks')
+      return new Response(JSON.stringify({ choices: [{ message: { content: null, tool_calls: [
+        { type: 'function', function: { name: 'query_tasks', arguments: '{}' } },
+      ] } }] }))
+    } })
+    assert.deepEqual(JSON.parse(native.text), { type: 'tools', calls: [{ name: 'query_tasks', args: {} }] })
     const models = await openAiCompatibleProvider.listModels(connection)
     assert.deepEqual(models.map(model => model.id), ['model-a', 'model-b'])
     const result = await openAiCompatibleProvider.complete({

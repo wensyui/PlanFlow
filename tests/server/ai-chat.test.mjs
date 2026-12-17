@@ -314,6 +314,32 @@ try {
     assert.equal(store.events.length, 0)
   })
 
+  test('agent requests force query mode even with a mutation feature', async () => {
+    const store = new MockStore()
+    const owner = nextUserId()
+    store.addConfig(await makeConfig({ owner }))
+    authUsers.set(owner, owner)
+    const provider = new MockProvider()
+    const response = await callChat(
+      makeRequest(owner, { feature: 'mutate', messages: [{ role: 'user', content: 'test' }] },
+        { headers: { 'X-PlanFlow-Mode': 'agent-read', 'X-PlanFlow-Tools': 'native' } }),
+      makeDeps(store, provider, { writeEnabled: false }),
+    )
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.readOnly, true)
+    assert.equal(body.usageRecorded, true)
+    assert.match(provider.calls[0].request.messages[0].content, /query_projects/)
+    const tools = provider.calls[0].request.tools
+    assert.ok(tools.some(t => t.function.name === 'history_hours'))
+    assert.ok(!tools.some(t => t.function.name === 'query_action_targets'))
+    assert.ok('costCny' in body)
+    provider.error = new AIProviderError('upstream', 'unsupported', 422)
+    const rejected = await callChat(makeRequest(owner, { messages: [{ role: 'user', content: 'test' }] },
+      { headers: { 'X-PlanFlow-Mode': 'agent-read', 'X-PlanFlow-Tools': 'native' } }), makeDeps(store, provider))
+    assert.equal((await rejected.json()).code, 'agent_tools_rejected')
+  })
+
   test('mutate mode returns a server-validated proposal without executing it', async () => {
     const store = new MockStore()
     const owner = nextUserId()
