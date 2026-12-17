@@ -402,6 +402,11 @@ try {
     assert.equal(ownBody.current.present, true)
     assert.equal(ownBody.current.enabled, true)
     assert.equal(JSON.stringify(ownBody).includes(endpoint), false)
+    assert.equal(ownBody.current.grouped, undefined)
+    backend.subs.push({ ...backend.subs[0], id: 'later', endpoint: 'https://push.example/later', last_seen_at: '2099-01-01T00:00:00Z' })
+    const grouped = await handleStatus({ request: status('token-a'), env }, backend.fetch.bind(backend))
+    assert.equal((await grouped.json()).current.grouped, true)
+    backend.subs.pop()
 
     const otherUser = await handleStatus({ request: status('token-b'), env }, backend.fetch.bind(backend))
     assert.equal(otherUser.status, 200)
@@ -577,6 +582,12 @@ try {
     async getProjects(userId) { return this.projects.get(userId) || null }
     async getDelivery(subscriptionId, taskId, kind, localDate) { return this.deliveries.get(`${subscriptionId}:${taskId}:${kind}:${localDate}`) || null }
     async insertDelivery(row) { const key = `${row.subscription_id}:${row.task_id}:${row.kind}:${row.local_date}`; if (this.deliveries.has(key)) return null; const created = { ...row, id: `d-${this.deliveries.size + 1}`, status: 'pending', attempts: 0, last_attempt_at: row.last_attempt_at ?? new Date().toISOString(), next_attempt_at: null, sent_at: null, error: null, created_at: new Date().toISOString() }; this.deliveries.set(key, created); return created }
+    async claimRetry(snapshot, at) {
+      const row = [...this.deliveries.values()].find(item => item.id === snapshot.id)
+      if (!row || row.status !== 'failed' || row.attempts !== snapshot.attempts || row.sent_at) return null
+      Object.assign(row, { status: 'pending', attempts: row.attempts + 1, last_attempt_at: at, next_attempt_at: null })
+      return { ...row }
+    }
     async updateDelivery(id, patch) { const row = [...this.deliveries.values()].find(item => item.id === id); if (row) Object.assign(row, patch) }
     async deleteSubscriptionById(id) { this.subs = this.subs.filter(row => row.id !== id) }
     async incrementFailure(id, error) { const row = this.subs.find(item => item.id === id); if (row) { row.failure_count += 1; row.last_error = error } }
@@ -633,6 +644,54 @@ try {
     const after = await handleStatus({ request: new Request('https://planflow.test/api/push/status', { headers: { Authorization: 'Bearer token-a' } }), env }, backend.fetch.bind(backend))
     assert.equal((await after.json()).devices.length, 1)
     assert.equal(backend.subs[0].endpoint, 'https://push.example/two')
+  })
+
+  test('five same-browser subscriptions select one healthy recipient across all reminder kinds', async () => {
+    const store = new MemoryStore()
+    const projects = store.projects.get('u-a')
+    const tasks = projects[0].stages[0].tasks
+    tasks.push({ ...tasks[1], id: 'future', dueDate: '2026-12-08' })
+    projects.push({ ...projects[0], stages: [], id: '__planflow_meta__', isSystem: true, planflowMeta: {
+      reminderSettings: { dailyPlanEnabled: true, taskAdvanceDays: 1 },
+      checkinTasks: [{ id: 'habit', title: 'read', reminderEnabled: true }],
+    } })
+    const original = store.subs[0]
+    store.subs = Array.from({ length: 5 }, (_, i) => ({ ...original, id: 's'+i, endpoint: original.endpoint+i,
+      failure_count: i === 4 ? 2 : 0, last_seen_at: `2026-12-07T0${i}:00:00Z` }))
+    const sent = []
+    const run = () => dispatchPush({ store, env, now: new Date('2026-12-07T10:00:00Z'), send: async (sub, item) => {
+      sent.push([sub.id, item.kind])
+      return { status: 201, ok: true }
+    } })
+    await run()
+    store.subs.reverse()
+    await run()
+    assert.deepEqual(sent.map(x=>x[1]).sort(), ['checkin','daily-plan','due-soon','due-today','important','overdue'])
+    assert.ok(sent.every(x=>x[0] === 's3'))
+    store.subs.find(s=>s.id === 's1').consent_version = '2026-12-17-separate'
+    await run()
+    assert.equal(sent.filter(x=>x[0] === 's1').length, 6)
+    assert.equal(sent.length, 12)
+  })
+
+  test('accepted pushes do not retry when receipt or subscription writes fail', async () => {
+    for (const method of ['updateDelivery', 'updateSubscriptionByEndpoint']) {
+      const store = new MemoryStore()
+      store[method] = async () => { throw new Error('write failed') }
+      let sent = 0
+      for (const hour of ['09','11']) await dispatchPush({ store, env, now: new Date(`2026-12-07T${hour}:00:00Z`),
+        send: async () => { sent++; return { status: 201, ok: true } } })
+      assert.equal(sent, 3)
+    }
+  })
+
+  test('concurrent retry runs only send each failed reminder once', async () => {
+    const store = new MemoryStore()
+    await dispatchPush({ store, env, now: new Date('2026-12-07T09:00:00Z'), send: async () => ({ status: 503, retryable: true }) })
+    let sends = 0
+    const run = () => dispatchPush({ store, env, now: new Date('2026-12-07T10:00:00Z'), send: async () => { sends++; return { status: 201, ok: true } } })
+    await Promise.all([run(),run()])
+    assert.equal(sends, 3)
   })
 
   test('concurrent Cron runs claim each reminder once', async () => {

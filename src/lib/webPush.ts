@@ -57,6 +57,7 @@ export const PUSH_QUERY_KEYS = ['push', 'pushProject', 'pushStage', 'pushTask'] 
 export const PUSH_OWNER_KEY = 'planflow-push-owner-v1'
 export const PUSH_REVOKE_KEY = 'planflow-push-revoke-v1'
 export const PUSH_CONSENT_VERSION = '2026-12-07'
+export const SEPARATE_PUSH_CONSENT = '2026-12-17-separate'
 const SERVICE_WORKER_TIMEOUT_MS = 8000
 
 const PUSH_QUERY_PARAM = {

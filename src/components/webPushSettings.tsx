@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Bell, BellOff, CheckCircle2, Loader2 } from 'lucide-react'
 import {
-  PUSH_CONSENT_VERSION,
+  PUSH_CONSENT_VERSION, SEPARATE_PUSH_CONSENT,
   getBrowserPushSubscription,
   getBrowserPushSubscriptionState,
   getPushPermission,
@@ -30,7 +30,7 @@ function errorMessage(error: unknown): string {
 }
 
 function phaseText(phase: WebPushPhase, permission: PushPermission): string {
-  if (phase === 'login') return '登录云端账号后可开启；每个浏览器单独订阅。'
+  if (phase === 'login') return '登录云端账号后可开启；同类浏览器在同一时区默认只提醒一次。'
   if (phase === 'unconfigured') return 'P1-1 服务端尚未配置 VAPID 公钥，当前继续使用站内提醒。'
   if (phase === 'unsupported') return '当前浏览器或页面不支持 Web Push；站内提醒仍可用。'
   if (phase === 'denied') return '通知权限已被拒绝，请在浏览器站点设置中重新允许；站内提醒仍可用。'
@@ -54,12 +54,14 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
   const publicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim() || ''
   const [phase, setPhase] = useState<WebPushPhase>('checking')
   const [message, setMessage] = useState('')
+  const [grouped, setGrouped] = useState(false)
   const [testLoading, setTestLoading] = useState(false)
   const [testMessage, setTestMessage] = useState('')
   const permission = getPushPermission()
 
   useEffect(() => {
     let cancelled = false
+    setGrouped(false)
     if (!cloudSession || !userId) {
       setPhase('login')
       setMessage('')
@@ -116,6 +118,10 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
             setMessage('服务端通知配置不可用，请稍后重试')
             return
           }
+          if (serverStatus.current?.grouped) {
+            setGrouped(true)
+            setMessage('此订阅已合并，提醒发往最近有效的同类浏览器。若这是另一台设备，可单独开启。')
+          }
           if (!serverStatus.current?.present || !serverStatus.current.enabled) {
             setPhase('ready')
             setMessage('服务端订阅不存在或已停用，请重新开启系统通知')
@@ -160,6 +166,7 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
         onNotify(`本机退订失败：${released.error}`)
         return
       }
+      setGrouped(false)
       setPhase('ready')
       if (cleanupError) onNotify(`本机已退订；服务端订阅清理失败：${cleanupError}`)
       else onNotify('系统通知已关闭')
@@ -170,7 +177,7 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
     }
   }
 
-  const enable = async () => {
+  const enable = async (separate = false) => {
     setPhase('saving')
     setMessage('')
     try {
@@ -200,9 +207,10 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
           vapidPublicKey: publicKey,
           userAgent: navigator.userAgent,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          consentVersion: PUSH_CONSENT_VERSION,
+          consentVersion: separate ? SEPARATE_PUSH_CONSENT : PUSH_CONSENT_VERSION,
         }, token)
       } catch (error) {
+        if (grouped) throw error
         // Remove this browser's endpoint from the server if the write partially
         // succeeded, then drop the local subscription so the UI cannot show
         // "enabled" after a failed sync.
@@ -212,6 +220,7 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
       }
       rememberPushOwner(userId || '')
       setPhase('subscribed')
+      setGrouped(false)
       onNotify('系统通知已开启')
     } catch (error) {
       setPhase('error')
@@ -264,7 +273,7 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
       <div className="setting-icon">{phaseIcon(phase)}</div>
       <div>
         <b>系统通知</b>
-        <small>{phaseText(phase, permission)}{message ? ` ${message}` : ''}</small>
+        <small>{grouped && phase === 'subscribed' ? '' : phaseText(phase, permission)}{message ? ` ${message}` : ''}</small>
         {userEmail && <small>当前账号：{userEmail} · 每个浏览器单独订阅</small>}
       </div>
       <button
@@ -278,7 +287,8 @@ export function WebPushSettings({userId,userEmail,cloudSession,onLogin,onNotify,
         {label}
       </button>
     </div>
-    {phase === 'subscribed' && <div className="web-push-test">
+    {phase === 'subscribed' && grouped && <div className="web-push-test"><button type="button" className="secondary-btn small" onClick={()=>void enable()}>改由此浏览器接收</button><button type="button" className="secondary-btn small" onClick={()=>void enable(true)}>在此设备单独开启</button></div>}
+    {phase === 'subscribed' && !grouped && <div className="web-push-test">
       <button type="button" className="secondary-btn small" onClick={() => { void testNotification() }} disabled={testLoading} data-web-push-test>
         {testLoading ? '正在发送…' : '发送测试通知'}
       </button>

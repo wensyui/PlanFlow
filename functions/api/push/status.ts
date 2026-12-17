@@ -1,3 +1,4 @@
+import { pushRecipients } from '../../_lib/pushRecipients'
 import { authenticate } from '../../_lib/auth'
 import { errorResponse, getRequestId, HttpError, methodNotAllowed, json } from '../../_lib/http'
 import { SupabaseStore } from '../../_lib/store'
@@ -14,17 +15,19 @@ export async function handleStatus(context: PagesContext, fetcher = fetch): Prom
   if (endpoint) {
     if (!isValidPushEndpoint(endpoint)) throw new HttpError(400, 'invalid_endpoint', 'Push endpoint 无效')
     const current = await store.findUserSubscriptionByEndpoint(endpoint, auth.userId)
+    const grouped = current?.enabled && current.failure_count < 5
+      && !pushRecipients(await store.listUserSubscriptions(auth.userId)).some(row => row.id === current.id)
     return json({
       configured: Boolean(env.VAPID_PRIVATE_KEY_JWK && env.VAPID_SUBJECT),
       current: current
-        ? { present: true, enabled: current.enabled && current.failure_count < 5 }
+        ? { present: true, enabled: current.enabled && current.failure_count < 5, ...(grouped ? { grouped: true } : {}) }
         : { present: false, enabled: false },
     })
   }
   const rows = await store.listUserSubscriptions(auth.userId)
   return json({
     configured: Boolean(env.VAPID_PRIVATE_KEY_JWK && env.VAPID_SUBJECT),
-    devices: rows,
+    devices: rows.map(({ user_id, failure_count, consent_version, ...device }) => device),
     enabled: rows.filter(row => row.enabled).length,
   })
 }

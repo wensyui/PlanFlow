@@ -102,7 +102,7 @@ async function requestJson<T>(
 
 export interface PushSubscriptionStatus {
   configured: boolean
-  current: { present: boolean; enabled: boolean } | null
+  current: { present: boolean; enabled: boolean; grouped?: boolean } | null
 }
 
 export async function getPushSubscriptionStatus(

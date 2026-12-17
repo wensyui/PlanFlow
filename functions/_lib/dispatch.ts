@@ -1,3 +1,4 @@
+import { pushRecipients } from './pushRecipients'
 import { buildPushMessage, collectPushReminders } from '../../src/lib/webPush'
 import { normalizeProjects } from '../../src/normalize'
 import type { PushReminder } from '../../src/lib/webPush'
@@ -11,7 +12,6 @@ const MAX_SUBSCRIPTIONS = 500
 const MAX_REMINDERS_PER_SUBSCRIPTION = 50
 const MAX_DELIVERIES_PER_RUN = 200
 const RETRY_DELAYS_MINUTES = [5, 15, 60]
-const STALE_PENDING_MS = 10 * 60 * 1000
 
 export interface DispatchDependencies {
   store: PushStore
@@ -49,24 +49,11 @@ async function claimDelivery(
 ): Promise<PushDeliveryRow | null> {
   const existing = await store.getDelivery(subscription.id, reminder.taskId, reminder.kind, localDate)
   if (existing) {
-    if (existing.status === 'sent' || existing.status === 'invalid') return null
-    const lastAttempt = Date.parse(existing.last_attempt_at || existing.created_at)
-    if (existing.status === 'pending' && Number.isFinite(lastAttempt) && now.getTime() - lastAttempt < STALE_PENDING_MS) return null
-    if (existing.status === 'failed') {
-      if (existing.attempts >= RETRY_DELAYS_MINUTES.length) return null
-      if (existing.next_attempt_at) {
-        const next = Date.parse(existing.next_attempt_at)
-        if (Number.isFinite(next) && next > now.getTime()) return null
-      }
-    }
-    const attempts = existing.attempts + 1
-    await store.updateDelivery(existing.id, {
-      status: 'pending',
-      attempts,
-      last_attempt_at: iso(now),
-      next_attempt_at: null,
-    })
-    return { ...existing, status: 'pending', attempts, last_attempt_at: iso(now), next_attempt_at: null }
+    // Pending can mean the provider accepted a send but the receipt write failed.
+    // Only explicitly failed deliveries may be claimed again.
+    if (existing.sent_at || existing.status !== 'failed' || existing.attempts >= RETRY_DELAYS_MINUTES.length) return null
+    if (existing.next_attempt_at && Date.parse(existing.next_attempt_at) > now.getTime()) return null
+    return store.claimRetry(existing, iso(now))
   }
   const created = await store.insertDelivery({
     subscription_id: subscription.id,
@@ -135,11 +122,9 @@ export async function dispatchPush(deps: DispatchDependencies): Promise<Dispatch
     skipped: 0,
   }
 
-  for (const subscription of subscriptions) {
-    if (subscription.failure_count >= 5) {
-      counts.skipped += 1
-      continue
-    }
+  const recipients = pushRecipients(subscriptions)
+  counts.skipped += subscriptions.length - recipients.length
+  for (const subscription of recipients) {
     const local = localDateTimeForZone(now, subscription.timezone)
     if (!local) continue
     const rawProjects = await deps.store.getProjects(subscription.user_id)
@@ -162,17 +147,18 @@ export async function dispatchPush(deps: DispatchDependencies): Promise<Dispatch
       try {
         const result = await send(subscription, reminder, deps.env, fetcher)
         if (result.ok) {
+          // Once accepted, a bookkeeping failure must never schedule another push.
           await deps.store.updateDelivery(delivery.id, {
             status: 'sent',
             sent_at: iso(now),
             last_attempt_at: iso(now),
             error: null,
-          })
+          }).catch(() => console.warn('push_receipt_update_failed'))
           await deps.store.updateSubscriptionByEndpoint(subscription.endpoint, subscription.user_id, {
             last_sent_at: iso(now),
             last_error: null,
             failure_count: 0,
-          })
+          }).catch(() => console.warn('push_subscription_update_failed'))
           counts.sent += 1
         } else {
           const outcome = await handleFailure(deps.store, subscription, delivery, result, now)
@@ -183,7 +169,7 @@ export async function dispatchPush(deps: DispatchDependencies): Promise<Dispatch
         const message = error instanceof Error ? error.message : '推送发送异常'
         await deps.store.updateDelivery(delivery.id, {
           status: 'failed',
-          attempts: delivery.attempts,
+          attempts: Math.max(1, delivery.attempts),
           last_attempt_at: iso(now),
           next_attempt_at: retryAt(now, Math.max(0, delivery.attempts - 1)),
           error: message.slice(0, 200),

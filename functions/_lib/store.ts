@@ -69,11 +69,12 @@ export interface PushStore {
   insertSubscription(input: SubscriptionInsert): Promise<PushSubscriptionRow>
   updateSubscriptionByEndpoint(endpoint: string, userId: string, patch: Partial<PushSubscriptionRow>): Promise<void>
   deleteSubscriptionByEndpoint(endpoint: string, userId: string): Promise<void>
-  listUserSubscriptions(userId: string): Promise<Array<Pick<PushSubscriptionRow, 'id' | 'user_agent' | 'timezone' | 'enabled' | 'created_at' | 'last_seen_at' | 'last_sent_at' | 'last_error'>>>
+  listUserSubscriptions(userId: string): Promise<Array<Pick<PushSubscriptionRow, 'id' | 'user_agent' | 'timezone' | 'enabled' | 'created_at' | 'last_seen_at' | 'last_sent_at' | 'last_error' | 'failure_count' | 'consent_version' | 'user_id'>>>
   listEnabledSubscriptions(limit: number): Promise<PushSubscriptionRow[]>
   getProjects(userId: string): Promise<unknown[] | null>
   getDelivery(subscriptionId: string, taskId: string, kind: string, localDate: string): Promise<PushDeliveryRow | null>
   insertDelivery(input: DeliveryInsert): Promise<PushDeliveryRow | null>
+  claimRetry(row: PushDeliveryRow, at: string): Promise<PushDeliveryRow | null>
   updateDelivery(id: string, patch: Partial<PushDeliveryRow>): Promise<void>
   deleteSubscriptionById(id: string): Promise<void>
   incrementFailure(id: string, error: string): Promise<void>
@@ -177,8 +178,8 @@ export class SupabaseStore implements PushStore {
   }
 
   async listUserSubscriptions(userId: string) {
-    return await this.requestJson<Array<Pick<PushSubscriptionRow, 'id' | 'user_agent' | 'timezone' | 'enabled' | 'created_at' | 'last_seen_at' | 'last_sent_at' | 'last_error'>>>(
-      `push_subscriptions?user_id=eq.${encodeURIComponent(userId)}&select=id,user_agent,timezone,enabled,created_at,last_seen_at,last_sent_at,last_error&order=created_at.asc`,
+    return await this.requestJson<Array<Pick<PushSubscriptionRow, 'id' | 'user_agent' | 'timezone' | 'enabled' | 'created_at' | 'last_seen_at' | 'last_sent_at' | 'last_error' | 'failure_count' | 'consent_version' | 'user_id'>>>(
+      `push_subscriptions?user_id=eq.${encodeURIComponent(userId)}&select=id,user_agent,timezone,enabled,created_at,last_seen_at,last_sent_at,last_error,user_id,failure_count,consent_version&order=created_at.asc`,
     )
   }
 
@@ -212,6 +213,18 @@ export class SupabaseStore implements PushStore {
     if (response.status === 409) return null
     if (!response.ok) throw new HttpError(response.status, 'database_error', '推送去重记录写入失败')
     const rows = await response.json() as PushDeliveryRow[]
+    return rows[0] ?? null
+  }
+
+  async claimRetry(row: PushDeliveryRow, at: string): Promise<PushDeliveryRow | null> {
+    const rows = await this.requestJson<PushDeliveryRow[]>(
+      `push_deliveries?id=eq.${encodeURIComponent(row.id)}&status=eq.failed&attempts=eq.${row.attempts}&sent_at=is.null`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ status: 'pending', attempts: row.attempts + 1, last_attempt_at: at, next_attempt_at: null }),
+      },
+    )
     return rows[0] ?? null
   }
 
