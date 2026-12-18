@@ -1,16 +1,17 @@
+import { wantsRiskRanking } from '../../../lib/ai/agent/risk'
 import { Activity, CheckCircle2, ChevronDown, Sparkles } from 'lucide-react'
 import { classifyAiIntent, isApprovalMessage } from '../../../lib/ai/intent'
 import { asksAvailability, type ReadAgent } from '../../../lib/ai/agent/runtime'
 
 const names: Record<string, string> = {
-  query_projects: '项目进度', query_tasks: '任务清单', query_calendar: '日历', query_daily_plan: '每日计划',
+  project_risk: '项目风险对比', query_projects: '项目进度', query_tasks: '任务清单', query_calendar: '日历', query_daily_plan: '每日计划',
   query_stats: '周期统计', query_reminders: '到期提醒', query_checkin: '打卡记录', task_detail: '任务详情',
   project_load: '项目工作量', history_hours: '历史工时', review_history: '周复盘', available_time: '空闲时间',
 }
 
 export function needsAnalysis(text: string, followup: boolean) {
   if (classifyAiIntent(text) === 'operation' || isApprovalMessage(text)) return false
-  return asksAvailability(text) || /分析|对比|比较|延期风险|工作量|空闲时间|实际耗时|专注时间|复盘|优先做|优先处理|先推进|优先推进/.test(text)
+  return wantsRiskRanking(text) || asksAvailability(text) || /分析|对比|比较|延期风险|工作量|空闲时间|实际耗时|专注时间|复盘|优先做|优先处理|先推进|优先推进/.test(text)
     || (followup && /^(那|再|其中|这些|哪些|为什么|具体|继续|还|如果|它|他们|上面|刚才)/.test(text))
 }
 

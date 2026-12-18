@@ -404,6 +404,19 @@ export function AiAssistantPage({
   const generation = useRef<number | null>(null)
   const [deferral, setDeferral] = useState<{ days: number; ids: string[] } | null>(null)
   const [learning, setLearning] = useState('')
+  const [dismissedQuestion, setDismissedQuestion] = useState('')
+  const lastReply = messages[messages.length - 1]
+  const previousGoal = messages[messages.length - 2]?.content ?? ''
+  const followupGoal = mode === 'auto' && !sending && lastReply?.role === 'assistant' &&
+    lastReply.status === 'complete' && !lastReply.operation && !lastReply.analysis && dismissedQuestion !== lastReply.id &&
+    /学习项目|学习计划/.test(previousGoal) && /补充|需要确认|请确认|学习周期|[？?]/.test(lastReply.content)
+    ? previousGoal : ''
+  const learningGoal = learning || followupGoal
+  const choosingDuration = !!followupGoal || learning.includes('补充要求：')
+  function closeLearning() {
+    setLearning('')
+    setDismissedQuestion(lastReply?.id ?? '')
+  }
   const [clarifying, setClarifying] = useState(false)
   const pending = useRef<ReadAgent | null>(null)
   const analyzing = useRef(false)
@@ -752,10 +765,10 @@ export function AiAssistantPage({
     }
     const cancel = /^(算了[，,]?)?(不改了|取消|不用了|停止|结束追问|算了)[。！!]*$/.test(question)
     const approve = /^(就按(刚才|之前|上面)的方案来|确认执行|执行吧|同意执行|确认写入|批准执行)[。！!]*$/.test(question)
-    if (cancel && (pending.current || learning || deferral)) {
+    if (cancel && (pending.current || learningGoal || deferral)) {
       setDeferral(null)
       pending.current = null
-      setLearning('')
+      closeLearning()
       setClarifying(false)
       setInput('')
       onNotify('已结束追问')
@@ -806,7 +819,14 @@ export function AiAssistantPage({
       }
       setDeferral(null)
     }
-    if (learning) question = learning + '，补充要求：' + question
+    if (learningGoal && (!followupGoal || !/^(取消|分析|查询|帮我创建|新建|修改|删除|把)/.test(question))) {
+      if (!choosingDuration && !/(持续|周期|截止|[0-9一二三四五六七八九十两]+\s*(周|个月|天))/.test(question)) {
+        setLearning(learningGoal + '，补充要求：' + question)
+        setInput('')
+        return
+      }
+      question = learningGoal + '，补充要求：' + question
+    }
     if (question.length > MAX_QUESTION_CHARS) { setSendError('补充后内容过长，请精简。'); return }
     const epoch = getAiCacheEpoch(userId)
     const token = await getAccessToken()
@@ -814,7 +834,7 @@ export function AiAssistantPage({
     if (!token) { setSendError('登录状态已失效，请重新登录后再试。'); return }
 
     if (activeRequestRef.current || clearLoading) return
-    const route = autoRoute(question, !!messages[messages.length - 1]?.analysis)
+    const route = learningGoal ? 'stream' : autoRoute(question, !!messages[messages.length - 1]?.analysis)
     const useAgent = mode === 'agent' || (mode === 'auto' && (pending.current || route !== 'stream'))
     setLearning('')
     setClarifying(false)
@@ -874,7 +894,7 @@ export function AiAssistantPage({
               method: 'POST', signal: controller.signal,
               headers: { 'X-PlanFlow-Mode': 'agent-read', 'X-PlanFlow-Tools': useNative ? 'native' : 'json' },
               body: JSON.stringify({ providerConfigId: configId, model: model || undefined, messages: steps,
-                agentTurn: { question, generation: generation.current, canFinish: run.canFinish, canChat: run.canChat, summarize: run.summarizing },
+                agentTurn: { question, generation: generation.current, canFinish: run.canFinish, canChat: run.canChat, summarize: run.summarizing, risk: run.risk },
                 timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, maxOutputTokens: 1800 }),
             })
             persisted = result.persisted === true
@@ -885,7 +905,7 @@ export function AiAssistantPage({
             pending.current = run
             setClarifying(true)
           }
-          patchAssistant(assistantId, { status: 'complete', content: answer, analysis: !run.direct, agent: run.direct ? undefined : agentSnapshot(run), persisted })
+          patchAssistant(assistantId, { status: 'complete', content: answer, ...(run.risk ? { model: '本地计算' } : {}), analysis: !run.direct, agent: run.direct ? undefined : agentSnapshot(run), persisted })
         } finally {
           clearTimeout(timer)
         }
@@ -1115,12 +1135,15 @@ export function AiAssistantPage({
           <button key={task.id} type="button" onClick={() => chooseDeferral(task.id)}>{project.title} / {stage.title} · {task.title}（{task.dueDate || '无截止日期'}）</button>)}
           <button type="button" onClick={() => setDeferral(null)}>取消</button></div>
       </div>}
-      {learning && <div className="agent-clarify">
-        <b>想学什么？每天能投入多久？</b>
-        <small>可选择示例后编辑，也可以直接输入目标、期限和休息日。</small>
-        <div className="agent-choices">{['Python 入门，每天 1 小时，周末休息', '英语六级，每天 2 小时，持续 8 周'].map(v =>
-          <button type="button" key={v} onClick={() => { setInput(v); composerRef.current?.focus() }}>{v}</button>)}
-          <button type="button" onClick={() => void sendQuestion('取消')}>取消</button></div>
+      {learningGoal && <div className="agent-clarify">
+        <b>{choosingDuration ? '选一个周期生成学习项目预览' : '想学什么？每天能投入多久？'}</b>
+        <small>{choosingDuration ? learningGoal + '。从今天开始，按阶段拆分任务，不另建打卡。也可输入自定义要求。' : '点击选项继续，或在下方输入学习目标、可用时间和休息日。'}</small>
+        <div className="agent-choices">{(choosingDuration ? ['4 周', '8 周', '12 周'] :
+          ['Python 入门，每天 1 小时，周末休息', '英语六级，每天 2 小时，周末休息']).map(v =>
+          <button type="button" key={v} onClick={() => void sendQuestion(choosingDuration
+            ? '从今天（' + today + '）开始，持续 ' + v + '。创建学习项目，按常规学习路径分阶段拆解为任务，遵守上述工时和休息日，不另建打卡，直接生成项目预览。'
+            : v)}>{v}</button>)}
+          <button type="button" onClick={closeLearning}>取消</button></div>
       </div>}
         <div className="agent-controls">
           <div role="group" aria-label="回答方式">
@@ -1146,7 +1169,7 @@ export function AiAssistantPage({
             }}
             maxLength={MAX_QUESTION_CHARS}
             rows={1}
-            placeholder={sending ? '正在生成…' : learning ? '例如：零基础，想学 Python，每天一小时' : pending.current ? '补充信息，继续分析…' : mode === 'agent' ? '输入分析目标，仅读取数据…' : '问项目进度、分析工时，或描述要改的内容'}
+            placeholder={sending ? '正在生成…' : learningGoal ? choosingDuration ? '也可以指定开始日期、周期和学习范围' : '例如：零基础，想学 Python，每天一小时' : pending.current ? '补充信息，继续分析…' : mode === 'agent' ? '输入分析目标，仅读取数据…' : '问项目进度、分析工时，或描述要改的内容'}
             disabled={sending}
             aria-label="AI 助手输入框"
           />

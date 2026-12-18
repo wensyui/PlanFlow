@@ -392,8 +392,20 @@ def run_desktop(browser, url, state):
 
         page.get_by_label("AI 助手输入框").fill("帮我创建一个学习项目")
         page.get_by_role("button", name="发送", exact=True).click()
+        page.locator(".agent-clarify").get_by_text("Python 入门", exact=False).click()
+        page.locator(".agent-clarify").get_by_text("4 周", exact=True).wait_for()
         page.locator(".agent-clarify").get_by_text("取消", exact=True).click()
         assert not state["chat_requests"]
+        state["answer"] = "还需要补充学习周期，是否按阶段拆分？"
+        page.get_by_label("AI 助手输入框").fill("帮我创建一个学习项目")
+        page.get_by_role("button", name="发送", exact=True).click()
+        page.locator(".agent-clarify").get_by_text("Python 入门", exact=False).click()
+        page.locator(".agent-clarify").get_by_text("4 周", exact=True).click()
+        page.wait_for_selector("text=还需要补充学习周期", timeout=12000)
+        assert "Python 入门" in state["chat_requests"][-1]["question"]
+        assert "持续 4 周" in state["chat_requests"][-1]["question"]
+        page.locator(".agent-clarify").get_by_text("取消", exact=True).click(timeout=5000)
+        del state["answer"]
         page.locator(".ai-assistant-composer textarea").fill("今天有什么任务")
         page.locator(".ai-assistant-composer button[type=submit]").click()
         page.wait_for_selector("text=这是", timeout=15000)

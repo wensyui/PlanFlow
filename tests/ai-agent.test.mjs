@@ -152,6 +152,15 @@ try {
   }, noop, noop)
   assert.match(busyText, /实际投入/)
   assert.equal(busy.rounds, 1)
+  const risk = new ReadAgent({ ...context, projects: ['远期', '近期', '归档'].map((title, i) => ({
+    title, status: i === 2 ? 'archived' : 'active', endDate: i ? '2026-12-18' : '2027-01-01',
+    stages: [{ tasks: [{ ...task, dueDate: '', estimatedHours: 6 }] }],
+  })) })
+  const report = await risk.run('我哪个项目最危险？', async () => { throw Error('offline') }, noop, noop)
+  assert.match(report, /先检查「近期」/)
+  assert.match(report, /远期/)
+  assert.ok(!report.includes('归档'))
+  assert.match(report, /5h/)
   const limited = new ReadAgent(context, true, 0.01)
   await assert.rejects(limited.run('test', async () => ({ ...reply(batch), costCny: 0.02 }), noop, noop), /额度/)
   assert.equal(limited.rounds, 1)

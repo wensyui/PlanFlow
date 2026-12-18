@@ -374,6 +374,26 @@ try {
     assert.deepEqual(saved.map(a => a.slice(0, 4)), [[owner, 3, 'Goal', 'Greeting'], [owner, 3, 'Goal', 'Which?'], [owner, 3, 'Goal', 'Answer']])
   })
 
+  test('risk ranking persists the named report without billing a provider', async () => {
+    const store = new MockStore()
+    const owner = nextUserId()
+    authUsers.set(owner, owner)
+    const provider = new MockProvider()
+    let saved
+    store.saveAgentTurn = async (...args) => { saved = args; return true }
+    const risk = { today: '2026-12-17', rows: [
+      { title: '测试项目', count: 3, end: '2026-12-18', next: '', overdue: 0, hours: 5, missing: 0 },
+    ] }
+    const response = await callChat(makeRequest(owner, {
+      agentTurn: { question: '我哪个项目最危险？', generation: 3, risk },
+    }, { headers: { 'X-PlanFlow-Mode': 'agent-read' } }), makeDeps(store, provider))
+    const body = await response.json()
+    assert.equal(body.persisted, true)
+    assert.equal(saved[3], JSON.parse(body.reply).text)
+    assert.match(saved[3], /测试项目/)
+    assert.equal(provider.calls.length, 0)
+  })
+
   test('mutate mode returns a server-validated proposal without executing it', async () => {
     const store = new MockStore()
     const owner = nextUserId()

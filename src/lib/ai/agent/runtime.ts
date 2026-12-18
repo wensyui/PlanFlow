@@ -1,3 +1,4 @@
+import { riskRows, riskReport, wantsRiskRanking } from './risk'
 import { localDateTimeString, dateFromDayNumber, dateToDayNumber } from '../../../date'
 import type { AiCommandContext } from '../commands'
 import { agentTools as tools, runTool } from './tools'
@@ -74,6 +75,7 @@ export class ReadAgent {
   private completed = new Set<string>()
   private plans = 0
   private plan: string[] = []
+  risk?: { today: string; rows: ReturnType<typeof riskRows> }
   summarizing = false
   private fallbackFacts: string[] = []
   private partial() {
@@ -110,7 +112,8 @@ export class ReadAgent {
       const { call, result, data } = item
       if (result.ok && call.name === 'project_load') {
         const value = result.data as { unfinished: number; overdue: number }
-        this.fallbackFacts.push('未完成 ' + value.unfinished + ' 项，其中逾期 ' + value.overdue + ' 项。')
+        const title = call.args.projectId ? this.context.projects.find(p => p.id === call.args.projectId)?.title : '全部项目'
+        this.fallbackFacts.push('「' + title + '」未完成 ' + value.unfinished + ' 项，其中逾期 ' + value.overdue + ' 项。')
       }
       if (result.ok && call.name === 'available_time') {
         const value = result.data as { freeMinutes: number; longestGapMinutes: number; days: { date: string; gaps: string[] }[] }
@@ -142,6 +145,24 @@ export class ReadAgent {
     this.history.push(selected ? input + '（选择：' + selected + '）' : input)
     this.choices = []
     if (this.history.join('').length > 6000) throw new Error('补充内容过长，请精简后重新发起分析。')
+    if (!this.rounds && wantsRiskRanking(input) && this.context.permissions.has('plan:read')) {
+      guard()
+      const rows = riskRows(this.context)
+      const report = riskReport(rows, this.context.today)
+      if (report) {
+        this.risk = { today: this.context.today, rows }
+        this.trace.push('project_risk · ' + rows.length + ' 个项目')
+        this.rounds++
+        progress()
+        try {
+          await step([{ role: 'user', content: input }], false)
+        } catch {
+          // A history outage should not hide the current local calculation.
+        }
+        guard()
+        return report
+      }
+    }
     if (!this.rounds && /忙.{0,15}(没|看不到|没有).{0,5}(成果|产出|进展)/.test(input) && !/上周|今天|昨天|上月|本月|最近\s*[0-9一二三四五六七八九十两几]+\s*[天周月]/.test(input)) {
       await this.query([{ name: 'query_stats', args: { kind: 'week', compare: true } },
         { name: 'project_load', args: {} }], guard, progress)

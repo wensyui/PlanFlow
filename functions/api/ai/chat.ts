@@ -1,3 +1,4 @@
+import { riskReport, wantsRiskRanking } from '../../../src/lib/ai/agent/risk'
 import { parseAgentDecision } from '../../../src/lib/ai/agent/runtime'
 import { authenticate } from '../../_lib/auth'
 import { checkRateLimit } from '../../_lib/rateLimit'
@@ -64,7 +65,17 @@ export async function handleChat(
     ? { ...dependencies, chatEnabled, writeEnabled }
     : createAiChatDependencies(env, serverChatRequestId(request))
   if (request.headers.get('X-PlanFlow-Mode') === 'agent-read') {
-    const { agentTurn, ...input } = body as AiChatInput & { agentTurn?: { question: string; generation: number; canFinish: boolean; canChat?: boolean; summarize?: boolean } }
+    const { agentTurn, ...input } = body as AiChatInput & { agentTurn?: { question: string; generation: number; canFinish: boolean; canChat?: boolean; summarize?: boolean; risk?: { today: string; rows: unknown } } }
+    if (agentTurn?.risk) {
+      const answer = riskReport(agentTurn.risk.rows, agentTurn.risk.today)
+      if (!answer || typeof agentTurn.question !== 'string' || agentTurn.question.length > 4000 || !wantsRiskRanking(agentTurn.question)) {
+        throw new HttpError(400, 'invalid_request', '项目风险数据无效')
+      }
+      const persisted = Number.isSafeInteger(agentTurn.generation) && deps.store.saveAgentTurn && !request.signal.aborted
+        ? await deps.store.saveAgentTurn(auth.userId, agentTurn.generation, agentTurn.question, answer, '本地计算', serverChatRequestId(request)).catch(() => false)
+        : false
+      return json({ reply: JSON.stringify({ type: 'finish', text: answer }), persisted, usage: { totalTokens: 0 }, costCny: 0, usageRecorded: true })
+    }
     const summarize = agentTurn?.summarize === true && agentTurn.canFinish === true
     const result = await runAiChat(auth.userId, { ...input, feature: 'query', context: undefined },
       { ...deps, agentRead: true, summarize, semantic: agentTurn?.canChat === true, nativeTools: !summarize && request.headers.get('X-PlanFlow-Tools') === 'native' })
