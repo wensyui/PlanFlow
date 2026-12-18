@@ -1,7 +1,9 @@
 import { ReadAgent, type AgentReply } from '../../../lib/ai/agent/runtime'
+import { dateFromDayNumber, dateToDayNumber } from '../../../date'
+import { projectTaskRefs, readProjects } from '../../../lib/ai/commands/selectors'
 import { createCommandContext } from '../../../lib/ai/commands'
 import { aiRequestJson } from '../../../lib/ai/apiClient'
-import { ThinkingDots, AgentProgress, agentSnapshot, needsAnalysis, type AgentSnapshot } from './agentPanel'
+import { ThinkingDots, AgentProgress, agentSnapshot, autoRoute, type AgentSnapshot } from './agentPanel'
 import { assistantDrafts } from '../../../lib/ai/aiPageCache'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import {
@@ -400,10 +402,14 @@ export function AiAssistantPage({
   const [native, setNative] = useState(true)
   const [budget, setBudget] = useState('')
   const generation = useRef<number | null>(null)
+  const [deferral, setDeferral] = useState<{ days: number; ids: string[] } | null>(null)
+  const [learning, setLearning] = useState('')
+  const [clarifying, setClarifying] = useState(false)
   const pending = useRef<ReadAgent | null>(null)
   const analyzing = useRef(false)
   useEffect(() => {
     pending.current = null
+    setClarifying(false)
     if (analyzing.current) activeRequestRef.current?.abort()
   }, [projects, today, configId, model, cloudSession])
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
@@ -669,7 +675,7 @@ export function AiAssistantPage({
             }
           : item))
       } catch {
-        setSendError('操作已执行，但状态未能保存到会话；刷新后可能仍显示待确认。')
+        setSendError('操作状态未能保存到会话，刷新后可能仍显示待确认。')
       }
     })()
   }
@@ -719,8 +725,20 @@ export function AiAssistantPage({
     }
   }
 
+  function chooseDeferral(id: string) {
+    if (!deferral) return
+    const ref = projectTaskRefs(readProjects({ projects }, false)).find(r => r.task.id === id)
+    const due = ref && dateToDayNumber(ref.task.dueDate)
+    if (!ref || due == null) { setSendError('该任务没有有效截止日期，请直接指定新日期。'); return }
+    setDeferral(null)
+    setSendError('')
+    setInput('把项目「' + ref.project.title + '」阶段「' + ref.stage.title + '」中任务「' + ref.task.title +
+      '」的截止日期改到' + dateFromDayNumber(due + deferral.days))
+    composerRef.current?.focus()
+  }
+
   async function sendQuestion(text = input) {
-    const question = text.trim()
+    let question = text.trim()
     if (!question || sending || conversationLoading || clearLoading) return
     if (!cloudSession || !userId) { onLogin(); return }
     if (!configId) { setSendError('请先选择 AI 服务。'); return }
@@ -732,13 +750,74 @@ export function AiAssistantPage({
       setSendError(`问题不能超过 ${MAX_QUESTION_CHARS} 字符。`)
       return
     }
+    const cancel = /^(算了[，,]?)?(不改了|取消|不用了|停止|结束追问|算了)[。！!]*$/.test(question)
+    const approve = /^(就按(刚才|之前|上面)的方案来|确认执行|执行吧|同意执行|确认写入|批准执行)[。！!]*$/.test(question)
+    if (cancel && (pending.current || learning || deferral)) {
+      setDeferral(null)
+      pending.current = null
+      setLearning('')
+      setClarifying(false)
+      setInput('')
+      onNotify('已结束追问')
+      return
+    }
+    if (mode === 'auto' && !pending.current && !learning && (approve || cancel)) {
+      const target = messages.slice().reverse().find(m => m.operation?.proposalId && m.operation.state === 'pending')
+      if (target) {
+        setInput('')
+        if (cancel) {
+          patchAssistant(target.id, { operation: { ...target.operation, state: 'cancelled' } })
+          persistOperationState(target, 'cancelled')
+        }
+        else {
+          document.getElementById('assistant-' + target.id)?.scrollIntoView({ block: 'center' })
+          onNotify('请核对方案，在预览卡片上确认执行')
+        }
+        return
+      }
+    }
+    if (mode === 'auto' && !pending.current && !learning && /^(请|帮我|请帮我|给我)*(创建|新建|制定|做|生成)(一个|个)?学习(项目|计划)[。！!]*$/.test(question)) {
+      setLearning(question)
+      setInput('')
+      composerRef.current?.focus()
+      return
+    }
+    const shift = question.match(/^(?:请|帮我)?(?:把|将)?(?:刚才|上面|之前)?(?:的)?第([一二三四五六七八九]|[1-9])个任务(?:的截止日期)?(?:延期|推迟|延后|往后挪)([一二三四五六七八九十]|[1-9]\d?)天[。！!]*$/)
+    if (mode === 'auto' && !pending.current && !learning && shift) {
+      const number = (v: string) => Number(v) || '一二三四五六七八九十'.indexOf(v) + 1
+      const reply = messages.slice().reverse().find(m => m.role === 'assistant' && m.status === 'complete')?.content ?? ''
+      const lines = reply.split('\n').filter(line => /^\s*(?:[-*•]|\d+[.)、])\s*/.test(line))
+      const line = lines[number(shift[1]) - 1] ?? ''
+      const refs = projectTaskRefs(readProjects({ projects }, false)).filter(r => r.task.status !== 'done' && r.task.title)
+      const mentioned = refs.filter(r => line.includes(r.task.title))
+      const candidates = mentioned.length ? mentioned : refs.filter(r => reply.includes(r.task.title))
+      if (!candidates.length) { setSendError('无法从上一条回答定位任务，请输入具体任务名称。'); return }
+      setDeferral({ days: number(shift[2]), ids: candidates.map(r => r.task.id) })
+      setInput('')
+      return
+    }
+    if (deferral) {
+      const index = question.match(/^第?([一二三四五六七八九]|[1-9])个?$/)?.[1]
+      if (index) {
+        const id = deferral.ids[(Number(index) || '一二三四五六七八九'.indexOf(index) + 1) - 1]
+        if (id) chooseDeferral(id)
+        else setSendError('请从当前列表选择任务。')
+        return
+      }
+      setDeferral(null)
+    }
+    if (learning) question = learning + '，补充要求：' + question
+    if (question.length > MAX_QUESTION_CHARS) { setSendError('补充后内容过长，请精简。'); return }
     const epoch = getAiCacheEpoch(userId)
     const token = await getAccessToken()
     if (!isAiCacheEpochCurrent(epoch)) return
     if (!token) { setSendError('登录状态已失效，请重新登录后再试。'); return }
 
     if (activeRequestRef.current || clearLoading) return
-    const useAgent = mode === 'agent' || (mode === 'auto' && (pending.current || needsAnalysis(question, !!messages[messages.length - 1]?.analysis)))
+    const route = autoRoute(question, !!messages[messages.length - 1]?.analysis)
+    const useAgent = mode === 'agent' || (mode === 'auto' && (pending.current || route !== 'stream'))
+    setLearning('')
+    setClarifying(false)
     const assistantId = localId('assistant')
     const userMessage: ChatMessage = {
       id: localId('user'),
@@ -785,7 +864,7 @@ export function AiAssistantPage({
           generation.current = current.conversation.generation
         }
         const run = pending.current ?? new ReadAgent(createCommandContext(projects, { today, permissions: ['plan:read'] }),
-          native, budget ? Number(budget) : undefined, JSON.stringify(recent))
+          native, budget ? Number(budget) : undefined, JSON.stringify(recent), mode === 'auto' && route === 'semantic')
         pending.current = null
         let persisted = false
         const timer = setTimeout(() => { controller.abort(); setSendError('分析超时，请缩小问题范围。') }, 120000)
@@ -795,15 +874,18 @@ export function AiAssistantPage({
               method: 'POST', signal: controller.signal,
               headers: { 'X-PlanFlow-Mode': 'agent-read', 'X-PlanFlow-Tools': useNative ? 'native' : 'json' },
               body: JSON.stringify({ providerConfigId: configId, model: model || undefined, messages: steps,
-                agentTurn: { question, generation: generation.current, canFinish: run.canFinish },
+                agentTurn: { question, generation: generation.current, canFinish: run.canFinish, canChat: run.canChat },
                 timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, maxOutputTokens: 1800 }),
             })
             persisted = result.persisted === true
             return result
           }, guard, () => patchAssistant(assistantId, { analysis: true, agent: agentSnapshot(run) }))
           guard()
-          if (run.waiting) pending.current = run
-          patchAssistant(assistantId, { status: 'complete', content: answer, agent: agentSnapshot(run), persisted })
+          if (run.waiting) {
+            pending.current = run
+            setClarifying(true)
+          }
+          patchAssistant(assistantId, { status: 'complete', content: answer, analysis: !run.direct, agent: run.direct ? undefined : agentSnapshot(run), persisted })
         } finally {
           clearTimeout(timer)
         }
@@ -864,6 +946,9 @@ export function AiAssistantPage({
       const token = await getAccessToken()
       if (!token) throw new Error('登录状态已失效，请重新登录后再试。')
       const cleared = await clearAiConversation(token)
+      setLearning('')
+      setDeferral(null)
+      setClarifying(false)
       generation.current = cleared.generation
       pending.current = null
       setMessages([])
@@ -970,7 +1055,7 @@ export function AiAssistantPage({
                   onClick={() => { setInput(text); composerRef.current?.focus() }}><Icon size={18}/><b>{title}</b><span>{text}</span></button>)}
               </div>
             </div>
-          : messages.map((message, index) => <div key={message.id} className={`ai-assistant-message ${message.role} ${message.status}`}>
+          : messages.map((message, index) => <div key={message.id} id={`assistant-${message.id}`} className={`ai-assistant-message ${message.role} ${message.status}`}>
               {message.role === 'assistant' && <div className="ai-assistant-message-head"><AiAssistantMark size={13}/> <b>{message.analysis ? 'PlanFlow Agent' : 'AI 助手'}</b>{message.model && <span>{message.model}</span>}</div>}
               {message.agent && <AgentProgress answered={index < messages.length - 1} data={message.agent} running={message.status === 'streaming'}/>}
               <div className="ai-assistant-bubble">
@@ -987,6 +1072,11 @@ export function AiAssistantPage({
                           : <span className="muted-paragraph">没有文本回答。</span>}
                 {message.status === 'streaming' && message.content && <span className="ai-stream-cursor" aria-hidden="true"/>}
               </div>
+              {clarifying && pending.current && index === messages.length - 1 && message.agent?.waiting &&
+                <div className="agent-choices">
+                  {message.agent.choices.map(choice => <button key={choice} type="button" onClick={() => void sendQuestion(choice)}>{choice}</button>)}
+                  <button type="button" onClick={() => void sendQuestion('结束追问')}>结束追问</button>
+                </div>}
               {message.role === 'assistant' && message.operation && <AssistantOperation
                 message={message}
                 projects={projects}
@@ -1018,10 +1108,24 @@ export function AiAssistantPage({
 
     <div className="ai-assistant-composer-wrap">
       {sendError && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{sendError}</span></div>}
+      {deferral && <div className="agent-clarify">
+        <b>请核对要延期 {deferral.days} 天的任务</b>
+        <small>选择后填入输入框，发送后生成预览。</small>
+        <div className="agent-choices">{projectTaskRefs(readProjects({ projects }, false)).filter(r => deferral.ids.includes(r.task.id)).map(({ project, stage, task }) =>
+          <button key={task.id} type="button" onClick={() => chooseDeferral(task.id)}>{project.title} / {stage.title} · {task.title}（{task.dueDate || '无截止日期'}）</button>)}
+          <button type="button" onClick={() => setDeferral(null)}>取消</button></div>
+      </div>}
+      {learning && <div className="agent-clarify">
+        <b>想学什么？每天能投入多久？</b>
+        <small>可选择示例后编辑，也可以直接输入目标、期限和休息日。</small>
+        <div className="agent-choices">{['Python 入门，每天 1 小时，周末休息', '英语六级，每天 2 小时，持续 8 周'].map(v =>
+          <button type="button" key={v} onClick={() => { setInput(v); composerRef.current?.focus() }}>{v}</button>)}
+          <button type="button" onClick={() => void sendQuestion('取消')}>取消</button></div>
+      </div>}
         <div className="agent-controls">
           <div role="group" aria-label="回答方式">
             {(['auto','agent','chat'] as const).map((id, i) => <button type="button" key={id} disabled={sending}
-              aria-pressed={mode === id} onClick={() => { pending.current = null; setMode(id) }}>
+              aria-pressed={mode === id} onClick={() => { if (mode !== id) { pending.current = null; setClarifying(false); setLearning(''); setDeferral(null); setMode(id) } }}>
               {i === 0 && <Sparkles size={13}/>}{['自动','深度分析','普通对话'][i]}</button>)}
           </div>
           <button type="button" aria-label="分析选项" title="分析选项" onClick={() => setOptions(true)}><SlidersHorizontal size={16}/></button>
@@ -1042,7 +1146,7 @@ export function AiAssistantPage({
             }}
             maxLength={MAX_QUESTION_CHARS}
             rows={1}
-            placeholder={sending ? '正在生成…' : pending.current ? '补充信息，继续分析…' : mode === 'agent' ? '输入分析目标，仅读取数据…' : '问项目进度、分析工时，或描述要改的内容'}
+            placeholder={sending ? '正在生成…' : learning ? '例如：零基础，想学 Python，每天一小时' : pending.current ? '补充信息，继续分析…' : mode === 'agent' ? '输入分析目标，仅读取数据…' : '问项目进度、分析工时，或描述要改的内容'}
             disabled={sending}
             aria-label="AI 助手输入框"
           />

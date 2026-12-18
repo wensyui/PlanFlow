@@ -14,8 +14,18 @@ export function needsAnalysis(text: string, followup: boolean) {
     || (followup && /^(那|再|其中|这些|哪些|为什么|具体|继续|还|如果|它|他们|上面|刚才)/.test(text))
 }
 
+export function autoRoute(text: string, followup: boolean) {
+  if (/^执行.*操作/.test(text) || isApprovalMessage(text) || classifyAiIntent(text) === 'operation') return 'stream'
+  if (needsAnalysis(text, followup)) return 'analysis'
+  if (/^(你好|您好|嗨|谢谢|早上好|晚上好|hi|hello)[！!。？?\s]*$/i.test(text)
+    || /^(今天|明天|后天|今日)(有)?(什么|哪些)任务[？?。]?$/.test(text)) return 'stream'
+  // Short standalone phrases can stream directly. Let the model interpret implicit goals and references.
+  if (!followup && text.length <= 7 && !/[我忙空赶满险时间项目效率？?]/.test(text)) return 'stream'
+  return 'semantic'
+}
+
 export function agentSnapshot(run: ReadAgent) {
-  return { rounds: run.rounds, tokens: run.tokens, cost: run.missingCost ? null : run.cost, fallback: run.fallback,
+  return { choices: run.choices, rounds: run.rounds, tokens: run.tokens, cost: run.missingCost ? null : run.cost, fallback: run.fallback,
     trace: run.trace.map(line => line.replace(/^\w+/, key => names[key] ?? key)),
     remaining: run.remaining.map(key => names[key] ?? key), waiting: run.waiting, missing: run.missingUsage }
 }

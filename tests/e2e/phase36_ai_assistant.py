@@ -78,17 +78,20 @@ def install_ai_routes(context, state):
             decisions = [
                 {"type": "plan", "steps": ["project_load"]},
                 {"type": "tools", "calls": [{"name": "project_load", "args": {}}]},
-                {"type": "ask", "text": "每天有几小时？"},
+                {"type": "ask", "text": "每天有几小时？", "choices": ["一小时", "两小时"]},
                 {"type": "finish", "text": "已分析项目工作量"},
                 {"type": "tools", "calls": [{"name": "query_projects", "args": {}}]},
                 {"type": "finish", "text": "优先推进测试项目"},
-                {"type": "finish", "text": "已核对今天的空档"},
+                {"type": "finish", "text": "已核对今天的空档\n\n1. 另一项\n2. " + TASK_TITLE},
             ]
             index = state.get("agent_steps", 0)
             state["agent_steps"] = index + 1
             if index == 3:
                 payload = "".join(m["content"] for m in request.post_data_json["messages"])
                 assert "unfinished" in payload and "两小时" in payload
+            assert index < len(decisions), request.post_data_json['agentTurn']
+            if index == 0:
+                assert request.post_data_json["agentTurn"]["canChat"]
             if index == 6:
                 assert "freeMinutes" in "".join(m["content"] for m in request.post_data_json["messages"])
             if index == 4:
@@ -334,15 +337,23 @@ def run_desktop(browser, url, state):
         page.get_by_role("button", name="分析选项").click()
         page.locator(".agent-settings .select-control").wait_for()
         page.locator(".agent-settings button.primary-btn").click()
-        for question, answer in [("分析项目工作量", "每天有几小时？"), ("两小时", "已分析项目工作量"), ("那我应该先做哪个？", "优先推进测试项目"), ("今天 09:00 到 18:00 有哪些空档？", "已核对今天的空档")]:
-            page.get_by_label("AI 助手输入框").fill(question)
-            page.get_by_role("button", name="发送", exact=True).click()
+        for question, answer in [("最近感觉忙了半天没什么成果", "每天有几小时？"), ("两小时", "已分析项目工作量"), ("那我应该先做哪个？", "优先推进测试项目"), ("今天 09:00 到 18:00 有哪些空档？", "已核对今天的空档")]:
+            if question == "两小时":
+                page.locator(".agent-choices").get_by_text("两小时", exact=True).click()
+            else:
+                page.get_by_label("AI 助手输入框").fill(question)
+                page.get_by_role("button", name="发送", exact=True).click()
             page.get_by_text(answer, exact=True).wait_for(timeout=8000)
         assert "40 tokens" in page.locator(".agent-progress").nth(1).text_content()
         assert page.locator(".ai-assistant-message").count() == 10
         page.reload()
         page.wait_for_selector("text=优先推进测试项目", timeout=15000)
         assert page.locator(".ai-assistant-message").count() == 10
+        page.get_by_label("AI 助手输入框").fill("把刚才第二个任务延期三天")
+        page.get_by_role("button", name="发送", exact=True).click()
+        page.locator(".agent-clarify button").first.click()
+        assert TASK_TITLE in page.get_by_label("AI 助手输入框").input_value()
+        page.get_by_label("AI 助手输入框").fill("")
         print("PASS automatic analysis, followup, context and history after reload")
         assert not page.locator(".ai-assistant-back").is_visible()
         # P1-4.1: desktop has no three-dot tool menu; model config and new chat share one row.
@@ -379,6 +390,10 @@ def run_desktop(browser, url, state):
         assert state.get("config_gets", 0) > config_gets, "configs were not refreshed in the background"
         assert state.get("conversation_gets", 0) > conversation_gets, "conversation was not refreshed in the background"
 
+        page.get_by_label("AI 助手输入框").fill("帮我创建一个学习项目")
+        page.get_by_role("button", name="发送", exact=True).click()
+        page.locator(".agent-clarify").get_by_text("取消", exact=True).click()
+        assert not state["chat_requests"]
         page.locator(".ai-assistant-composer textarea").fill("今天有什么任务")
         page.locator(".ai-assistant-composer button[type=submit]").click()
         page.wait_for_selector("text=这是", timeout=15000)
@@ -451,6 +466,12 @@ def run_desktop(browser, url, state):
         page.locator(".ai-assistant-composer textarea").fill("把今天的测试任务的截止日期改为12/15")
         page.get_by_role("button", name="发送").click()
         page.wait_for_selector(".ai-op-preview", timeout=15000)
+        before_approval = len(state["chat_requests"])
+        page.get_by_label("AI 助手输入框").fill("就按刚才的方案来")
+        page.get_by_role("button", name="发送", exact=True).click()
+        page.get_by_text("请核对方案，在预览卡片上确认执行", exact=True).wait_for(timeout=5000)
+        assert len(state["chat_requests"]) == before_approval
+        assert task_due_date(TASK_TITLE)(STATE["data"].get("ai-user") or []) == state["tomorrow"]
         preview_text = page.locator(".ai-op-preview").last.inner_text()
         assert "修改任务" in preview_text, preview_text
         assert TASK_TITLE in preview_text, preview_text

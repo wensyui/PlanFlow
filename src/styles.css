@@ -3432,3 +3432,10 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
   45% { transform: translateY(1px) scale(1.12,.88); }
 }
 @media (prefers-reduced-motion: reduce) { .ai-thinking i { animation: none; } }
+
+.agent-clarify { max-height: 28vh; overflow-y: auto; display: grid; gap: 6px; padding: 12px; background: #f2f4ff; border-radius: 14px; font-size: 14px; }
+.agent-clarify small { color: var(--muted); }
+.agent-choices { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 4px; }
+.agent-choices button { background: var(--panel); border: 1px solid #cdd2fa; color: #4e57b5; border-radius: 16px; padding: 7px 12px; font-size: 13px; text-align: left; overflow-wrap: anywhere; }
+.agent-choices button:hover { background: #e9ecff; }
+.agent-choices button:last-child { border-color: transparent; background: transparent; color: var(--muted); }

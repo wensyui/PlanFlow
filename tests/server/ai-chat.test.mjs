@@ -348,7 +348,9 @@ try {
     const saved = []
     store.saveAgentTurn = async (...args) => { saved.push(args); return true }
     const provider = new MockProvider()
-    for (const [decision, canFinish, persisted] of [
+    for (const [decision, canFinish, persisted, canChat = false] of [
+      [{ type: 'chat', text: 'Greeting' }, false, false],
+      [{ type: 'chat', text: 'Greeting' }, false, true, true],
       [{ type: 'tools', calls: [{ name: 'query_projects', args: {} }] }, false, false],
       [{ type: 'ask', text: 'Which?' }, false, true],
       [{ type: 'finish', text: 'Answer' }, false, false],
@@ -357,11 +359,11 @@ try {
       provider.result = { ...provider.result, text: JSON.stringify(decision) }
       const response = await callChat(makeRequest(owner, {
         messages: [{ role: 'user', content: 'private tool context' }],
-        agentTurn: { question: 'Goal', generation: 3, canFinish },
+        agentTurn: { question: 'Goal', generation: 3, canFinish, canChat },
       }, { headers: { 'X-PlanFlow-Mode': 'agent-read' } }), makeDeps(store, provider))
       assert.equal((await response.json()).persisted, persisted)
     }
-    assert.deepEqual(saved.map(a => a.slice(0, 4)), [[owner, 3, 'Goal', 'Which?'], [owner, 3, 'Goal', 'Answer']])
+    assert.deepEqual(saved.map(a => a.slice(0, 4)), [[owner, 3, 'Goal', 'Greeting'], [owner, 3, 'Goal', 'Which?'], [owner, 3, 'Goal', 'Answer']])
   })
 
   test('mutate mode returns a server-validated proposal without executing it', async () => {

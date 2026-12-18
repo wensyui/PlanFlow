@@ -214,6 +214,7 @@ export interface AiChatStore {
 
 export interface AiChatDependencies {
   agentRead?: boolean
+  semantic?: boolean
   nativeTools?: boolean
   store: AiChatStore
   keyring: AiKeyring
@@ -697,6 +698,11 @@ export async function runAiChat(
       timeContext.text,
       '你是 PlanFlow 只读分析助手。按顺序拼接用户消息。不要输出推理过程。每轮选择工具或只输出一个 JSON 对象。',
       deps.nativeTools ? '优先原生函数调用。工具的结果在后续请求中作为数据提供。' : '通过 JSON 选择工具。',
+      deps.semantic
+        ? '根据当前诉求和近期上下文直接选择下一步。纯闲聊、通用知识用 {"type":"chat","text":"回答"}。涉及个人事实必须查工具，禁止用 chat 跳过查询。修改意图不清时先追问，不能声称执行。'
+        : '本轮需要查询或追问。',
+      '忙但没成果时结合完成量、工时和专注分析。时间是否够用时查询空档并比较连续时长，缺工作时间窗先问。延期风险先定位项目并查询任务。指代不明、同名目标时列出可区分的选项，不能猜测。',
+      '每次只追问最重要的缺失信息，适合选择时输出 {"type":"ask","text":"问题","choices":["选项一","选项二"]}，最多5项，每项不超过48字。选项只能补充信息。',
       '复杂目标先返回 {"type":"plan","steps":["query_projects","project_load"]}，按需要选择最多6个不同工具，计划不执行查询。可根据结果修改一次计划。',
       '已完成计划后再总结。最后一轮只总结或说明缺失信息。工具报错须调整参数或说明限制。',
       'available_time 只代表指定时间窗内计划空白，含周末，不代表个人全部可工作时间。',

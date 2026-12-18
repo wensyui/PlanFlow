@@ -103,6 +103,22 @@ try {
     return reply(finish)
   }, noop, noop)
   assert.equal(free.trace.length, 1)
+  const chat = { type: 'chat', text: '普通回答' }
+  await assert.rejects(run(make(), chat, chat), /有效/)
+  const semantic = new ReadAgent(context, true, undefined, '', true)
+  assert.equal(await run(semantic, chat), '普通回答')
+  assert.equal(semantic.direct, true)
+  const clarification = make()
+  await run(clarification, { type: 'ask', text: '哪个项目？', choices: ['论文', '博客', null, '论文', ''] })
+  assert.deepEqual(clarification.choices, ['论文', '博客'])
+  let resumed = false
+  await clarification.run('第二个', async messages => {
+    assert.ok(messages.map(m => m.content).join('').includes('选择：博客'))
+    if (resumed) return reply(finish)
+    resumed = true
+    return reply(call('query_projects'))
+  }, noop, noop)
+  assert.equal(clarification.waiting, false)
   const limited = new ReadAgent(context, true, 0.01)
   await assert.rejects(limited.run('test', async () => ({ ...reply(batch), costCny: 0.02 }), noop, noop), /额度/)
   assert.equal(limited.rounds, 1)

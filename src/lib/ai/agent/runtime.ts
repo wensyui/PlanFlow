@@ -24,7 +24,7 @@ function explicitWindow(text: string, today: string) {
 }
 
 type Call = { name: string; args: Record<string, unknown> }
-type Decision = { type: 'plan'; steps: string[] } | { type: 'tools'; calls: Call[] } | { type: 'ask' | 'finish'; text: string }
+type Decision = { type: 'plan'; steps: string[] } | { type: 'tools'; calls: Call[] } | { type: 'ask' | 'finish' | 'chat'; text: string; choices?: string[] }
 export type AgentReply = { reply: string; persisted?: boolean; costCny?: number | null; usage: { totalTokens: number | null }; usageRecorded: boolean }
 export type AgentStep = (messages: { role: 'user'; content: string }[], native: boolean) => Promise<AgentReply>
 
@@ -35,8 +35,11 @@ export function parseAgentDecision(text: string): Decision | null {
       new Set(d.steps).size === d.steps.length && d.steps.every((name: unknown) => tools.some(t => t.name === name))) {
       return { type: 'plan', steps: d.steps }
     }
-    if ((d.type === 'ask' || d.type === 'finish') && typeof d.text === 'string' && d.text.trim()) {
-      return { type: d.type, text: d.text.trim() }
+    if ((d.type === 'ask' || d.type === 'finish' || d.type === 'chat') && typeof d.text === 'string' && d.text.trim()) {
+      const choices = d.type === 'ask' && Array.isArray(d.choices)
+        ? [...new Set<string>(d.choices.filter((v: unknown) => typeof v === 'string' && v.trim() && v.length <= 48).map((v: string) => v.trim()))].slice(0, 5)
+        : []
+      return { type: d.type, text: d.text.trim(), choices }
     }
     if (d.type === 'tools' && Array.isArray(d.calls) && d.calls.length > 0 && d.calls.length <= 4 &&
       d.calls.every((c: Call) => tools.some(t => t.name === c?.name) && c.args && typeof c.args === 'object' && !Array.isArray(c.args))) {
@@ -52,6 +55,9 @@ export class ReadAgent {
   tokens = 0
   missingUsage = false
   waiting = false
+  choices: string[] = []
+  direct = false
+  get canChat() { return this.semantic && !this.plan.length && !this.needAvailability && !this.trace.length }
   private history: string[] = []
   private observations: string[] = []
   private seen = new Set<string>()
@@ -66,7 +72,7 @@ export class ReadAgent {
   get remaining() { return [...new Set(this.needAvailability ? ['available_time', ...this.plan] : this.plan)].filter(name => !this.completed.has(name)) }
   private corrections = 0
 
-  constructor(private context: AiCommandContext, private native = true, private budget?: number, private recent = '') {}
+  constructor(private context: AiCommandContext, private native = true, private budget?: number, private recent = '', private semantic = false) {}
 
   private async observe(call: Call, guard: () => void) {
     guard()
@@ -97,7 +103,10 @@ export class ReadAgent {
   async run(input: string, step: AgentStep, guard: () => void, progress: () => void) {
     if (this.rounds && !this.waiting) throw new Error('请重新发起分析。')
     this.waiting = false
-    this.history.push(input)
+    const ordinal = input.trim().match(/^第?([1-5一二三四五])(?:个|项)?[。！!]?$/)?.[1]
+    const selected = ordinal && this.choices['12345一二三四五'.indexOf(ordinal) % 5]
+    this.history.push(selected ? input + '（选择：' + selected + '）' : input)
+    this.choices = []
     if (this.history.join('').length > 6000) throw new Error('补充内容过长，请精简后重新发起分析。')
     this.needAvailability ||= asksAvailability(input)
     if (this.needAvailability && !this.completed.has('available_time')) {
@@ -147,7 +156,7 @@ export class ReadAgent {
       this.cost += result.costCny ?? 0
       this.missingCost ||= result.costCny == null
       const d = parseAgentDecision(result.reply)
-      if (!d || (d.type === 'finish' && !this.canFinish)) {
+      if (!d || (d.type === 'chat' && !this.canChat) || (d.type === 'finish' && !this.canFinish)) {
         if (++this.corrections > 1) throw new Error('模型未返回有效的只读决策，请更换模型或重试。')
         this.observations.push('上次决策无效，请按协议调用可用工具或追问，成功查询后才能总结。')
         continue
@@ -159,9 +168,11 @@ export class ReadAgent {
         continue
       }
       if (d.type !== 'tools') {
+        this.direct = d.type === 'chat'
         this.waiting = d.type === 'ask'
+        this.choices = d.choices ?? []
         if (this.waiting && this.rounds === 8) throw new Error('已达到轮次上限，请补充信息后重新分析。')
-        if (this.waiting) this.history.push('追问：' + d.text)
+        if (this.waiting) this.history.push('追问：' + d.text + ' 选项：' + this.choices.join('、'))
         return d.text
       }
       await this.query(d.calls, guard, progress)
