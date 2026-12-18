@@ -1024,6 +1024,20 @@ try {
     assert.equal(assistant.error_code, 'provider_aborted')
   })
 
+  test('each plan supplement persists a visible exchange without model calls', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    const provider = new MockProvider([])
+    for (const [question, planStep] of [['帮我创建一个学习项目', 'subject'], ['英语六级', 'hours'], ['每天两小时', 'duration']]) {
+      const events = await collect(userId, { question, planStep, feature: 'auto', clientMessageId: planStep },
+        makeDeps(store, provider, { conversationStore }))
+      assert.equal(events.at(-1).data.persisted, true)
+      assert.equal(conversationStore.messages.at(-2).content, question)
+      assert.equal(conversationStore.messages.at(-1).content, events.find(e => e.event === 'answer').data.delta)
+    }
+    assert.equal(provider.calls.length, 0)
+  })
+
   test('persists user and assistant messages and uses stored history, not client history', async () => {
     const store = new MockStore(await makeConfig())
     const conversationStore = new MockConversationStore()

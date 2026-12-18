@@ -822,17 +822,14 @@ export function AiAssistantPage({
     const plan = mode === 'auto' && !flow.reader ? planInput(question, today, prior) : undefined
     if (plan) {
       if (goalSummary(plan).length > MAX_QUESTION_CHARS - 100) { setSendError('补充后内容过长，请精简。'); return }
-      if (clarification(plan)) {
-        flow.ask(plan)
-        renderFlow(n => n + 1)
-        setInput('')
-        setSendError('')
-        composerRef.current?.focus()
-        return
+      if (!clarification(plan)) {
+        plan.start ||= today
+        question = planPrompt(plan, today)
       }
-      plan.start ||= today
-      question = planPrompt(plan, today)
     }
+    const planStep = plan && clarification(plan)
+      ? !plan.subject ? 'subject' : !plan.hours ? 'hours' : !plan.duration ? 'duration' : 'start'
+      : undefined
     if (question.length > MAX_QUESTION_CHARS) { setSendError('补充后内容过长，请精简。'); return }
     const epoch = getAiCacheEpoch(userId)
     const route = mode === 'agent' || flow.reader ? 'analysis' : mode === 'chat' || plan ? 'stream'
@@ -923,8 +920,9 @@ export function AiAssistantPage({
         }
         return
       }
-      const built = buildChatContext(projects, question, { today })
-      await streamAiChat(token, question, built.context, {
+      const context = planStep ? null : buildChatContext(projects, question, { today }).context
+      await streamAiChat(token, question, context, {
+        planStep,
         providerConfigId: configId,
         ...(model ? { model } : {}),
         feature: 'auto',
@@ -940,7 +938,7 @@ export function AiAssistantPage({
               persistOperationState(previousPreview, 'cancelled')
             }
           }
-          if (event.event === 'answer') turn.response += (event.data as { delta?: string }).delta ?? ''
+          if (!planStep && event.event === 'answer') turn.response += (event.data as { delta?: string }).delta ?? ''
           if (event.event === 'done') outcome = 'complete'
           if (event.event === 'error') outcome = 'failed'
           handleStreamEvent(assistantId, event)
@@ -960,6 +958,10 @@ export function AiAssistantPage({
     } finally {
       if (flow.owns(turn)) {
         flow.finish(turn, outcome)
+        if (planStep && plan && flow.phase === 'complete') {
+          flow.ask(plan)
+          requestAnimationFrame(() => composerRef.current?.focus())
+        }
         setSending(false)
       }
     }

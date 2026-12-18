@@ -164,6 +164,8 @@ def install_ai_routes(context, state):
             feature = body.get("feature", "query")
             operation = state.get("operation")
             answer = state.get("answer", "这是 **流式回答**。\n\n| 列 | 值 |\n| --- | --- |\n| A | 1 |\n\n```js\nconsole.log(1)\n```")
+            if body.get("planStep"):
+                answer = "请补充计划信息？"
             usage_recorded = state.get("usage_recorded", True)
             meta_feature = "mutate" if feature == "mutate" and operation is not None else "query"
             meta = sse("meta", {
@@ -395,16 +397,26 @@ def run_desktop(browser, url, state):
         page.locator(".agent-clarify").get_by_text("Python 入门", exact=False).click()
         page.locator(".agent-clarify").get_by_text("4 周", exact=True).wait_for()
         page.locator(".agent-clarify").get_by_text("取消", exact=True).click()
-        assert not state["chat_requests"]
+        assert [r.get("planStep") for r in state["chat_requests"][-2:]] == ["subject", "duration"]
+        assert "帮我创建一个学习项目" in page.locator(".ai-assistant-message.user").nth(-2).inner_text()
         def submit_goal(value):
             page.get_by_label("AI 助手输入框").fill(value)
             page.get_by_role("button", name="发送", exact=True).click()
+        state["answer"] = "逐条输入完成"
+        for value in ["帮我创建一个学习项目", "英语六级", "每天两小时", "周末休息", "持续八周"]:
+            submit_goal(value)
+            if value != "持续八周":
+                page.locator(".agent-clarify").wait_for()
+                assert page.locator(".ai-assistant-message.user").last.inner_text().strip() == value
+        page.get_by_text("逐条输入完成", exact=True).wait_for(timeout=12000)
+        assert all(x in state["chat_requests"][-1]["question"] for x in ["英语六级", "每天 2 小时", "周末休息", "持续 8 周"])
         submit_goal("帮我制定一个学习计划，周末休息，每天一小时")
         page.locator(".agent-clarify").get_by_text("英语六级", exact=True).click()
         submit_goal("每天改为两小时")
         page.locator(".agent-clarify").get_by_text("8 周", exact=True).wait_for()
         assert "每天 2 小时" in page.locator(".agent-clarify").inner_text()
-        assert not state["chat_requests"]
+        assert state["chat_requests"][-1]["question"] == "每天改为两小时"
+        assert page.locator(".ai-assistant-message.user").last.inner_text().strip() == "每天改为两小时"
         state["answer"] = "已收到八周安排"
         page.locator(".agent-clarify").get_by_text("8 周", exact=True).click()
         page.get_by_text("已收到八周安排", exact=True).wait_for(timeout=12000)
@@ -423,6 +435,7 @@ def run_desktop(browser, url, state):
         del state["answer"]
         submit_goal("帮我创建一个学习项目")
         page.locator(".agent-clarify").get_by_text("Python 入门", exact=False).click()
+        page.locator(".agent-clarify").get_by_text("4 周", exact=True).wait_for()
         page.locator(".ai-assistant-composer textarea").fill("今天有什么任务")
         page.locator(".ai-assistant-composer button[type=submit]").click()
         page.wait_for_selector("text=这是", timeout=15000)

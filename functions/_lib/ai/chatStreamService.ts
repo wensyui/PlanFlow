@@ -94,6 +94,7 @@ const MAX_MUTATE_OUTPUT_TOKENS = 4_096
 
 export interface AiChatStreamInput {
   question?: unknown
+  planStep?: unknown
   clientMessageId?: unknown
   messages?: unknown
   feature?: unknown
@@ -153,6 +154,7 @@ export interface AiChatStreamDependencies {
 
 interface ParsedStreamInput {
   question: string
+  planQuestion?: string
   clientMessageId: string
   messages: AIMessage[]
   feature: 'query' | 'mutate' | 'auto'
@@ -165,7 +167,7 @@ interface ParsedStreamInput {
 }
 
 const STREAM_INPUT_KEYS = [
-  'question', 'clientMessageId', 'messages', 'feature', 'timeZone', 'context',
+  'question', 'planStep', 'clientMessageId', 'messages', 'feature', 'timeZone', 'context',
   'providerConfigId', 'model', 'maxOutputTokens', 'temperature',
 ] as const
 
@@ -240,8 +242,17 @@ function parseStreamInput(input: AiChatStreamInput): ParsedStreamInput {
   if (totalChars > AI_CHAT_MAX_TOTAL_CHARS) {
     throw invalidRequest(`消息总长度不能超过 ${AI_CHAT_MAX_TOTAL_CHARS} 字符`)
   }
+  const prompts = new Map([
+    ['subject', '你想学什么，或者希望达到什么目标？'],
+    ['hours', '每天能投入多长时间？可以同时补充学习周期和休息日。'],
+    ['duration', '计划持续多久？也可以直接告诉我截止日期。'],
+    ['start', '请补充有效的开始日期。'],
+  ])
+  const planQuestion = typeof input.planStep === 'string' ? prompts.get(input.planStep) : undefined
+  if (input.planStep !== undefined && (!planQuestion || input.feature !== 'auto')) throw invalidRequest('无效的计划追问')
   return {
     question,
+    planQuestion,
     clientMessageId: parseClientMessageId(input.clientMessageId),
     messages,
     feature: parseFeature(input.feature),
@@ -762,6 +773,19 @@ export async function* runAiChatStream(
       intent: flexIntent ? 'flex' : effectiveIntent,
       replayed: false,
     },
+  }
+  if (values.planQuestion) {
+    const persisted = await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
+      status: 'complete', content: values.planQuestion, operation: null, usage: null, finish_reason: 'stop', error_code: null,
+    })
+    if (persisted === 'stale') {
+      yield errorEvent(new HttpError(409, 'conversation_cleared', '当前会话已清除'), false)
+      return
+    }
+    if (persisted === 'ok') await trimConversation(deps, userId, conversation, generation)
+    yield { event: 'answer', data: { delta: values.planQuestion } }
+    yield { event: 'done', data: { finishReason: 'stop', messageId: assistantMessage?.id ?? null, usageRecorded: false, persisted: persisted === 'ok' } }
+    return
   }
   yield { event: 'status', data: { phase: 'generating' } }
 
