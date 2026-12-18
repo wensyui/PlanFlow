@@ -1046,7 +1046,7 @@ try {
   test('pending check-in edits retain the draft and cannot switch targets', async () => {
     const store = new MockStore(await makeConfig())
     const conversationStore = new MockConversationStore()
-    const draft = { type: 'checkin_task.create', target: {}, changes: { title: '招聘网站每日浏览', reminderTime: '08:00' } }
+    const draft = { type: 'checkin_task.create', target: {}, changes: { title: '招聘网站每日浏览', reminderTime: '09:30' } }
     conversationStore.messages.push(historyMessage({ id: 'a1', seq: 1, role: 'assistant', content: '',
       operation: { proposalId: 'draft-id', operation: draft, state: 'pending' } }))
     const provider = new MockProvider([{ type: 'text', delta: JSON.stringify({ action: {
@@ -1054,6 +1054,11 @@ try {
     } }) }, { type: 'finish', reason: 'stop' }])
     const deps = { ...makeDeps(store, provider, { conversationStore }), now: () => new Date('2026-12-18T08:00:00Z') }
     const request = { feature: 'auto', reviseCheckin: 'draft-id', timeZone: 'UTC' }
+    const pending = await collect(userId, { ...request, clientMessageId: 'pending-reminder', question: '再增加每天早上8点的提醒' }, deps)
+    assert.deepEqual(pending.find(e => e.event === 'operation').data.operation, {
+      type: 'checkin_task.create', target: {}, changes: { title: '招聘网站每日浏览', reminderEnabled: true, reminderTime: '08:00' },
+    })
+    assert.equal(provider.calls.length, 0)
     const events = await collect(userId, { ...request, clientMessageId: 'dates', question: '开始日期改为今天，结束为这个月底' }, deps)
     const action = events.find(e => e.event === 'operation').data.operation
     assert.equal(action.type, draft.type)
@@ -1069,7 +1074,7 @@ try {
       makeDeps(store, suggest, { conversationStore }))
     const revised = suggested.find(e => e.event === 'operation').data.operation
     assert.equal(revised.changes.endDate, '2027-03-01')
-    assert.equal(revised.changes.reminderTime, '08:00')
+    assert.equal(revised.changes.reminderTime, '09:30')
     assert.match(suggest.calls[0].request.messages[0].content, /禁止改其他打卡/)
   })
 

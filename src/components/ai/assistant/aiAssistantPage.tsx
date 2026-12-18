@@ -409,7 +409,7 @@ export function AiAssistantPage({
   const [budget, setBudget] = useState('')
   const generation = useRef<number | null>(null)
   const [deferral, setDeferral] = useState<{ days: number; ids: string[] } | null>(null)
-  const [references, setReferences] = useState<ReferenceChoice[]>([])
+  const [references, setReferences] = useState<(ReferenceChoice & { proposalId?: string })[]>([])
   const [flow] = useState(() => new AgentFlow())
   const [, renderFlow] = useState(0)
   const draft = flow.draft
@@ -771,7 +771,7 @@ export function AiAssistantPage({
     }
   }
 
-  async function sendQuestion(text = input) {
+  async function sendQuestion(text = input, selectedProposal?: string) {
     let question = text.trim()
     if (!question || flow.busy || sending || conversationLoading || clearLoading) return
     if (!cloudSession || !userId) { onLogin(); return }
@@ -848,7 +848,27 @@ export function AiAssistantPage({
     }
     const revise = /^(?:那|还是|请|把)?(?:每天|每日|周末|持续|改为|改成|改学|换成|目标改为|主题改为|从.+开始|周期|调整为|不休息|下周一开始|明天开始|截止到)/.test(question)
     const prior = switching ? undefined : draft ?? (revise ? flow.priorPlan : undefined)
-    const checkin = checkinDraft(question)
+    const reminder = mode === 'auto' && checkinReminderEdit(question)
+    const checkin = selectedProposal && reminder
+      ? messages.find(m => m.operation?.proposalId === selectedProposal && m.operation.state === 'pending')
+      : checkinDraft(question)
+    if (reminder && !checkin && !draft && (!flow.reader || selectedProposal)) {
+      const choices = messages.slice(-40).reverse().flatMap(message => {
+        const stored = message.operation
+        const action = stored?.operation as { type?: string; changes?: { title?: string } } | null
+        if (stored?.state !== 'pending' || !stored.proposalId || action?.type !== 'checkin_task.create' || !action.changes?.title) return []
+        const minutes = (Date.now() - Date.parse(message.createdAt)) / 60000
+        if (minutes > 10) return []
+        return [{ label: '待创建 · ' + action.changes.title, question, proposalId: stored.proposalId }]
+      })
+      if (choices.length) {
+        setReferences(choices)
+        setSendError('')
+      } else {
+        setSendError('要给哪个任务或打卡设置提醒？请补充名称，例如「给招聘网站每日浏览打卡设置每天早上8点提醒」。')
+      }
+      return
+    }
     const appliedId = checkin?.operation?.state === 'applied' ? checkin.operation.resultId : undefined
     if (checkin?.operation?.state === 'applied' && (!appliedId || !getPlanMeta([...projects]).checkinTasks.some(item => item.id === appliedId))) {
       setSendError('未找到刚才应用的打卡，请指定打卡名称。')
@@ -1194,7 +1214,7 @@ export function AiAssistantPage({
       {references.length > 0 && <div className="agent-clarify">
         <b>你指的是哪一个？</b>
         <div className="agent-choices">{references.map((choice, index) =>
-          <button type="button" key={index} onClick={() => void sendQuestion(choice.question)}>{choice.label}</button>)}
+          <button type="button" key={index} onClick={() => void sendQuestion(choice.question, choice.proposalId)}>{choice.label}</button>)}
           <button type="button" onClick={resetFlow}>取消</button></div>
       </div>}
       {deferral && <div className="agent-clarify">

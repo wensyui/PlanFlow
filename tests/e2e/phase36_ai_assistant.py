@@ -555,6 +555,33 @@ def run_desktop(browser, url, state):
         page.wait_for_selector('[data-ai-operation-state="applied"]', timeout=15000)
         assert page.locator('[data-ai-operation-state="applied"]').count() >= 1
 
+        state["operation"] = {"type": "checkin_task.create", "target": {}, "changes": {"title": "招聘网站每日浏览"}}
+        submit_goal("帮我生成一个打卡：招聘网站每日浏览")
+        pending = page.locator("[data-ai-action-preview]").last
+        pending.get_by_label("提醒时间").wait_for(timeout=10000)
+        assert pending.get_by_label("每日提醒").input_value() == "关闭"
+        state["operation"]["changes"].update({"reminderEnabled": True, "reminderTime": "08:00"})
+        submit_goal("再增加每天早上8点的提醒")
+        page.wait_for_function("""() => [...document.querySelectorAll('[aria-label="提醒时间"]')].some(el => el.value === '08:00')""", timeout=10000)
+        assert state["chat_requests"][-1]["reviseCheckin"]
+        assert not state["chat_requests"][-1].get("appliedCheckinId")
+        assert page.locator("[data-ai-action-preview]").count() == 1
+        assert pending.get_by_label("标题").input_value() == "招聘网站每日浏览"
+        assert pending.get_by_label("每日提醒").input_value() == "开启"
+        assert not has_checkin("招聘网站每日浏览")(STATE["data"].get("ai-user") or [])
+        saved_draft = state["operation"]
+        state["operation"] = None
+        submit_goal("今天有什么任务")
+        page.locator(".ai-assistant-message.assistant").last.locator(".ai-md-table").wait_for(timeout=10000)
+        state["operation"] = saved_draft
+        state["operation"]["changes"]["reminderTime"] = "08:30"
+        submit_goal("再增加每天早上8点半的提醒")
+        page.get_by_role("button", name="待创建 · 招聘网站每日浏览").click(timeout=5000)
+        page.wait_for_function("""() => [...document.querySelectorAll('[aria-label="提醒时间"]')].some(el => el.value === '08:30')""", timeout=10000)
+        assert page.locator("[data-ai-action-preview]").count() == 1
+        pending.get_by_role("button", name="取消").click()
+        print("PASS pending check-in reminder without initial confirmation")
+
         state["operation"] = {
             "type": "checkin_task.create",
             "changes": {"title": "洗澡"},

@@ -3,7 +3,7 @@ const CORE = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon
 
 async function cacheBuildAssets(cache) {
   try {
-    const response = await fetch('/')
+    const response = await fetch('/', { cache: 'no-cache' })
     if (!response.ok) return
     const html = await response.text()
     const urls = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(match => match[1])
@@ -118,7 +118,7 @@ self.addEventListener('fetch', event => {
     return
   }
 
-  event.respondWith(fetch(event.request).then(response => {
+  event.respondWith(fetch(event.request, isNavigation ? { cache: 'no-cache' } : undefined).then(response => {
     if (response.ok) {
       const copy = response.clone()
       void caches.open(CACHE).then(cache => cache.put(event.request, copy))
