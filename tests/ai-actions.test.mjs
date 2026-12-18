@@ -196,6 +196,23 @@ try {
     assert.equal(projects[0].stages[0].tasks[0].dueDate, '2026-12-01')
   })
 
+  test('check-in reminder survives preview edits and confirmation', () => {
+    const projects = projectsWithMeta()
+    const action = { type: 'checkin_task.update', target: { checkinTaskId: 'c1' }, changes: { reminderTime: '08:00' } }
+    const parsed = parseAiActionProposal(action, { today: TODAY })
+    const built = buildAiActionCandidate(projects, parsed.value, options())
+    assert.equal(built.value.candidate.after.reminderEnabled, true)
+    const edited = editAiActionCandidate(built.value, { reminderTime: '08:30' }, projects, options())
+    const executed = executeAiActionCandidate(edited.value, projects, options())
+    const task = getPlanMeta(executed.value.projects).checkinTasks[0]
+    assert.equal(task.reminderTime, '08:30')
+    assert.equal(task.reminderEnabled, true)
+    assert.equal(task.title, '洗澡')
+    for (const changes of [{ reminderTime: '24:00' }, { reminderEnabled: 'true' }]) {
+      assert.equal(parseAiActionProposal({ ...action, changes }, { today: TODAY }).ok, false)
+    }
+  })
+
   test('creates a standing check-in without inventing start/end dates and never creates a task', () => {
     const projects = projectsWithMeta()
     const action = parseAiActionProposal({

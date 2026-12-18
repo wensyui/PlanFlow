@@ -1024,6 +1024,36 @@ try {
     assert.equal(assistant.error_code, 'provider_aborted')
   })
 
+  test('pending check-in edits retain the draft and cannot switch targets', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    const draft = { type: 'checkin_task.create', target: {}, changes: { title: '招聘网站每日浏览', reminderTime: '08:00' } }
+    conversationStore.messages.push(historyMessage({ id: 'a1', seq: 1, role: 'assistant', content: '',
+      operation: { proposalId: 'draft-id', operation: draft, state: 'pending' } }))
+    const provider = new MockProvider([{ type: 'text', delta: JSON.stringify({ action: {
+      type: 'checkin_task.update', target: { checkinTaskTitle: '每日阅读' }, changes: { startDate: '2026-12-18' },
+    } }) }, { type: 'finish', reason: 'stop' }])
+    const deps = { ...makeDeps(store, provider, { conversationStore }), now: () => new Date('2026-12-18T08:00:00Z') }
+    const request = { feature: 'auto', reviseCheckin: 'draft-id', timeZone: 'UTC' }
+    const events = await collect(userId, { ...request, clientMessageId: 'dates', question: '开始日期改为今天，结束为这个月底' }, deps)
+    const action = events.find(e => e.event === 'operation').data.operation
+    assert.equal(action.type, draft.type)
+    assert.deepEqual(action.changes, { ...draft.changes, reminderEnabled: true, startDate: '2026-12-18', endDate: '2026-12-31' })
+    assert.equal(provider.calls.length, 0)
+    const bad = await collect(userId, { ...request, clientMessageId: 'infer', question: '你根据我的情况自己考虑开始结束日期' }, deps)
+    assert.ok(bad.some(e => e.event === 'error'))
+    assert.ok(!bad.some(e => e.event === 'operation'))
+    const suggest = new MockProvider([{ type: 'text', delta: JSON.stringify({ action: {
+      ...draft, changes: { title: draft.changes.title, startDate: '2026-12-18', endDate: '2027-03-01' },
+    } }) }, { type: 'finish', reason: 'stop' }])
+    const suggested = await collect(userId, { ...request, clientMessageId: 'recommend', question: '你根据我的情况自己考虑开始结束日期' },
+      makeDeps(store, suggest, { conversationStore }))
+    const revised = suggested.find(e => e.event === 'operation').data.operation
+    assert.equal(revised.changes.endDate, '2027-03-01')
+    assert.equal(revised.changes.reminderTime, '08:00')
+    assert.match(suggest.calls[0].request.messages[0].content, /禁止改其他打卡/)
+  })
+
   test('each plan supplement persists a visible exchange without model calls', async () => {
     const store = new MockStore(await makeConfig())
     const conversationStore = new MockConversationStore()

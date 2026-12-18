@@ -567,12 +567,21 @@ def run_desktop(browser, url, state):
         assert page.locator('.ai-op-preview').last.locator('input[aria-label="标题"]').input_value() == "洗澡"
         assert page.locator('.ai-op-preview').last.locator('input[aria-label="开始日期"]').input_value() == ""
         assert page.locator('.ai-op-preview').last.locator('input[aria-label="结束日期"]').input_value() == ""
+        state["operation"]["changes"].update({"startDate": "2026-12-18", "endDate": "2026-12-31"})
+        submit_goal("开始日期改为今天，结束为这个月底")
+        page.wait_for_function("""() => Array.from(document.querySelectorAll('[aria-label="结束日期"]')).some(el => el.value === '2026-12-31')""")
+        assert state["chat_requests"][-1].get("reviseCheckin")
+        assert page.locator("[data-ai-action-preview]").count() == 1
+        assert not has_checkin("洗澡")(STATE["data"].get("ai-user") or [])
+        page.locator(".ai-op-preview").last.get_by_label("提醒时间").fill("08:00")
+        assert page.locator(".ai-op-preview").last.get_by_label("每日提醒").input_value() == "开启"
         page.locator(".ai-op-preview").last.get_by_role("button", name="确认应用").click()
         page.locator(".ai-op-preview").last.get_by_text("已应用到本地").first.wait_for(timeout=10000)
         wait_operation_state(state, "applied")
         assert wait_cloud(has_checkin("洗澡")), "confirmed check-in did not reach updateProjects"
         checkin = find_checkin("洗澡")(STATE["data"].get("ai-user") or [])
-        assert checkin and checkin.get("startDate") == "" and checkin.get("endDate") == "", checkin
+        assert checkin and checkin.get("startDate") == "2026-12-18" and checkin.get("endDate") == "2026-12-31", checkin
+        assert checkin.get("reminderEnabled") and checkin.get("reminderTime") == "08:00", checkin
         assert has_task("洗澡")(STATE["data"].get("ai-user") or []) is False
 
         state["operation"] = {

@@ -25,6 +25,8 @@ try {
   const { classifyAiIntent } = require(path.join(outDir, 'src', 'lib', 'ai', 'intent.js'))
 
   const cases = [
+    ['算了，要给这个六级备考打卡增加一个每日提醒，每天8点提醒打卡', 'operation'],
+    ['如何设置打卡提醒', 'chat'],
     ['今天有什么任务', 'query'],
     ['今天有哪些任务', 'query'],
     ['明天有哪些任务', 'query'],

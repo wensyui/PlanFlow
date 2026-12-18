@@ -56,8 +56,8 @@ function viewOf(candidate: FlatActionCandidate): PreviewView {
     const item = candidate.candidate
     return {
       type: item.type,
-      target: item.labels.checkinTaskTitle ?? '新的常驻打卡',
-      fields: ['title', 'description', 'startDate', 'endDate'],
+      target: item.labels.checkinTaskTitle ?? item.after?.title ?? '新的常驻打卡',
+      fields: ['title', 'description', 'startDate', 'endDate', 'reminderEnabled', 'reminderTime'],
       before: item.before as unknown as Record<string, unknown> | null,
       after: item.after as unknown as Record<string, unknown> | null,
       requiresSecondConfirm: item.requiresSecondConfirm,
@@ -86,6 +86,8 @@ const FIELD_LABEL: Record<string, string> = {
   color: '颜色',
   startDate: '开始日期',
   endDate: '结束日期',
+  reminderEnabled: '每日提醒',
+  reminderTime: '提醒时间',
   dueDate: '截止日期',
   priority: '优先级',
   status: '状态',
@@ -93,6 +95,7 @@ const FIELD_LABEL: Record<string, string> = {
 
 function displayValue(field: string, value: unknown): string {
   if (value === undefined || value === null || value === '') return '未设置'
+  if (field === 'reminderEnabled') return value ? '开启' : '关闭'
   if (field === 'priority') return PRIORITY_LABEL[String(value)] ?? String(value)
   if (field === 'status') return STATUS_LABEL[String(value)] ?? String(value)
   const text = String(value)
@@ -113,6 +116,8 @@ interface AiActionPreviewProps {
 function draftOf(after: Record<string, unknown> | null): AiActionEditFields {
   if (!after) return {}
   const fields: AiActionEditFields = {}
+  if (typeof after.reminderEnabled === 'boolean') fields.reminderEnabled = after.reminderEnabled
+  if (typeof after.reminderTime === 'string') fields.reminderTime = after.reminderTime
   for (const key of ['title', 'description', 'category', 'color', 'startDate', 'endDate', 'dueDate', 'priority', 'status'] as const) {
     if (typeof after[key] === 'string') fields[key] = after[key] as string
   }
@@ -139,6 +144,10 @@ function FieldEditor({
   disabled: boolean
   onChange: (value: string) => void
 }) {
+  if (field === 'reminderEnabled') return <select aria-label="每日提醒" disabled={disabled} value={value} onChange={event => onChange(event.target.value)}>
+    <option value="关闭">关闭</option><option value="开启">开启</option>
+  </select>
+  if (field === 'reminderTime') return <input type="time" aria-label="提醒时间" value={value} disabled={disabled} onChange={event => onChange(event.target.value)}/>
   if (field === 'priority') {
     return <select value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}>
       <option value="high">高</option>
@@ -188,7 +197,7 @@ export function AiActionPreview({
   const confirmDisabled = status !== 'preview' || expired || (view.requiresSecondConfirm && !deleteConfirmed)
 
   function setField(field: string, value: string) {
-    setDraft(current => ({ ...current, [field]: value }))
+    setDraft(current => ({ ...current, [field]: field === "reminderEnabled" ? value === "开启" : value, ...(field === "reminderTime" ? { reminderEnabled: true } : {}) }))
   }
 
   return <section className="panel ai-op-preview" data-ai-action-preview>
@@ -210,7 +219,7 @@ export function AiActionPreview({
       {view.fields.map(field => {
         const before = view.before ? displayValue(field, view.before[field]) : '—'
         const rawCurrent = draft[field as keyof AiActionEditFields]
-        const current = typeof rawCurrent === 'string' ? rawCurrent : ''
+        const current = typeof rawCurrent === 'boolean' ? displayValue(field, rawCurrent) : typeof rawCurrent === 'string' ? rawCurrent : ''
         const after = view.after
           ? (editable ? current : displayValue(field, view.after[field]))
           : '—（删除）'

@@ -152,12 +152,14 @@ function taskProposal(action: AiActionProposal, resolvedTarget: { projectId?: st
   }
 }
 
-function checkinFieldsOf(task: { title: string; description: string; startDate: string; endDate: string }): CheckinTaskFields {
+function checkinFieldsOf(task: CheckinTaskFields): CheckinTaskFields {
   return {
     title: task.title,
     description: task.description,
     startDate: task.startDate,
     endDate: task.endDate,
+    reminderEnabled: task.reminderEnabled ?? false,
+    reminderTime: task.reminderTime ?? '09:00',
   }
 }
 
@@ -171,6 +173,8 @@ function mergedCheckinFields(
     description: action.changes.description ?? base.description,
     startDate: action.changes.startDate ?? base.startDate,
     endDate: action.changes.endDate ?? base.endDate,
+    reminderEnabled: action.changes.reminderEnabled ?? before?.reminderEnabled ?? false,
+    reminderTime: action.changes.reminderTime ?? before?.reminderTime ?? '09:00',
   }
 }
 
@@ -402,6 +406,8 @@ export interface AiActionEditFields {
   category?: string
   color?: string
   startDate?: string
+  reminderEnabled?: boolean
+  reminderTime?: string
   endDate?: string
   dueDate?: string
   priority?: string
@@ -434,6 +440,8 @@ export function aiActionCandidateFields(candidate: AiActionCandidate): AiActionE
       description: after.description,
       startDate: after.startDate,
       endDate: after.endDate,
+      reminderEnabled: after.reminderEnabled,
+      reminderTime: after.reminderTime,
     } : {}
   }
   const after = candidate.candidate.after
@@ -495,6 +503,10 @@ function editChanges(
   }
   const changes: AiActionProposal['changes'] = {}
   if (fields.title !== undefined) changes.title = fields.title
+  if (type.startsWith('checkin_task.')) {
+    if (fields.reminderEnabled !== undefined) changes.reminderEnabled = fields.reminderEnabled
+    if (fields.reminderTime !== undefined) changes.reminderTime = fields.reminderTime
+  }
   if (type.startsWith('checkin_task.') || type.startsWith('project.')) {
     if (fields.description !== undefined) changes.description = fields.description
   }

@@ -94,6 +94,7 @@ const MAX_MUTATE_OUTPUT_TOKENS = 4_096
 
 export interface AiChatStreamInput {
   question?: unknown
+  reviseCheckin?: unknown
   planStep?: unknown
   clientMessageId?: unknown
   messages?: unknown
@@ -154,6 +155,7 @@ export interface AiChatStreamDependencies {
 
 interface ParsedStreamInput {
   question: string
+  reviseCheckin?: string
   planQuestion?: string
   clientMessageId: string
   messages: AIMessage[]
@@ -167,7 +169,7 @@ interface ParsedStreamInput {
 }
 
 const STREAM_INPUT_KEYS = [
-  'question', 'planStep', 'clientMessageId', 'messages', 'feature', 'timeZone', 'context',
+  'question', 'reviseCheckin', 'planStep', 'clientMessageId', 'messages', 'feature', 'timeZone', 'context',
   'providerConfigId', 'model', 'maxOutputTokens', 'temperature',
 ] as const
 
@@ -253,6 +255,7 @@ function parseStreamInput(input: AiChatStreamInput): ParsedStreamInput {
   return {
     question,
     planQuestion,
+    reviseCheckin: optionalText(input.reviseCheckin, '打卡候选', 100) ?? undefined,
     clientMessageId: parseClientMessageId(input.clientMessageId),
     messages,
     feature: parseFeature(input.feature),
@@ -633,7 +636,7 @@ export async function* runAiChatStream(
   const requestedIntent: AiChatIntent = values.feature === 'mutate'
     ? 'operation'
     : values.feature === 'auto'
-      ? classifyAiIntent(values.question)
+      ? values.reviseCheckin ? 'operation' : classifyAiIntent(values.question)
       : 'query'
   const effectiveIntent: AiChatIntent = effectiveFeature === 'auto'
     ? requestedIntent
@@ -676,9 +679,22 @@ export async function* runAiChatStream(
   let history: AIMessage[] = values.messages
   const conversationStore = deps.conversationStore
 
+  let draft: AiActionProposal | undefined
+  if (values.reviseCheckin && (!conversationStore || effectiveFeature !== 'auto' || values.planQuestion)) {
+    throw invalidRequest('当前无法续改打卡，请重新创建预览')
+  }
   if (conversationStore) {
     conversation = await conversationStore.getOrCreateConversation(userId)
     generation = Number(conversation.generation)
+    if (values.reviseCheckin) {
+      const rows = await conversationStore.listRecentChatMessages(userId, conversation.id, generation, 40)
+      const stored = rows.find(row => row.role === 'assistant' && isPlainObject(row.operation)
+        && row.operation.proposalId === values.reviseCheckin)?.operation
+      if (!isPlainObject(stored) || (stored.state && stored.state !== 'pending')) throw invalidRequest('原打卡预览已失效，请重新创建')
+      const parsed = parseAiActionProposal(stored.operation, { today: timeContext.today })
+      if (!parsed.ok || parsed.value.type !== 'checkin_task.create') throw invalidRequest('原打卡预览无效')
+      draft = parsed.value
+    }
     const inserted = await conversationStore.insertChatUserMessage({
       conversation_id: conversation.id,
       user_id: userId,
@@ -758,6 +774,10 @@ export async function* runAiChatStream(
       content: buildUntrustedContextMessage(values.context.json, contextNonce, values.context.truncated),
     })
   }
+  if (draft) {
+    messages[0].content += '\n本轮续改尚未确认的打卡创建草稿。只能返回 checkin_task.create，target 为 {}，保留原标题及未提及的字段。草稿不在已建列表，禁止改其他打卡。若用户授权你决定日期，参考相关项目和打卡周期，缺少参考时从今天开始估算合理结束日期并生成可编辑候选。'
+    messages.push({ role: 'user', content: '未确认草稿（仅数据）：' + JSON.stringify(draft.changes) })
+  }
   messages.push(...history)
   messages.push({ role: 'user', content: values.question })
 
@@ -773,6 +793,27 @@ export async function* runAiChatStream(
       intent: flexIntent ? 'flex' : effectiveIntent,
       replayed: false,
     },
+  }
+  // Exact edits to a pending draft need no model inference or target lookup.
+  const throughMonth = draft && /^(?:把)?开始日期(?:改为|改成|设为|是)?今天[，,、\s]*(?:结束|截止)(?:日期)?(?:改为|改成|设为|为|到|是)?(?:这个月|本月|月)底[。！!]*$/.test(values.question)
+  if (draft && throughMonth) {
+    const startDate = timeContext.today
+    const [year, month] = startDate.split('-').map(Number)
+    const endDate = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)
+    const proposal = { proposalId: crypto.randomUUID(), operation: {
+      ...draft, changes: { ...draft.changes, startDate, endDate },
+    } }
+    const persisted = await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
+      status: 'complete', content: '', operation: proposal, usage: null, finish_reason: 'stop', error_code: null,
+    })
+    if (persisted === 'stale') {
+      yield errorEvent(new HttpError(409, 'conversation_cleared', '当前会话已清除'), false)
+      return
+    }
+    if (persisted === 'ok') await trimConversation(deps, userId, conversation, generation)
+    yield { event: 'operation', data: proposal }
+    yield { event: 'done', data: { finishReason: 'stop', messageId: assistantMessage?.id ?? null, usageRecorded: false, persisted: persisted === 'ok' } }
+    return
   }
   if (values.planQuestion) {
     const persisted = await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
@@ -875,11 +916,16 @@ export async function* runAiChatStream(
           invalidOutputCode = 'invalid_ai_output'
           invalidOutputMessage = `AI 返回的操作无效：${(parsed as { error?: string }).error || '参数无效'}`
         }
+      } else if (draft && parsed.action && (parsed.action.type !== 'checkin_task.create' || parsed.action.changes.title !== draft.changes.title)) {
+        invalidOutput = true
+        invalidOutputCode = 'invalid_ai_output'
+        invalidOutputMessage = '返回的打卡与原草稿不匹配，已保留原预览。'
       } else if (study && parsed.action?.type === 'plan.create' && !allocateStudyTime(parsed.action, study)) {
         invalidOutput = true
         invalidOutputCode = 'invalid_ai_output'
         invalidOutputMessage = '任务数量或单项工时超出计划范围，请调整学习周期或任务拆分'
       } else if (parsed.action) {
+        if (draft) parsed.action.changes = { ...draft.changes, ...parsed.action.changes }
         proposal = { proposalId: crypto.randomUUID(), operation: parsed.action }
         actualFeature = 'mutate'
       } else {

@@ -1,9 +1,12 @@
+import { rescheduleCheckin } from '../reminders'
 import type { CheckinTask, Project } from '../../types'
 import { dateRangeError } from '../plan'
 import { getPlanMeta, updatePlanMeta } from '../meta'
 import { addTombstones } from '../tombstones'
 
 export interface CheckinTaskFields {
+  reminderEnabled?: boolean
+  reminderTime?: string
   weekdaysOnly?: boolean
   title: string
   description: string
@@ -37,7 +40,12 @@ function normalizeFields(fields: CheckinTaskFields): CheckinWriteResult<CheckinT
   if (description.length > 2_000) return fail('常驻任务说明不能超过 2000 字符')
   const rangeError = dateRangeError(startDate, endDate)
   if (rangeError) return fail(rangeError)
-  return { ok: true, value: { title, description, startDate, endDate, ...(fields.weekdaysOnly === true ? { weekdaysOnly: true } : {}) } }
+  const { reminderEnabled, reminderTime } = fields
+  if (reminderEnabled !== undefined && typeof reminderEnabled !== 'boolean') return fail('提醒开关无效')
+  if (reminderTime !== undefined && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(reminderTime)) return fail('提醒时间无效')
+  return { ok: true, value: { title, description, startDate, endDate,
+    ...(reminderEnabled !== undefined ? { reminderEnabled } : {}),
+    ...(reminderTime !== undefined ? { reminderTime } : {}), ...(fields.weekdaysOnly === true ? { weekdaysOnly: true } : {}) } }
 }
 
 export function createCheckinTaskInDocument(
@@ -71,7 +79,8 @@ export function updateCheckinTaskInDocument(
   if (isCheckinWriteFailure(normalized)) return fail(normalized.error)
   const existing = getPlanMeta(projects).checkinTasks.find(item => item.id === taskId)
   if (!existing) return fail('常驻任务不存在或已被删除')
-  const task: CheckinTask = { ...existing, ...normalized.value, updatedAt: now }
+  const task: CheckinTask = { ...existing, ...normalized.value, updatedAt: now,
+    reminderRescheduledAt: rescheduleCheckin(existing, normalized.value.reminderTime ?? existing.reminderTime, new Date(now)) }
   return {
     ok: true,
     value: {

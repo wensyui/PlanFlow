@@ -595,6 +595,8 @@ function runCheckinQuery(context: AiCommandContext, params: CheckinQueryParams) 
     const latest = records.reduce<string>((last, record) => record.date > last ? record.date : last, '')
     return {
       checkinTaskId: clipText(task.id, 80),
+      reminderEnabled: task.reminderEnabled ?? false,
+      reminderTime: task.reminderTime ?? "09:00",
       title: clipText(task.title),
       startDate: taskDate(task.startDate),
       endDate: taskDate(task.endDate),
@@ -650,7 +652,8 @@ function runActionTargets(context: AiCommandContext, params: ActionTargetsParams
     ;(!text || haystack.includes(text) || (title && text.includes(title)) ? focused : others).push(ref)
   }
   const ordered = [...focused, ...others]
-  const taskPage = ordered.slice(0, params.limit)
+  const checkinOnly = /打卡|签到|常驻/.test(text) && !/任务|阶段|排程/.test(text)
+  const taskPage = checkinOnly ? [] : ordered.slice(0, params.limit)
   const meta = getPlanMeta([...context.projects])
   return {
     today: context.today,
@@ -662,7 +665,7 @@ function runActionTargets(context: AiCommandContext, params: ActionTargetsParams
       startDate: taskDate(project.startDate),
       endDate: taskDate(project.endDate),
     })),
-    stages: projects.slice(0, 30).flatMap(project => project.stages.slice(0, 30).map(stage => ({
+    stages: checkinOnly ? [] : projects.slice(0, 30).flatMap(project => project.stages.slice(0, 30).map(stage => ({
       stageId: clipText(stage.id, 80),
       title: clipText(stage.title),
       projectId: clipText(project.id, 80),
@@ -681,6 +684,8 @@ function runActionTargets(context: AiCommandContext, params: ActionTargetsParams
     })),
     checkins: meta.checkinTasks.slice(0, 30).map(task => ({
       checkinTaskId: clipText(task.id, 80),
+      reminderEnabled: task.reminderEnabled ?? false,
+      reminderTime: task.reminderTime ?? "09:00",
       title: clipText(task.title),
       startDate: taskDate(task.startDate),
       endDate: taskDate(task.endDate),

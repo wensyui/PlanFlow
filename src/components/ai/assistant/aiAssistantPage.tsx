@@ -741,6 +741,24 @@ export function AiAssistantPage({
     composerRef.current?.focus()
   }
 
+  function checkinDraft(question: string) {
+    if (mode !== 'auto' || flow.reader || draft || !/(开始|起止|结束|截止|日期|月底|提醒|自己考虑|你决定|你来定|自行决定|你来安排)/.test(question)) return
+    if (/删除|新建|生成一个|创建|项目|普通任务|哪些|查询|算了|另一个/.test(question)) return
+    for (const message of messages.slice(-7).reverse()) {
+      if (message.role !== 'assistant') continue
+      if (!message.operation) {
+        if (message.analysis || !/日期|开始|结束|提醒|时间/.test(message.content)) return
+        continue
+      }
+      const stored = message.operation
+      const action = stored.operation as { type?: string; changes?: { title?: string } } | null
+      if (stored.state !== 'pending' || !stored.proposalId || action?.type !== 'checkin_task.create') return
+      const title = action.changes?.title
+      if (!title || (/打卡|「|」/.test(question) && !question.includes(title) && !/这个打卡|该打卡|提醒打卡/.test(question))) return
+      return message
+    }
+  }
+
   async function sendQuestion(text = input) {
     let question = text.trim()
     if (!question || flow.busy || sending || conversationLoading || clearLoading) return
@@ -774,7 +792,7 @@ export function AiAssistantPage({
       }
       if (choices.length === 1) question = choices[0].question
     }
-    const switching = mode === 'auto' && (newTopic(question) || /项目「|任务「/.test(question)) && !flow.reader?.choices.includes(question)
+    const switching = mode === 'auto' && (newTopic(question) || /项目「|任务「|^算了[，,]|打卡.*提醒|提醒.*打卡/.test(question)) && !flow.reader?.choices.includes(question)
     if (switching && (flow.reader || draft)) resetFlow()
     if (mode === 'auto' && !flow.reader && !draft && (approve || cancel)) {
       const target = messages.slice().reverse().find(m => m.operation?.proposalId && m.operation.state === 'pending')
@@ -818,7 +836,8 @@ export function AiAssistantPage({
     }
     const revise = /^(?:那|还是|请|把)?(?:每天|每日|周末|持续|改为|改成|改学|换成|目标改为|主题改为|从.+开始|周期|调整为|不休息|下周一开始|明天开始|截止到)/.test(question)
     const prior = switching ? undefined : draft ?? (revise ? flow.priorPlan : undefined)
-    const previousPreview = prior && flow.previewId ? messages.find(m => m.operation?.proposalId === flow.previewId) : undefined
+    const checkin = checkinDraft(question)
+    const previousPreview = checkin ?? (prior && flow.previewId ? messages.find(m => m.operation?.proposalId === flow.previewId) : undefined)
     const plan = mode === 'auto' && !flow.reader ? planInput(question, today, prior) : undefined
     if (plan) {
       if (goalSummary(plan).length > MAX_QUESTION_CHARS - 100) { setSendError('补充后内容过长，请精简。'); return }
@@ -832,7 +851,7 @@ export function AiAssistantPage({
       : undefined
     if (question.length > MAX_QUESTION_CHARS) { setSendError('补充后内容过长，请精简。'); return }
     const epoch = getAiCacheEpoch(userId)
-    const route = mode === 'agent' || flow.reader ? 'analysis' : mode === 'chat' || plan ? 'stream'
+    const route = mode === 'agent' || flow.reader ? 'analysis' : mode === 'chat' || plan || checkin ? 'stream'
       : autoRoute(question, !switching && !!messages[messages.length - 1]?.analysis)
     const useAgent = route !== 'stream'
     if (!prior && flow.previewId) flow.reset()
@@ -920,9 +939,10 @@ export function AiAssistantPage({
         }
         return
       }
-      const context = planStep ? null : buildChatContext(projects, question, { today }).context
+      const context = planStep ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
       await streamAiChat(token, question, context, {
         planStep,
+        reviseCheckin: checkin?.operation?.proposalId,
         providerConfigId: configId,
         ...(model ? { model } : {}),
         feature: 'auto',
@@ -932,8 +952,8 @@ export function AiAssistantPage({
           if (event.event === 'operation') {
             const data = event.data as { proposalId?: string; operation?: { type?: string } }
             turn.proposal = data.proposalId
-            if (data.operation?.type === 'plan.create' && data.proposalId && previousPreview?.operation?.state === 'pending'
-              && flow.previewId === previousPreview.operation.proposalId && flow.previewId !== data.proposalId) {
+            if (data.operation?.type === (checkin ? 'checkin_task.create' : 'plan.create') && data.proposalId && previousPreview?.operation?.state === 'pending'
+              && (checkin || flow.previewId === previousPreview.operation.proposalId) && previousPreview.operation.proposalId !== data.proposalId) {
               patchAssistant(previousPreview.id, { operation: { ...previousPreview.operation, state: 'cancelled' } })
               persistOperationState(previousPreview, 'cancelled')
             }

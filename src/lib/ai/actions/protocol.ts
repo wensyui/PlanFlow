@@ -80,6 +80,8 @@ export interface AiActionChanges {
   category?: string
   color?: string
   startDate?: string
+  reminderEnabled?: boolean
+  reminderTime?: string
   endDate?: string
   dueDate?: string
   priority?: Priority
@@ -106,6 +108,7 @@ const TARGET_KEYS = new Set([
   'checkinTaskId', 'checkinTaskTitle',
 ])
 const CHANGE_KEYS = new Set([
+  'reminderTime', 'reminderEnabled',
   'title', 'description', 'category', 'color', 'startDate', 'endDate',
   'dueDate', 'priority', 'status',
   'date', 'windows', 'availableStart', 'availableEnd', 'blocks',
@@ -368,6 +371,15 @@ function readChanges(
     if (!CHANGE_KEYS.has(key)) throw new Error(`changes 包含不允许的字段：${key.slice(0, 30)}`)
   }
   const changes: AiActionChanges = {}
+  if (value.reminderEnabled !== undefined) {
+    if (typeof value.reminderEnabled !== 'boolean') throw new Error('提醒开关必须为布尔值')
+    changes.reminderEnabled = value.reminderEnabled
+  }
+  if (value.reminderTime !== undefined) {
+    if (typeof value.reminderTime !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.reminderTime)) throw new Error('提醒时间须为 HH:mm')
+    changes.reminderTime = value.reminderTime
+    changes.reminderEnabled ??= true
+  }
   const title = readText(value, 'title')
   if (title !== undefined) {
     if (!title) throw new Error('标题不能为空')
@@ -436,8 +448,8 @@ export function parseAiActionProposal(
       'task.create': ['title', 'startDate', 'dueDate', 'priority', 'status'],
       'task.update': ['title', 'startDate', 'dueDate', 'priority', 'status'],
       'task.delete': [],
-      'checkin_task.create': ['title', 'description', 'startDate', 'endDate'],
-      'checkin_task.update': ['title', 'description', 'startDate', 'endDate'],
+      'checkin_task.create': ['title', 'description', 'startDate', 'endDate', 'reminderEnabled', 'reminderTime'],
+      'checkin_task.update': ['title', 'description', 'startDate', 'endDate', 'reminderEnabled', 'reminderTime'],
       'checkin_task.delete': [],
       'project.create': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
       'project.update': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],

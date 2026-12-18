@@ -43,6 +43,7 @@ export function classifyAiIntent(question: unknown): AiChatIntent {
   const text = normalize(question)
   if (!text) return 'chat'
   if (isExplanationQuestion(text)) return 'chat'
+  if (/打卡|常驻/.test(text) && /提醒/.test(text) && /增加|添加|开启|取消|关闭|设置|改成|改为|修改|每天.{0,6}点提醒/.test(text)) return 'operation'
   const planExplicit = /(项目计划|学习计划|复习计划|备考计划|训练计划|考研计划|拆解[\s\S]{0,20}(目标|计划|项目|阶段|任务|子任务)|制定[\s\S]{0,20}(计划|方案)|设计[\s\S]{0,20}(计划|方案|路线)|规划[\s\S]{0,20}(计划|方案|路线图)|(规划|制定|拆解|设计)[\s\S]{0,30}(考研|复习|备考|学习|论文|课程|训练|习惯))/
   const dailySchedule = /(今天|今日|明天|后天|本周|这周|下周|上午|下午|晚上|空闲|排期|排进|排到|时间表)/
   if (planExplicit.test(text) && !dailySchedule.test(text)) return 'operation'

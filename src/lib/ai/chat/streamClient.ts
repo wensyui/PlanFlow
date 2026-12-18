@@ -11,6 +11,7 @@ export interface StreamAiChatOptions extends AiApiOptions {
   model?: string
   feature?: AiChatFeature
   timeZone?: string
+  reviseCheckin?: string
   planStep?: 'subject' | 'hours' | 'duration' | 'start'
   clientMessageId?: string
   maxOutputTokens?: number
@@ -75,6 +76,7 @@ export async function streamAiChat(
     feature: options.feature ?? 'query',
     timeZone: options.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   }
+  if (options.reviseCheckin) body.reviseCheckin = options.reviseCheckin
   if (options.planStep) body.planStep = options.planStep
   if (context) body.context = context
   if (options.providerConfigId) body.providerConfigId = options.providerConfigId
