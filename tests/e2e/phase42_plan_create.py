@@ -173,7 +173,20 @@ def test_plan_preview_edit_confirm_and_cancel(browser, url, state):
         saved = STATE["data"][DATA_KEY]
         assert len([p for p in saved if not p.get("isSystem")]) == 2
         assert sum(len(p.get("planflowMeta", {}).get("checkinTasks", [])) for p in saved) == 1
-        print("PASS smart task breakdown preview, edit, confirm and cancel")
+        state.update(plan_operation("op-plan-3", "学习初稿"))
+        page.get_by_label("AI 助手输入框").fill("帮我制定一个英语学习计划，每天一小时，周末休息，持续八周")
+        page.get_by_role("button", name="发送", exact=True).click()
+        page.locator('[data-ai-plan-preview]').wait_for()
+        state.update(plan_operation("op-plan-4", "学习修订稿"))
+        page.get_by_label("AI 助手输入框").fill("每天改为两小时")
+        page.get_by_role("button", name="发送", exact=True).click()
+        page.wait_for_function("""() => Array.from(document.querySelectorAll('[aria-label="项目标题"]')).some(el => el.value === '学习修订稿')""")
+        assert page.locator("[data-ai-plan-preview]").count() == 1
+        revised = state["chat_requests"][-1]["question"]
+        assert all(value in revised for value in ["每天 2 小时", "持续 8 周", "周末休息", "英语"]), revised
+        assert "每天 1 小时" not in revised
+        assert find_project("学习初稿")(STATE["data"][DATA_KEY]) is None
+        print("PASS smart task breakdown preview, edit, confirm, cancel and revision")
     finally:
         context.close()
 

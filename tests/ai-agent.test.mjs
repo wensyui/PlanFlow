@@ -13,6 +13,8 @@ try {
   execFileSync(process.execPath, [
     tsc,
     path.join(root, 'src/lib/ai/agent/runtime.ts'),
+    path.join(root, 'src/lib/ai/agent/flow.ts'),
+    path.join(root, 'src/lib/ai/agent/clarification.ts'),
     '--strict',
     '--outDir', outDir,
     '--rootDir', root,
@@ -24,6 +26,65 @@ try {
 
   const require = createRequire(import.meta.url)
   const { ReadAgent } = require(path.join(outDir, 'src/lib/ai/agent/runtime.js'))
+  {
+    const { AgentFlow } = require(path.join(outDir, 'src/lib/ai/agent/flow.js'))
+    const { planInput, planPrompt, clarification, newTopic, resolveReference } = require(path.join(outDir, 'src/lib/ai/agent/clarification.js'))
+    const today = '2026-12-17'
+    const start = planInput('帮我创建一个学习项目', today)
+    assert.ok(clarification(start).choices.some(v => v.includes('Python')))
+    const partial = planInput('每天一小时，周末休息，持续十二周', today, start)
+    assert.equal(partial.subject, '')
+    assert.equal(partial.duration, '持续 12 周')
+    const filled = planInput('英语六级，每天改为两小时，从明天开始', today, partial)
+    assert.equal(clarification(filled), null)
+    assert.equal(filled.hours, '每天 2 小时')
+    assert.equal(filled.start, '2026-12-18')
+    assert.equal(filled.rest, '周末休息')
+    assert.equal(partial.hours, '每天 1 小时')
+    const revised = planInput('改成8周，周末也学', today, filled)
+    assert.equal(revised.duration, '持续 8 周')
+    assert.doesNotMatch(planPrompt(revised, today), /12 周|周末休息|每天 1 小时/)
+    const direct = planInput('帮我制定一个为期八周的 Python 学习计划，每天90分钟，周末休息', today)
+    assert.equal(direct.subject, 'Python')
+    assert.equal(direct.hours, '每天 1.5 小时')
+    assert.equal(clarification(direct), null)
+    assert.equal(planInput('帮我创建一个任务', today), undefined)
+    assert.ok(newTopic('今天有什么任务'))
+    assert.ok(!newTopic('周末也学'))
+    assert.equal(planInput('2026-12-01', today, filled).duration, '')
+    const projects = ['项目甲', '项目乙'].map(title => ({ title, stages: [{ title: '准备', tasks: [{title: '练习'}] }] }))
+    assert.equal(resolveReference('分析这个项目', '**建议先检查「项目乙」**。项目甲', projects)[0].question, '分析项目「项目乙」')
+    assert.equal(resolveReference('刚才那个任务', '练习', projects).length, 2)
+    const flow = new AgentFlow()
+    flow.ask(partial)
+    assert.equal(flow.phase, 'clarifying')
+    const first = flow.begin('问题', 'analysis')
+    assert.throws(() => flow.begin('重复', 'analysis'))
+    assert.ok(flow.connected(first))
+    first.reader = { waiting: true }
+    flow.finish(first, 'complete')
+    const second = flow.begin('两小时', 'analysis')
+    assert.equal(second.reader, first.reader)
+    assert.equal(second.goal, '问题')
+    assert.equal(flow.retryText(second), '问题，补充要求：两小时')
+    flow.reset()
+    const third = flow.begin('创建', 'stream', filled)
+    assert.ok(second.controller.signal.aborted)
+    assert.ok(!flow.connected(second))
+    flow.finish(second, 'complete')
+    assert.ok(flow.owns(third))
+    flow.finish(third, 'failed')
+    assert.equal(flow.draft.hours, filled.hours)
+    const retry = flow.begin('重新生成', 'stream', revised)
+    retry.proposal = 'p1'
+    flow.finish(retry, 'complete')
+    flow.resolve('old', true)
+    assert.equal(flow.phase, 'preview')
+    flow.resolve('p1', true)
+    assert.equal(flow.phase, 'complete')
+    assert.equal(flow.priorPlan, undefined)
+    console.log('PASS flow lifecycle, stale requests, references and structured constraints')
+  }
   const make = () => new ReadAgent({ today: '2026-12-17', projects: [], permissions: new Set(['plan:read']) })
   const call = name => ({ type: 'tools', calls: [{ name, args: {} }] })
   const finish = { type: 'finish', text: '无项目' }

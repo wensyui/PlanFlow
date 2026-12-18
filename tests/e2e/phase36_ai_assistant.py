@@ -396,6 +396,21 @@ def run_desktop(browser, url, state):
         page.locator(".agent-clarify").get_by_text("4 周", exact=True).wait_for()
         page.locator(".agent-clarify").get_by_text("取消", exact=True).click()
         assert not state["chat_requests"]
+        def submit_goal(value):
+            page.get_by_label("AI 助手输入框").fill(value)
+            page.get_by_role("button", name="发送", exact=True).click()
+        submit_goal("帮我制定一个学习计划，周末休息，每天一小时")
+        page.locator(".agent-clarify").get_by_text("英语六级", exact=True).click()
+        submit_goal("每天改为两小时")
+        page.locator(".agent-clarify").get_by_text("8 周", exact=True).wait_for()
+        assert "每天 2 小时" in page.locator(".agent-clarify").inner_text()
+        assert not state["chat_requests"]
+        state["answer"] = "已收到八周安排"
+        page.locator(".agent-clarify").get_by_text("8 周", exact=True).click()
+        page.get_by_text("已收到八周安排", exact=True).wait_for(timeout=12000)
+        sent = state["chat_requests"][-1]["question"]
+        assert all(part in sent for part in ["英语六级", "周末休息", "每天 2 小时", "持续 8 周"]), sent
+        assert "每天 1 小时" not in sent
         state["answer"] = "还需要补充学习周期，是否按阶段拆分？"
         page.get_by_label("AI 助手输入框").fill("帮我创建一个学习项目")
         page.get_by_role("button", name="发送", exact=True).click()
@@ -406,6 +421,8 @@ def run_desktop(browser, url, state):
         assert "持续 4 周" in state["chat_requests"][-1]["question"]
         page.locator(".agent-clarify").get_by_text("取消", exact=True).click(timeout=5000)
         del state["answer"]
+        submit_goal("帮我创建一个学习项目")
+        page.locator(".agent-clarify").get_by_text("Python 入门", exact=False).click()
         page.locator(".ai-assistant-composer textarea").fill("今天有什么任务")
         page.locator(".ai-assistant-composer button[type=submit]").click()
         page.wait_for_selector("text=这是", timeout=15000)
