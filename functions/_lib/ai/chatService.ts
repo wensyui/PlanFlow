@@ -206,7 +206,7 @@ const MAX_PROVIDER_CONFIG_ID = 80
 const MAX_MODEL_ID = 200
 
 export interface AiChatStore {
-  saveAgentTurn?(userId: string, generation: number, question: string, answer: string, model: string, requestId: string): Promise<boolean>
+  saveAgentTurn?(userId: string, generation: number, question: string, answer: string, model: string, requestId: string, usage?: import('./conversationTypes').AiChatMessageUsage): Promise<boolean>
   getProviderConfig(userId: string, id: string): Promise<AiProviderConfigRow | null>
   getDefaultProviderConfig(userId: string): Promise<AiProviderConfigRow | null>
   getActivePricing(userId: string, providerConfigId: string, model: string, at: string, config?:AiProviderConfigRow): Promise<AiModelPricingRow | null>

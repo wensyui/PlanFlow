@@ -44,7 +44,7 @@ try {
 
   const require = createRequire(import.meta.url)
   const { parseAiActionProposal } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'protocol.js'))
-  const { buildAiActionCandidate, editAiActionCandidate, executeAiActionCandidate } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'candidate.js'))
+  const { buildTaskBatch, buildAiActionCandidate, editAiActionCandidate, executeAiActionCandidate } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'candidate.js'))
   const { AiActionSession } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'session.js'))
   const { getPlanMeta, upsertPlanMeta, defaultPlanMeta } = require(path.join(outDir, 'src', 'lib', 'meta.js'))
   const { findScheduleConflict } = require(path.join(outDir, 'src', 'lib', 'schedulePlan.js'))
@@ -152,6 +152,27 @@ try {
     assert.equal(parseAiActionProposal({ type: 'task.delete', target: { taskTitle: 'x' }, changes: {} }, { today: TODAY }).ok, true)
     assert.equal(parseAiActionProposal({ type: 'unknown', changes: {} }, { today: TODAY }).ok, false)
     assert.equal(parseAiActionProposal({ type: 'task.update', target: {}, changes: { dueDate: '12/15' } }, { today: TODAY }).ok, false)
+  })
+
+  test('batch validates all targets before one commit and refuses replay', () => {
+    const projects = [project()]
+    const tasks = projects[0].stages[0].tasks
+    tasks.push({ ...tasks[0], id: 't2', title: '第二项' })
+    const action = taskId => ({ type: 'task.update', target: { projectId: 'p1', stageId: 's1', taskId },
+      changes: { dueDate: '2026-12-15', priority: 'low' } })
+    const candidate = id => buildTaskBatch({ type: 'task.batch', actions: [action('t1'), action(id)] }, projects, 'both', NOW)
+    const session = new AiActionSession()
+    const writes = []
+    const opts = options({ apply: next => { writes.push(next) } })
+    for (const id of ['t1', 'missing']) assert.equal(session.confirm(candidate(id), projects, opts).ok, false)
+    assert.equal(session.confirm(candidate('t2'), [project()], opts).ok, false)
+    assert.equal(session.confirm(candidate('t2'), projects, { ...opts, now: '2026-12-09T10:11:00Z' }).ok, false)
+    assert.equal(writes.length, 0)
+    assert.equal(session.confirm(candidate('t2'), projects, opts).ok, true)
+    assert.equal(session.confirm(candidate('t2'), projects, opts).ok, false)
+    assert.equal(writes.length, 1)
+    assert.ok(writes[0][0].stages[0].tasks.every(t => t.priority === 'low' && t.dueDate === '2026-12-15'))
+    assert.ok(tasks.every(t => t.priority === 'high'))
   })
 
   test('builds and executes a task due-date candidate by title', () => {

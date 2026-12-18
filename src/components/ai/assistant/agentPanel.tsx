@@ -45,7 +45,7 @@ export function AgentProgress({ data, running, answered }: { data: AgentSnapshot
     </summary>
     <div>{data.trace.map((row, i) => <div key={i}><CheckCircle2 size={13}/>{row}</div>)}
       {data.remaining.length > 0 && <div>待查 · {data.remaining.join('、')}</div>}
-      <small>{data.tokens} tokens · {data.cost == null ? '费用未知' : '约 ¥' + data.cost.toFixed(5)}
+      <small>本次分析累计 {data.tokens} tokens · {data.cost == null ? '费用未知' : '约 ¥' + data.cost.toFixed(5)}
         {data.fallback && ' · 已切换 JSON'}{data.missing && ' · 用量记录不完整'}</small>
     </div>
   </details>

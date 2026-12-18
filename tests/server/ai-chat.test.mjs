@@ -366,12 +366,15 @@ try {
     provider.result = { ...provider.result, text: 'Plain summary' }
     const summary = await callChat(makeRequest(owner, {
       messages: [{ role: 'user', content: 'context' }],
-      agentTurn: { question: '明天 09:00 到 18:00 有哪些空档？', generation: 3, canFinish: true, summarize: true },
+      agentTurn: { question: '明天 09:00 到 18:00 有哪些空档？', generation: 3, canFinish: true, summarize: true, previousUsage: { totalTokens: 20, costCny: 0.01, usageRecorded: true } },
     }, { headers: { 'X-PlanFlow-Mode': 'agent-read', 'X-PlanFlow-Tools': 'native' } }), makeDeps(store, provider))
     assert.equal(provider.calls.at(-1).request.tools, undefined)
     assert.match(provider.calls.at(-1).request.messages[0].content, /空档/)
     assert.doesNotMatch(provider.calls.at(-1).request.messages[0].content, /忙碌|本周和上周/)
-    assert.deepEqual(JSON.parse((await summary.json()).reply), { type: 'finish', text: 'Plain summary' })
+    const summaryBody = await summary.json()
+    assert.equal(saved.at(-1)[6].totalTokens, 20 + summaryBody.usage.totalTokens)
+    assert.equal(saved.at(-1)[6].costCny, summaryBody.costCny == null ? null : 0.01 + summaryBody.costCny)
+    assert.deepEqual(JSON.parse(summaryBody.reply), { type: 'finish', text: 'Plain summary' })
     assert.equal(saved.pop()[3], 'Plain summary')
     assert.deepEqual(saved.map(a => a.slice(0, 4)), [[owner, 3, 'Goal', 'Greeting'], [owner, 3, 'Goal', 'Which?'], [owner, 3, 'Goal', 'Answer']])
   })

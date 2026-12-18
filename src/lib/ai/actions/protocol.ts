@@ -493,3 +493,26 @@ export function parseAiActionProposal(
     return fail(error instanceof Error ? error.message : 'action 参数无效')
   }
 }
+
+export interface TaskBatch {
+  type: 'task.batch'
+  actions: AiActionProposal[]
+}
+
+export function parseTaskBatch(value: unknown): TaskBatch | null {
+  if (!isPlainObject(value) || value.type !== 'task.batch' || !Array.isArray(value.actions) ||
+      value.actions.length < 1 || value.actions.length > 8 || Object.keys(value).length !== 2) return null
+  const actions: AiActionProposal[] = []
+  const ids = new Set<string>()
+  for (const raw of value.actions) {
+    const parsed = parseAiActionProposal(raw)
+    if (!parsed.ok || parsed.value.type !== 'task.update') return null
+    const { target, changes } = parsed.value
+    if (!target.projectId || !target.stageId || !target.taskId || ids.has(target.taskId) ||
+        Object.keys(target).length !== 3 || (!changes.dueDate && !changes.priority) ||
+        Object.keys(changes).some(k => k !== 'dueDate' && k !== 'priority')) return null
+    ids.add(target.taskId)
+    actions.push(parsed.value)
+  }
+  return { type: 'task.batch', actions }
+}

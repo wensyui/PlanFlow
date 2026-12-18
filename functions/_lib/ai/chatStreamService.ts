@@ -21,7 +21,7 @@ import {
   type AiChatStore,
 } from './chatService'
 import { resolveAiTimeContext } from './timeContext'
-import { parseAiActionProposal, type AiActionProposal } from '../../../src/lib/ai/actions/protocol'
+import { parseTaskBatch, type TaskBatch, parseAiActionProposal, type AiActionProposal } from '../../../src/lib/ai/actions/protocol'
 import { classifyAiIntent, isApprovalMessage, isExplanationQuestion, isPotentialBusinessQuestion, type AiChatIntent } from '../../../src/lib/ai/intent'
 import { HttpError } from '../http'
 import { AiCryptoError, type AiKeyring } from './crypto'
@@ -161,7 +161,7 @@ interface ParsedStreamInput {
   question: string
   appliedCheckinId?: string
   taskDestination?: { projectId: string; stageId: string }
-  suggestedAction?: AiActionProposal
+  suggestedAction?: AiActionProposal | TaskBatch
   reviseCheckin?: string
   planQuestion?: string
   clientMessageId: string
@@ -267,11 +267,12 @@ function parseStreamInput(input: AiChatStreamInput): ParsedStreamInput {
     if (!projectId || !stageId) throw invalidRequest('请指定项目与阶段')
     taskDestination = { projectId, stageId }
   }
-  let suggestedAction: AiActionProposal | undefined
+  let suggestedAction: AiActionProposal | TaskBatch | undefined
   if (input.suggestedAction !== undefined) {
-    const parsed = parseAiActionProposal(input.suggestedAction)
+    const batch = parseTaskBatch(input.suggestedAction)
+    const parsed = batch ? { ok: true as const, value: batch } : parseAiActionProposal(input.suggestedAction)
     if (!parsed.ok || input.feature !== 'auto' || planQuestion || input.reviseCheckin || input.appliedCheckinId ||
-      !(parsed.value.type === 'schedule.plan' || (parsed.value.type === 'task.update' && parsed.value.target.taskId &&
+      !(parsed.value.type === 'task.batch' || parsed.value.type === 'schedule.plan' || (parsed.value.type === 'task.update' && parsed.value.target.taskId &&
         parsed.value.target.projectId && parsed.value.target.stageId && parsed.value.changes.dueDate && Object.keys(parsed.value.changes).length === 1))) {
       throw invalidRequest('不支持该分析建议')
     }
@@ -439,7 +440,7 @@ async function recordSuccessUsage(
   pricing: AiModelPricingRow | null,
   invalidOutput: boolean,
   invalidOutputCode: string | null = null,
-): Promise<boolean> {
+) {
   const price = pricing
     ? {
         inputPricePerMillion: pricing.input_price_per_million,
@@ -477,10 +478,10 @@ async function recordSuccessUsage(
   }
   try {
     await input.store.insertUsageEvent(event)
-    return true
+    return { usageRecorded: true, costCny: cost.totalCostCny }
   } catch (error) {
     logUsageWriteFailure(input.requestId, error)
-    return false
+    return { usageRecorded: false, costCny: cost.totalCostCny }
   }
 }
 
@@ -600,6 +601,7 @@ function replayAssistantEvents(
       outputTokens: usage?.outputTokens ?? null,
       reasoningTokens: usage?.reasoningTokens ?? null,
       totalTokens: usage?.totalTokens ?? null,
+      costCny: usage?.costCny ?? null, local: usage?.local === true,
       usageRecorded: usage?.usageRecorded === true,
     },
   }
@@ -859,10 +861,11 @@ export async function* runAiChatStream(
     const endDate = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)
     direct = { ...draft, changes: { ...draft.changes, ...(reminder ?? { startDate, endDate }) } }
   }
+  const localUsage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0, costCny: 0, local: true, usageRecorded: false }
   if (direct) {
     const proposal = { proposalId: crypto.randomUUID(), operation: direct }
     const persisted = await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
-      status: 'complete', content: '', operation: proposal, usage: null, finish_reason: 'stop', error_code: null,
+      status: 'complete', content: '', operation: proposal, usage: localUsage, finish_reason: 'stop', error_code: null,
     })
     if (persisted === 'stale') {
       yield errorEvent(new HttpError(409, 'conversation_cleared', '当前会话已清除'), false)
@@ -870,12 +873,13 @@ export async function* runAiChatStream(
     }
     if (persisted === 'ok') await trimConversation(deps, userId, conversation, generation)
     yield { event: 'operation', data: proposal }
+    yield { event: 'usage', data: localUsage }
     yield { event: 'done', data: { finishReason: 'stop', messageId: assistantMessage?.id ?? null, usageRecorded: false, persisted: persisted === 'ok' } }
     return
   }
   if (values.planQuestion) {
     const persisted = await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
-      status: 'complete', content: values.planQuestion, operation: null, usage: null, finish_reason: 'stop', error_code: null,
+      status: 'complete', content: values.planQuestion, operation: null, usage: localUsage, finish_reason: 'stop', error_code: null,
     })
     if (persisted === 'stale') {
       yield errorEvent(new HttpError(409, 'conversation_cleared', '当前会话已清除'), false)
@@ -883,6 +887,7 @@ export async function* runAiChatStream(
     }
     if (persisted === 'ok') await trimConversation(deps, userId, conversation, generation)
     yield { event: 'answer', data: { delta: values.planQuestion } }
+    yield { event: 'usage', data: localUsage }
     yield { event: 'done', data: { finishReason: 'stop', messageId: assistantMessage?.id ?? null, usageRecorded: false, persisted: persisted === 'ok' } }
     return
   }
@@ -1025,7 +1030,7 @@ export async function* runAiChatStream(
   } catch {
     pricing = null
   }
-  const usageRecorded = await recordSuccessUsage({
+  const { usageRecorded, costCny } = await recordSuccessUsage({
     store: deps.store,
     userId,
     requestId,
@@ -1042,13 +1047,13 @@ export async function* runAiChatStream(
   if (proposal) {
     yield { event: 'operation', data: proposal }
   }
-  yield { event: 'usage', data: { ...usageView(usage), usageRecorded } }
+  yield { event: 'usage', data: { ...usageView(usage), costCny, usageRecorded } }
 
   const persisted = await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
     status: invalidOutput ? 'error' : 'complete',
     content: actualFeature === 'query' || clarificationAnswer ? answer : '',
     operation: proposal,
-    usage: { ...usageView(usage), usageRecorded },
+    usage: { ...usageView(usage), costCny, usageRecorded },
     finish_reason: finishReason,
     error_code: invalidOutput ? (invalidOutputCode || 'invalid_ai_output') : null,
   })

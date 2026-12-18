@@ -1,3 +1,4 @@
+import { turnUsage, type AiChatStreamUsage } from '../../../src/lib/ai/chat/protocol'
 import { riskReport, wantsRiskRanking } from '../../../src/lib/ai/agent/risk'
 import { parseAgentDecision } from '../../../src/lib/ai/agent/runtime'
 import { authenticate } from '../../_lib/auth'
@@ -65,14 +66,14 @@ export async function handleChat(
     ? { ...dependencies, chatEnabled, writeEnabled }
     : createAiChatDependencies(env, serverChatRequestId(request))
   if (request.headers.get('X-PlanFlow-Mode') === 'agent-read') {
-    const { agentTurn, ...input } = body as AiChatInput & { agentTurn?: { question: string; generation: number; canFinish: boolean; canChat?: boolean; summarize?: boolean; risk?: { today: string; rows: unknown } } }
+    const { agentTurn, ...input } = body as AiChatInput & { agentTurn?: { previousUsage?: AiChatStreamUsage; question: string; generation: number; canFinish: boolean; canChat?: boolean; summarize?: boolean; risk?: { today: string; rows: unknown } } }
     if (agentTurn?.risk) {
       const answer = riskReport(agentTurn.risk.rows, agentTurn.risk.today)
       if (!answer || typeof agentTurn.question !== 'string' || agentTurn.question.length > 4000 || !wantsRiskRanking(agentTurn.question)) {
         throw new HttpError(400, 'invalid_request', '项目风险数据无效')
       }
       const persisted = Number.isSafeInteger(agentTurn.generation) && deps.store.saveAgentTurn && !request.signal.aborted
-        ? await deps.store.saveAgentTurn(auth.userId, agentTurn.generation, agentTurn.question, answer, '本地计算', serverChatRequestId(request)).catch(() => false)
+        ? await deps.store.saveAgentTurn(auth.userId, agentTurn.generation, agentTurn.question, answer, '本地计算', serverChatRequestId(request), turnUsage()).catch(() => false)
         : false
       return json({ reply: JSON.stringify({ type: 'finish', text: answer }), persisted, usage: { totalTokens: 0 }, costCny: 0, usageRecorded: true })
     }
@@ -92,7 +93,7 @@ export async function handleChat(
         Number.isSafeInteger(agentTurn.generation) && deps.store.saveAgentTurn && !request.signal.aborted &&
         (decision?.type === 'ask' || (decision?.type === 'chat' && agentTurn.canChat === true) || (decision?.type === 'finish' && agentTurn.canFinish === true))) {
       persisted = await deps.store.saveAgentTurn(auth.userId, agentTurn.generation, agentTurn.question.trim(),
-        decision.text, result.model, result.requestId).catch(() => false)
+        decision.text, result.model, result.requestId, turnUsage(agentTurn.previousUsage, result)).catch(() => false)
     }
     return json({ ...result, persisted })
   }

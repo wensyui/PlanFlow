@@ -1,3 +1,4 @@
+import { Select } from '../../common'
 import { formatHours } from '../../../lib/actualHours'
 import { useEffect, useState } from 'react'
 import { AlertTriangle, CalendarDays, CheckCircle2, ListChecks, ListTree, Loader2, ShieldAlert } from 'lucide-react'
@@ -195,13 +196,13 @@ export function AiPlanPreview({
             <input type="date" value={task.dueDate ?? ''} disabled={!editable}
               aria-label={`阶段 ${stageIndex + 1} 任务 ${taskIndex + 1} 截止日期`}
               onChange={event => setTaskField(stageIndex, taskIndex, 'dueDate', event.target.value)}/>
-            <select value={task.priority ?? 'medium'} disabled={!editable}
+            <Select value={task.priority ?? 'medium'} disabled={!editable}
               aria-label={`阶段 ${stageIndex + 1} 任务 ${taskIndex + 1} 优先级`}
               onChange={event => setTaskField(stageIndex, taskIndex, 'priority', event.target.value)}>
               <option value="high">高优先级</option>
               <option value="medium">中优先级</option>
               <option value="low">低优先级</option>
-            </select>
+            </Select>
             <label className="ai-plan-hours">
               <input type="number" min={0} max={1000} step={0.5} value={task.estimatedHours ?? 2}
                 disabled={!editable}

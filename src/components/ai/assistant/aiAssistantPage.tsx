@@ -1,6 +1,9 @@
+import { turnUsage, type AiChatStreamUsage } from '../../../lib/ai/chat/protocol'
 import { actionGoal, nextAction, stageContext, type NextStep } from '../../../lib/ai/agent/nextAction'
 import { rankRisk, riskRows } from '../../../lib/ai/agent/risk'
-import type { AiActionProposal } from '../../../lib/ai/actions/protocol'
+import { TaskBatchPreview, suggestTaskBatch } from './taskBatchPreview'
+import { buildTaskBatch } from '../../../lib/ai/actions/candidate'
+import { parseTaskBatch, type TaskBatch, type AiActionProposal } from '../../../lib/ai/actions/protocol'
 import { checkinReminderEdit } from '../../../lib/ai/intent'
 import { getPlanMeta } from '../../../lib/meta'
 import { AgentFlow } from '../../../lib/ai/agent/flow'
@@ -158,6 +161,10 @@ function buildOperation(
   }
   const permissions = new Set<AiWritePermission>(['plan:write'])
   const operationId = typeof stored.proposalId === 'string' ? stored.proposalId : undefined
+  const batch = parseTaskBatch(stored.operation)
+  if (batch && operationId && Number.isFinite(Date.parse(message.createdAt))) {
+    return { kind: 'action', candidate: buildTaskBatch(batch, projects, operationId, message.createdAt) }
+  }
   const parsed = parseAiActionProposal(stored.operation, { today })
   if (parsed.ok) {
     const result = buildAiActionCandidate(projects, parsed.value, {
@@ -272,14 +279,15 @@ function AssistantOperation({
     return <div className="ai-op-empty" role="status"><AlertTriangle size={14}/> 当前环境未启用写操作候选。</div>
   }
 
-  function confirm(fields?: AiActionEditFields, checkin?: 'daily' | 'weekdays') {
+  function confirm(fields?: AiActionEditFields, checkin?: 'daily' | 'weekdays', actions?: AiActionProposal[]) {
     if (status === 'applying' || status === 'applied') return
     setStatus('applying')
     setError('')
     let result: { ok: boolean; error?: string; cloud?: 'local' | 'pending'; resultId?: string }
     if (built.kind === 'action') {
       let candidate = built.candidate
-      if (fields && candidate.kind !== 'schedule' && !candidate.candidate.type.endsWith('.delete')) {
+      if (candidate.kind === 'batch' && actions) candidate = { ...candidate, candidate: { ...candidate.candidate, actions } }
+      if (fields && candidate.kind !== 'batch' && candidate.kind !== 'schedule' && !candidate.candidate.type.endsWith('.delete')) {
         const edited = editAiActionCandidate(candidate, fields, projects, {
           permissions: new Set<AiWritePermission>(['plan:write']),
           activeProjectId,
@@ -315,6 +323,11 @@ function AssistantOperation({
     }
   }
 
+  if (built.kind === 'action' && built.candidate.kind === 'batch') {
+    return <TaskBatchPreview projects={projects} batch={built.candidate.candidate} status={status} error={error}
+      onConfirm={actions => confirm(undefined, undefined, actions)}
+      onCancel={() => { setStatus('cancelled'); setError(''); onPersistState(message, 'cancelled') }}/>
+  }
   if (built.kind === 'action' && built.candidate.kind === 'schedule') {
     return <AiSchedulePreview
       candidate={built.candidate.candidate}
@@ -337,7 +350,7 @@ function AssistantOperation({
       onReset={() => setDismissed(true)}
     />
   }
-  if (built.kind === 'action' && built.candidate.kind !== 'schedule' && built.candidate.kind !== 'plan') {
+  if (built.kind === 'action' && built.candidate.kind !== 'batch' && built.candidate.kind !== 'schedule' && built.candidate.kind !== 'plan') {
     return <AiActionPreview
       candidate={built.candidate}
       status={status}
@@ -804,9 +817,13 @@ export function AiAssistantPage({
     }
     setReferences([])
     const lastReply = messages[messages.length - 1]
-    let suggestedAction: AiActionProposal | undefined
+    const batchRequest = canSuggest && !flow.reader && !draft && !selectedStep &&
+      /^(?:请|帮我)?批量(?:调整任务|延期逾期任务|调整逾期任务|延期逾期任务到明天)[。！!]*$/.test(question)
+    const batch = batchRequest ? suggestTaskBatch(projects, today, question.includes('逾期')) : undefined
+    if (batch && !batch.actions.length) { setSendError('没有符合条件的未完成任务。'); return }
+    let suggestedAction: AiActionProposal | TaskBatch | undefined = batch
     const priorAnalysis = lastReply?.role === 'assistant' && !lastReply.operation && lastReply.status === 'complete' ? lastReply.content : ''
-    const goal = !selectedStep && canSuggest && !flow.reader && !draft ? actionGoal(question, priorAnalysis) : undefined
+    const goal = !batch && !selectedStep && canSuggest && !flow.reader && !draft ? actionGoal(question, priorAnalysis) : undefined
     let step = selectedStep
     if (goal) {
       const active = readProjects({ projects }, false)
@@ -820,7 +837,7 @@ export function AiAssistantPage({
       const window = previousQuestion.match(/明天.*?(\d{1,2}:\d\d)\s*(?:到|至|-|–|~)\s*(\d{1,2}:\d\d)/)
       if (goal === 'tomorrow' && priorAnalysis && window) step.window = window[1].padStart(5,'0') + '-' + window[2].padStart(5,'0')
     }
-    if (!step && nextStep && canSuggest) {
+    if (!batch && !step && nextStep && canSuggest) {
       const range = question.match(/^(\d{1,2}:\d\d)\s*(?:到|至|-|–|~)\s*(\d{1,2}:\d\d)$/)
       const choices = nextMenu && 'choices' in nextMenu ? nextMenu.choices : []
       const ordinal = question.match(/^第?([1-9一二三四五六七八九])(?:个|项)?$/)?.[1]
@@ -850,7 +867,7 @@ export function AiAssistantPage({
       question = result.question
     }
     setNextStep(undefined)
-    if (!step && mode === 'auto' && lastReply?.role === 'assistant' && lastReply.status === 'complete' && !flow.reader) {
+    if (!batch && !step && mode === 'auto' && lastReply?.role === 'assistant' && lastReply.status === 'complete' && !flow.reader) {
       const choices = resolveReference(question, lastReply.content, readProjects({ projects }, false))
       if (choices.length > 1) {
         resetFlow()
@@ -905,7 +922,7 @@ export function AiAssistantPage({
     const revise = /^(?:那|还是|请|把)?(?:每天|每日|周末|持续|改为|改成|改学|换成|目标改为|主题改为|从.+开始|周期|调整为|不休息|下周一开始|明天开始|截止到)/.test(question)
     const prior = switching ? undefined : draft ?? (revise ? flow.priorPlan : undefined)
     const reminder = mode === 'auto' && checkinReminderEdit(question)
-    const checkin = step ? undefined : selectedProposal && reminder
+    const checkin = step || batch ? undefined : selectedProposal && reminder
       ? messages.find(m => m.operation?.proposalId === selectedProposal && m.operation.state === 'pending')
       : checkinDraft(question)
     if (reminder && !checkin && !draft && (!flow.reader || selectedProposal)) {
@@ -944,7 +961,7 @@ export function AiAssistantPage({
       : undefined
     if (question.length > MAX_QUESTION_CHARS) { setSendError('补充后内容过长，请精简。'); return }
     const epoch = getAiCacheEpoch(userId)
-    const route = mode === 'agent' || flow.reader ? 'analysis' : mode === 'chat' || plan || checkin || step ? 'stream'
+    const route = mode === 'agent' || flow.reader ? 'analysis' : mode === 'chat' || plan || checkin || step || batch ? 'stream'
       : autoRoute(question, !switching && !!messages[messages.length - 1]?.analysis)
     const useAgent = route !== 'stream'
     if (!prior && flow.previewId) flow.reset()
@@ -1011,6 +1028,7 @@ export function AiAssistantPage({
         const run = turn.reader ?? new ReadAgent(createCommandContext(projects, { today, permissions: ['plan:read'] }),
           native, budget ? Number(budget) : undefined, JSON.stringify(switching ? [] : recent), mode === 'auto' && route === 'semantic')
         turn.reader = run
+        let usage: AiChatStreamUsage | undefined
         let persisted = false
         const timer = setTimeout(() => { controller.abort(); setSendError('分析超时，请缩小问题范围。') }, 120000)
         try {
@@ -1019,15 +1037,17 @@ export function AiAssistantPage({
               method: 'POST', signal: controller.signal,
               headers: { 'X-PlanFlow-Mode': 'agent-read', 'X-PlanFlow-Tools': useNative ? 'native' : 'json' },
               body: JSON.stringify({ providerConfigId: configId, model: model || undefined, messages: steps,
-                agentTurn: { question, generation: generation.current, canFinish: run.canFinish, canChat: run.canChat, summarize: run.summarizing, risk: run.risk },
+                agentTurn: { previousUsage: usage, question, generation: generation.current, canFinish: run.canFinish, canChat: run.canChat, summarize: run.summarizing, risk: run.risk },
                 timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, maxOutputTokens: 1800 }),
             })
+            usage = run.risk ? turnUsage() : turnUsage(usage, result)
+            patchAssistant(assistantId, { usage })
             persisted = result.persisted === true
             return result
           }, guard, () => patchAssistant(assistantId, { analysis: true, agent: agentSnapshot(run) }))
           guard()
           outcome = 'complete'
-          patchAssistant(assistantId, { status: 'complete', content: answer, ...(run.risk ? { model: '本地计算' } : {}), analysis: !run.direct, agent: run.direct ? undefined : agentSnapshot(run), persisted })
+          patchAssistant(assistantId, { status: 'complete', content: answer, usage: usage ?? (run.risk ? turnUsage() : null), ...(run.risk ? { model: '本地计算' } : {}), analysis: !run.direct, agent: run.direct ? undefined : agentSnapshot(run), persisted })
         } finally {
           clearTimeout(timer)
         }
@@ -1238,6 +1258,7 @@ export function AiAssistantPage({
                 <div className="agent-choices" aria-label="根据分析继续">
                   {/风险|危险|建议先检查/.test(message.content) && <button type="button" onClick={() => void sendQuestion('调整最危险的项目')}>调整高风险项目</button>}
                   {/逾期/.test(message.content) && <button type="button" onClick={() => void sendQuestion('处理逾期任务')}>处理逾期</button>}
+                  <button type="button" onClick={() => void sendQuestion('批量调整任务')}>批量调整任务</button>
                   <button type="button" onClick={() => void sendQuestion('安排明天的任务')}>安排明天</button>
                   <button type="button" onClick={() => void sendQuestion('帮我减负')}>找可延期任务</button>
                   <button type="button" onClick={() => void sendQuestion('继续完善这个项目')}>补充项目任务</button>
@@ -1259,8 +1280,13 @@ export function AiAssistantPage({
                 onNotify={onNotify}
               />}
               {message.role === 'assistant' && <div className="ai-assistant-meta">
-                {message.usage && <span>{message.usage.totalTokens === null ? 'Token 未知' : `${message.usage.totalTokens} tokens`}</span>}
-                {message.usage?.usageRecorded === false && <span className="warning">用量记录暂不可用</span>}
+                {message.status !== 'streaming' && <span className="ai-turn-cost">
+                  {message.usage?.local && '本地计算 · '}
+                  {message.usage?.totalTokens == null ? 'Token 未知' : `${message.usage.totalTokens} tokens`}
+                  {' · '}{message.usage?.costCny == null ? '费用未知' : message.usage.costCny === 0 ? '¥0' :
+                    message.usage.costCny < 0.00001 ? '< ¥0.00001' : '约 ¥' + message.usage.costCny.toFixed(5)}
+                </span>}
+                {!message.usage?.local && message.usage?.usageRecorded === false && <span className="warning">用量记录暂不可用</span>}
                 {message.persisted === false && <span className="warning">本回答未保存到会话</span>}
                 {message.status === 'cancelled' && <span>已停止</span>}
                 {message.status === 'error' && !message.errorMessage && <span className="warning">{message.errorCode || '生成失败'}</span>}

@@ -346,6 +346,7 @@ def run_desktop(browser, url, state):
                 page.get_by_label("AI 助手输入框").fill(question)
                 page.get_by_role("button", name="发送", exact=True).click()
             page.get_by_text(answer, exact=True).wait_for(timeout=8000)
+        assert "¥0.0" in page.locator(".ai-turn-cost").last.inner_text()
         assert "40 tokens" in page.locator(".agent-progress").nth(1).text_content()
         assert page.locator(".ai-assistant-message").count() == 10
         page.get_by_role("button", name="安排明天", exact=True).click(timeout=5000)
@@ -562,7 +563,7 @@ def run_desktop(browser, url, state):
         submit_goal("帮我生成一个打卡：招聘网站每日浏览")
         pending = page.locator("[data-ai-action-preview]").last
         pending.get_by_label("提醒时间").wait_for(timeout=10000)
-        assert pending.get_by_label("每日提醒").input_value() == "关闭"
+        assert pending.get_by_role("button", name="每日提醒", exact=True).inner_text().strip() == "关闭"
         state["operation"]["changes"].update({"reminderEnabled": True, "reminderTime": "08:00"})
         submit_goal("再增加每天早上8点的提醒")
         page.wait_for_function("""() => [...document.querySelectorAll('[aria-label="提醒时间"]')].some(el => el.value === '08:00')""", timeout=10000)
@@ -570,7 +571,7 @@ def run_desktop(browser, url, state):
         assert not state["chat_requests"][-1].get("appliedCheckinId")
         assert page.locator("[data-ai-action-preview]").count() == 1
         assert pending.get_by_label("标题").input_value() == "招聘网站每日浏览"
-        assert pending.get_by_label("每日提醒").input_value() == "开启"
+        assert pending.get_by_role("button", name="每日提醒", exact=True).inner_text().strip() == "开启"
         assert not has_checkin("招聘网站每日浏览")(STATE["data"].get("ai-user") or [])
         saved_draft = state["operation"]
         state["operation"] = None
@@ -604,7 +605,7 @@ def run_desktop(browser, url, state):
         assert page.locator("[data-ai-action-preview]").count() == 1
         assert not has_checkin("洗澡")(STATE["data"].get("ai-user") or [])
         page.locator(".ai-op-preview").last.get_by_label("提醒时间").fill("09:30")
-        assert page.locator(".ai-op-preview").last.get_by_label("每日提醒").input_value() == "开启"
+        assert page.locator(".ai-op-preview").last.get_by_role("button", name="每日提醒", exact=True).inner_text().strip() == "开启"
         page.locator(".ai-op-preview").last.get_by_role("button", name="确认应用").click()
         page.locator(".ai-op-preview").last.get_by_text("已应用到本地").first.wait_for(timeout=10000)
         wait_operation_state(state, "applied")
@@ -672,6 +673,14 @@ def run_desktop(browser, url, state):
         assert state["chat_requests"][-1]["suggestedAction"]["type"] == "schedule.plan"
         schedule.get_by_role("button", name="取消").click()
         print("PASS tomorrow action menu, schedule preview and cancellation")
+        submit_goal("批量调整任务")
+        batch = page.locator(".ai-op-preview").filter(has=page.locator(".ai-batch-row")).last
+        batch.wait_for(timeout=8000)
+        assert state["chat_requests"][-1]["suggestedAction"]["type"] == "task.batch"
+        batch.locator(".select-trigger").first.click()
+        page.locator("button.select-option", has_text="低优先级").click()
+        batch.get_by_role("button", name="取消").click()
+        assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == "2026-12-20")
         submit_goal("帮我调整最危险的项目")
         page.locator(".agent-clarify button").filter(has_text=TASK_TITLE).first.click(timeout=6000)
         page.locator(".agent-clarify button").first.click()

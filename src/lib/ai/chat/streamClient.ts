@@ -13,7 +13,7 @@ export interface StreamAiChatOptions extends AiApiOptions {
   timeZone?: string
   appliedCheckinId?: string
   taskDestination?: { projectId: string; stageId: string }
-  suggestedAction?: import('../actions/protocol').AiActionProposal
+  suggestedAction?: import('../actions/protocol').AiActionProposal | import('../actions/protocol').TaskBatch
   reviseCheckin?: string
   planStep?: 'subject' | 'hours' | 'duration' | 'start'
   clientMessageId?: string

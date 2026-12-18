@@ -1,8 +1,9 @@
+import { Select } from '../../common'
 import { useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, Trash2 } from 'lucide-react'
 import type { AiActionCandidate, AiActionEditFields } from '../../../lib/ai/actions'
 
-type FlatActionCandidate = Exclude<AiActionCandidate, { kind: 'schedule' | 'plan' }>
+type FlatActionCandidate = Exclude<AiActionCandidate, { kind: 'schedule' | 'plan' | 'batch' }>
 
 export type AiActionPreviewStatus = 'preview' | 'applying' | 'applied' | 'failed' | 'cancelled' | 'expired'
 
@@ -144,21 +145,21 @@ function FieldEditor({
   disabled: boolean
   onChange: (value: string) => void
 }) {
-  if (field === 'reminderEnabled') return <select aria-label="每日提醒" disabled={disabled} value={value} onChange={event => onChange(event.target.value)}>
+  if (field === 'reminderEnabled') return <Select aria-label="每日提醒" disabled={disabled} value={value} onChange={event => onChange(event.target.value)}>
     <option value="关闭">关闭</option><option value="开启">开启</option>
-  </select>
+  </Select>
   if (field === 'reminderTime') return <input type="time" aria-label="提醒时间" value={value} disabled={disabled} onChange={event => onChange(event.target.value)}/>
   if (field === 'priority') {
-    return <select value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}>
+    return <Select value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}>
       <option value="high">高</option>
       <option value="medium">中</option>
       <option value="low">低</option>
-    </select>
+    </Select>
   }
   if (field === 'status') {
-    return <select value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}>
+    return <Select value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}>
       {(project ? PROJECT_STATUSES : TASK_STATUSES).map(([option, label]) => <option key={option} value={option}>{label}</option>)}
-    </select>
+    </Select>
   }
   if (field === 'description') {
     return <textarea rows={2} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}/>

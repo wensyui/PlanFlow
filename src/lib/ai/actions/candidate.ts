@@ -26,6 +26,7 @@ import {
   validateProjectFields,
   type ProjectFields,
 } from '../projectWrites'
+import { parseTaskBatch, type TaskBatch } from './protocol'
 import type { AiActionProposal, AiActionType, AiPlanFields, AiScheduleWindow } from './protocol'
 import { resolveAiAction } from './targets'
 import { buildSchedulePlan, type ScheduleBlockView } from '../../schedulePlan'
@@ -90,7 +91,12 @@ export interface ProjectActionCandidate {
   labels: { projectTitle?: string }
 }
 
-export type AiActionCandidate =
+export type AiActionCandidate = SingleActionCandidate | {
+  kind: 'batch'
+  candidate: TaskBatch & { operationId: string; expectedDocumentFingerprint: string; createdAt: string; expiresAt: string }
+}
+
+export type SingleActionCandidate =
   | { kind: 'task'; candidate: AiWriteCandidate }
   | { kind: 'checkin_task'; candidate: CheckinActionCandidate }
   | { kind: 'project'; candidate: ProjectActionCandidate }
@@ -209,7 +215,7 @@ export function buildAiActionCandidate(
   projects: readonly Project[],
   actionInput: AiActionProposal,
   options: BuildActionOptions,
-): AiWriteResult<AiActionCandidate> {
+): AiWriteResult<SingleActionCandidate> {
   if (!options.permissions?.has('plan:write')) return fail('缺少 plan:write 权限')
   if (actionInput.type === 'plan.create') {
     const changes = actionInput.changes
@@ -415,12 +421,12 @@ export interface AiActionEditFields {
   plan?: AiPlanFields
 }
 
-function candidateOperationId(candidate: AiActionCandidate): string {
+function candidateOperationId(candidate: SingleActionCandidate): string {
   return candidate.kind === 'task' ? candidate.candidate.operationId : candidate.candidate.operationId
 }
 
 /** Current values shown by the editable candidate card. */
-export function aiActionCandidateFields(candidate: AiActionCandidate): AiActionEditFields {
+export function aiActionCandidateFields(candidate: SingleActionCandidate): AiActionEditFields {
   if (candidate.kind === 'schedule') return {}
   if (candidate.kind === 'plan') return { plan: candidate.candidate.plan }
   if (candidate.kind === 'task') {
@@ -457,7 +463,7 @@ export function aiActionCandidateFields(candidate: AiActionCandidate): AiActionE
   } : {}
 }
 
-function actionTypeOf(candidate: AiActionCandidate): AiActionType {
+function actionTypeOf(candidate: SingleActionCandidate): AiActionType {
   if (candidate.kind === 'schedule') return 'schedule.plan'
   if (candidate.kind === 'plan') return 'plan.create'
   if (candidate.kind === 'checkin_task' || candidate.kind === 'project') return candidate.candidate.type
@@ -465,7 +471,7 @@ function actionTypeOf(candidate: AiActionCandidate): AiActionType {
   return type === 'create_task' ? 'task.create' : type === 'update_task' ? 'task.update' : 'task.delete'
 }
 
-function actionTargetOf(candidate: AiActionCandidate): AiActionProposal['target'] {
+function actionTargetOf(candidate: SingleActionCandidate): AiActionProposal['target'] {
   if (candidate.kind === 'schedule' || candidate.kind === 'plan') return {}
   if (candidate.kind === 'task') {
     const target = candidate.candidate.target
@@ -531,11 +537,11 @@ function editChanges(
  * against the current document before the card can be applied.
  */
 export function editAiActionCandidate(
-  candidate: AiActionCandidate,
+  candidate: SingleActionCandidate,
   fields: AiActionEditFields,
   projects: readonly Project[],
   options: BuildActionOptions,
-): AiWriteResult<AiActionCandidate> {
+): AiWriteResult<SingleActionCandidate> {
   const merged = { ...aiActionCandidateFields(candidate), ...fields }
   const type = actionTypeOf(candidate)
   return buildAiActionCandidate(projects, {
@@ -546,6 +552,12 @@ export function editAiActionCandidate(
     ...options,
     operationId: options.operationId || candidateOperationId(candidate),
   })
+}
+
+export function buildTaskBatch(batch: TaskBatch, projects: readonly Project[], operationId: string, createdAt: string): AiActionCandidate {
+  return { kind: 'batch', candidate: { ...batch, operationId, createdAt,
+    expectedDocumentFingerprint: fingerprintProjects(projects),
+    expiresAt: new Date(Date.parse(createdAt) + AI_WRITE_OPERATION_TTL_MS).toISOString() } }
 }
 
 function validateCommon(
@@ -574,6 +586,24 @@ export function executeAiActionCandidate(
   if (isAiWriteFailure(validation)) return validation
   const now = parsedNow(options.now)
   const today = parsedToday(options.today)
+
+  if (candidate.kind === 'batch') {
+    const data = candidate.candidate
+    const batch = parseTaskBatch({ type: data.type, actions: data.actions })
+    if (!batch) return fail('批量调整包含无效字段或重复任务')
+    // Stage each edit against the previous immutable result. Only the session commits.
+    let next = [...projects]
+    for (const action of batch.actions) {
+      const built = buildAiActionCandidate(next, action, { permissions: options.permissions, today,
+        now: data.createdAt, operationId: data.operationId })
+      if (isAiWriteFailure(built)) return built
+      if (built.value.kind !== 'task' || built.value.candidate.type !== 'update_task') return fail('只能批量修改任务')
+      const result = executeAiActionCandidate(built.value, next, { ...options, now, today })
+      if (isAiWriteFailure(result)) return result
+      next = result.value.projects
+    }
+    return { ok: true, value: { projects: next, resultId: data.operationId } }
+  }
 
   if (candidate.kind === 'plan') {
     const data = candidate.candidate

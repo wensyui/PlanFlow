@@ -3440,3 +3440,11 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 .agent-choices button { background: var(--panel); border: 1px solid #cdd2fa; color: #4e57b5; border-radius: 16px; padding: 7px 12px; font-size: 13px; text-align: left; overflow-wrap: anywhere; }
 .agent-choices button:hover { background: #e9ecff; }
 .agent-choices button:last-child { border-color: transparent; background: transparent; color: var(--muted); }
+
+.ai-op-edit-cell .select-control, .ai-plan-task .select-control { min-width: 0; width: 100%; }
+.ai-op-edit-cell .select-trigger, .ai-plan-task .select-trigger { min-width: 0; width: 100%; padding: 6px 8px; font-size: 12px; }
+.ai-turn-cost { font-variant-numeric: tabular-nums; }
+.ai-batch-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ai-batch-row label, .ai-batch-row small { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.ai-batch-row input[type=date], .ai-batch-row .select-control { min-width: 0; width: 100%; }
+.ai-batch-row input[type=checkbox] { margin-right: 6px; accent-color: var(--accent); }

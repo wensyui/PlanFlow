@@ -227,6 +227,7 @@ try {
     assert.equal(events[2].data.delta, '第一段')
     assert.equal(events[3].data.delta, '第二段')
     assert.equal(events[4].data.reasoningTokens, 30)
+    assert.equal(events[4].data.costCny, store.events[0].total_cost_cny)
     assert.equal(events[4].data.usageRecorded, true)
     assert.equal(events[5].data.finishReason, 'stop')
     assert.equal(JSON.stringify(events).includes('内部推理'), false)
@@ -1032,6 +1033,11 @@ try {
     const body = { question: '调整截止日期', feature: 'auto', clientMessageId: 'next-task', suggestedAction }
     const events = await collect(userId, body, deps)
     assert.deepEqual(events.find(e => e.event === 'operation').data.operation, suggestedAction)
+    const batch = { type: 'task.batch', actions: [suggestedAction, { ...suggestedAction, target: { ...suggestedAction.target, taskId: 't2' } }] }
+    const bulk = await collect(userId, { ...body, clientMessageId: 'batch-test', suggestedAction: batch }, deps)
+    assert.deepEqual(bulk.find(e => e.event === 'operation').data.operation, batch)
+    assert.equal(bulk.find(e => e.event === 'usage').data.costCny, 0)
+    await assert.rejects(collect(userId, { ...body, suggestedAction: { ...batch, actions: [suggestedAction, suggestedAction] } }, deps))
     assert.equal(events.at(-1).data.persisted, true)
     await assert.rejects(collect(userId, body, { ...deps, writeEnabled: false }))
     await assert.rejects(collect(userId, { ...body, suggestedAction: { ...suggestedAction, changes: { status: 'done' } } }, deps))

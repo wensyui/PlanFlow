@@ -16,6 +16,8 @@ export type AiChatStreamEventName =
   | 'error'
 
 export interface AiChatUsageView {
+  costCny?: number | null
+  local?: boolean
   inputTokens: number | null
   cachedInputTokens: number | null
   outputTokens: number | null
@@ -177,4 +179,19 @@ export function isAiChatStreamEvent(value: unknown, event: AiChatStreamEventName
     && typeof value === 'object'
     && !Array.isArray(value)
     && (value as { event?: unknown }).event === event
+}
+
+// Display totals for one user message only. Never used to debit or enforce budgets.
+export function turnUsage(previous?: AiChatStreamUsage, reply?: {
+  usage: { totalTokens: number | null }; costCny?: number | null; usageRecorded: boolean
+}): AiChatStreamUsage {
+  const sum = (a: number | null | undefined, b: number | null | undefined) =>
+    typeof a === 'number' && a >= 0 && typeof b === 'number' && b >= 0 && Number.isFinite(a + b) ? a + b : null
+  return {
+    inputTokens: null, cachedInputTokens: null, outputTokens: null, reasoningTokens: null,
+    totalTokens: reply ? sum(previous ? previous.totalTokens : 0, reply.usage.totalTokens) : 0,
+    costCny: reply ? sum(previous ? previous.costCny : 0, reply.costCny) : 0,
+    usageRecorded: reply ? (!previous || previous.usageRecorded === true) && reply.usageRecorded : false,
+    local: !reply,
+  }
 }
