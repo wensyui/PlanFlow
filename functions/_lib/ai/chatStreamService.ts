@@ -45,6 +45,7 @@ import type {
   AiChatMessageRow,
   AiChatUserMessageInsert,
 } from './conversationTypes'
+import { checkinReminderEdit } from '../../../src/lib/ai/intent'
 import { dateFromDayNumber, dateToDayNumber } from '../../../src/date'
 import type { AiChatStreamEvent } from '../../../src/lib/ai/chat/protocol'
 
@@ -94,6 +95,7 @@ const MAX_MUTATE_OUTPUT_TOKENS = 4_096
 
 export interface AiChatStreamInput {
   question?: unknown
+  appliedCheckinId?: unknown
   reviseCheckin?: unknown
   planStep?: unknown
   clientMessageId?: unknown
@@ -155,6 +157,7 @@ export interface AiChatStreamDependencies {
 
 interface ParsedStreamInput {
   question: string
+  appliedCheckinId?: string
   reviseCheckin?: string
   planQuestion?: string
   clientMessageId: string
@@ -169,7 +172,7 @@ interface ParsedStreamInput {
 }
 
 const STREAM_INPUT_KEYS = [
-  'question', 'reviseCheckin', 'planStep', 'clientMessageId', 'messages', 'feature', 'timeZone', 'context',
+  'question', 'appliedCheckinId', 'reviseCheckin', 'planStep', 'clientMessageId', 'messages', 'feature', 'timeZone', 'context',
   'providerConfigId', 'model', 'maxOutputTokens', 'temperature',
 ] as const
 
@@ -255,6 +258,7 @@ function parseStreamInput(input: AiChatStreamInput): ParsedStreamInput {
   return {
     question,
     planQuestion,
+    appliedCheckinId: optionalText(input.appliedCheckinId, '已应用打卡', 200) ?? undefined,
     reviseCheckin: optionalText(input.reviseCheckin, '打卡候选', 100) ?? undefined,
     clientMessageId: parseClientMessageId(input.clientMessageId),
     messages,
@@ -679,6 +683,8 @@ export async function* runAiChatStream(
   let history: AIMessage[] = values.messages
   const conversationStore = deps.conversationStore
 
+  const reminder = values.reviseCheckin ? checkinReminderEdit(values.question) : undefined
+  if (values.appliedCheckinId && !reminder) throw invalidRequest('请明确要修改的提醒')
   let draft: AiActionProposal | undefined
   if (values.reviseCheckin && (!conversationStore || effectiveFeature !== 'auto' || values.planQuestion)) {
     throw invalidRequest('当前无法续改打卡，请重新创建预览')
@@ -690,10 +696,16 @@ export async function* runAiChatStream(
       const rows = await conversationStore.listRecentChatMessages(userId, conversation.id, generation, 40)
       const stored = rows.find(row => row.role === 'assistant' && isPlainObject(row.operation)
         && row.operation.proposalId === values.reviseCheckin)?.operation
-      if (!isPlainObject(stored) || (stored.state && stored.state !== 'pending')) throw invalidRequest('原打卡预览已失效，请重新创建')
+      if (!isPlainObject(stored)) throw invalidRequest('原打卡预览已失效，请重新创建')
       const parsed = parseAiActionProposal(stored.operation, { today: timeContext.today })
-      if (!parsed.ok || parsed.value.type !== 'checkin_task.create') throw invalidRequest('原打卡预览无效')
-      draft = parsed.value
+      if (!parsed.ok || !(parsed.value.type === 'checkin_task.create' || (reminder && parsed.value.type === 'checkin_task.update'))) throw invalidRequest('原打卡预览无效')
+      if (values.appliedCheckinId) {
+        if (stored.state !== 'applied' || stored.resultId !== values.appliedCheckinId) throw invalidRequest('打卡应用记录尚未同步，请稍后重试')
+        draft = { type: 'checkin_task.update', target: { checkinTaskId: values.appliedCheckinId }, changes: {} }
+      } else {
+        if (stored.state && stored.state !== 'pending') throw invalidRequest('原打卡预览已失效，请重新指定目标')
+        draft = parsed.value
+      }
     }
     const inserted = await conversationStore.insertChatUserMessage({
       conversation_id: conversation.id,
@@ -796,12 +808,12 @@ export async function* runAiChatStream(
   }
   // Exact edits to a pending draft need no model inference or target lookup.
   const throughMonth = draft && /^(?:把)?开始日期(?:改为|改成|设为|是)?今天[，,、\s]*(?:结束|截止)(?:日期)?(?:改为|改成|设为|为|到|是)?(?:这个月|本月|月)底[。！!]*$/.test(values.question)
-  if (draft && throughMonth) {
+  if (draft && (throughMonth || reminder)) {
     const startDate = timeContext.today
     const [year, month] = startDate.split('-').map(Number)
     const endDate = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)
     const proposal = { proposalId: crypto.randomUUID(), operation: {
-      ...draft, changes: { ...draft.changes, startDate, endDate },
+      ...draft, changes: { ...draft.changes, ...(reminder ?? { startDate, endDate }) },
     } }
     const persisted = await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
       status: 'complete', content: '', operation: proposal, usage: null, finish_reason: 'stop', error_code: null,

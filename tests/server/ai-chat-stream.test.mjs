@@ -1024,6 +1024,25 @@ try {
     assert.equal(assistant.error_code, 'provider_aborted')
   })
 
+  test('implicit reminder after applied creation updates only its result ID without model calls', async () => {
+    const store = new MockStore(await makeConfig())
+    const conversationStore = new MockConversationStore()
+    const provider = new MockProvider([])
+    const deps = makeDeps(store, provider, { conversationStore })
+    conversationStore.messages.push(historyMessage({ id: 'created', seq: 1, role: 'assistant', content: '',
+      operation: { proposalId: 'p1', state: 'applied', resultId: 'actual-id', operation: {
+        type: 'checkin_task.create', target: {}, changes: { title: '招聘网站每日浏览', endDate: '2027-03-01' },
+      } } }))
+    const request = { question: '再增加每天早上8点的提醒', feature: 'auto', reviseCheckin: 'p1', appliedCheckinId: 'actual-id', clientMessageId: 'after-confirm' }
+    const events = await collect(userId, request, deps)
+    assert.deepEqual(events.find(e => e.event === 'operation').data.operation, {
+      type: 'checkin_task.update', target: { checkinTaskId: 'actual-id' },
+      changes: { reminderEnabled: true, reminderTime: '08:00' },
+    })
+    await assert.rejects(collect(userId, { ...request, appliedCheckinId: 'other-id', clientMessageId: 'other' }, deps), /同步/)
+    assert.equal(provider.calls.length, 0)
+  })
+
   test('pending check-in edits retain the draft and cannot switch targets', async () => {
     const store = new MockStore(await makeConfig())
     const conversationStore = new MockConversationStore()

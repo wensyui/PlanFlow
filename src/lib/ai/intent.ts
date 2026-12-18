@@ -70,3 +70,20 @@ export function classifyAiIntent(question: unknown): AiChatIntent {
   if (hasQueryWord || QUESTION_TAIL.test(text)) return 'query'
   return 'chat'
 }
+
+/** Only implicit edits. Named targets and queries go through normal routing. */
+export function checkinReminderEdit(input: string) {
+  const text = input.replace(/[\s。，,！!]/g, '')
+    .replace(/^(?:请|帮我|再|给这个打卡|给它|为它|加上|加个|加一个|增加|添加|设置|设为|改为|改成|把提醒改为|把提醒改成|一个)+/, '')
+  if (/^(关闭|取消|停用)(每日|每天)?(打卡)?提醒$/.test(text)) return { reminderEnabled: false }
+  const match = text.match(/^(?:每天|每日)?(早上|上午|中午|下午|晚上|凌晨)?(\d{1,2}|十[一二]?|[一二三四五六七八九两])(?:点(?:钟|整|(半|\d{1,2})分?)?|[:：](\d{2}))(?:的)?(?:打卡)?提醒(?:我)?(?:打卡)?$/)
+  if (!match) return
+  const raw = match[2].replace('两', '二')
+  let hour = /^\d+$/.test(raw) ? Number(raw) : '零一二三四五六七八九十'.indexOf(raw)
+  if (raw === '十一' || raw === '十二') hour = raw === '十一' ? 11 : 12
+  const minute = match[3] === '半' ? 30 : Number(match[3] ?? match[4] ?? 0)
+  if (hour > 23 || minute > 59 || (match[1] && hour > 12)) return
+  if (/下午|晚上|中午/.test(match[1]) && hour < 12) hour += 12
+  if (match[1] === '凌晨' && hour === 12) hour = 0
+  return { reminderEnabled: true, reminderTime: String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0') }
+}

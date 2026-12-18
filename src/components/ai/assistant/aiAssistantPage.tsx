@@ -1,3 +1,5 @@
+import { checkinReminderEdit } from '../../../lib/ai/intent'
+import { getPlanMeta } from '../../../lib/meta'
 import { AgentFlow } from '../../../lib/ai/agent/flow'
 import { clarification, goalSummary, newTopic, planInput, planPrompt, resolveReference, type ReferenceChoice } from '../../../lib/ai/agent/clarification'
 import { ReadAgent, type AgentReply } from '../../../lib/ai/agent/runtime'
@@ -652,6 +654,7 @@ export function AiAssistantPage({
     setMessages(prev => prev.map(message => message.id === id ? { ...message, ...patch } : message))
   }
 
+  const applyingCheckins = useRef(new Map<string, Promise<void>>())
   function persistOperationState(
     message: ChatMessage,
     state: AiChatOperationState,
@@ -662,7 +665,9 @@ export function AiAssistantPage({
     if (state === 'applied' || state === 'cancelled') flow.resolve(proposalId, state === 'applied')
     const appliedAt = state === 'applied' ? new Date().toISOString() : message.operation?.appliedAt ?? null
     if (!proposalId || !message.serverId) return
-    void (async () => {
+    const appliedCheckin = state === 'applied' && resultId && (message.operation?.operation as {type?: string})?.type?.startsWith('checkin_task.')
+    if (appliedCheckin) patchAssistant(message.id, { operation: { ...message.operation, state, appliedAt, resultId } })
+    const saving = (async () => {
       try {
         const token = await getAccessToken()
         if (!token) return
@@ -682,6 +687,10 @@ export function AiAssistantPage({
         setSendError('操作状态未能保存到会话，刷新后可能仍显示待确认。')
       }
     })()
+    if (appliedCheckin) {
+      applyingCheckins.current.set(proposalId, saving)
+      void saving.finally(() => applyingCheckins.current.delete(proposalId))
+    }
   }
 
   function handleStreamEvent(assistantId: string, event: { event: string; data: unknown }) {
@@ -752,7 +761,10 @@ export function AiAssistantPage({
       }
       const stored = message.operation
       const action = stored.operation as { type?: string; changes?: { title?: string } } | null
-      if (stored.state !== 'pending' || !stored.proposalId || action?.type !== 'checkin_task.create') return
+      if (!stored.proposalId) return
+      if (checkinReminderEdit(question) && (action?.type === 'checkin_task.create' || action?.type === 'checkin_task.update')
+        && (stored.state === 'applied' || stored.state === 'pending')) return message
+      if (stored.state !== 'pending' || action?.type !== 'checkin_task.create') return
       const title = action.changes?.title
       if (!title || (/打卡|「|」/.test(question) && !question.includes(title) && !/这个打卡|该打卡|提醒打卡/.test(question))) return
       return message
@@ -837,6 +849,11 @@ export function AiAssistantPage({
     const revise = /^(?:那|还是|请|把)?(?:每天|每日|周末|持续|改为|改成|改学|换成|目标改为|主题改为|从.+开始|周期|调整为|不休息|下周一开始|明天开始|截止到)/.test(question)
     const prior = switching ? undefined : draft ?? (revise ? flow.priorPlan : undefined)
     const checkin = checkinDraft(question)
+    const appliedId = checkin?.operation?.state === 'applied' ? checkin.operation.resultId : undefined
+    if (checkin?.operation?.state === 'applied' && (!appliedId || !getPlanMeta([...projects]).checkinTasks.some(item => item.id === appliedId))) {
+      setSendError('未找到刚才应用的打卡，请指定打卡名称。')
+      return
+    }
     const previousPreview = checkin ?? (prior && flow.previewId ? messages.find(m => m.operation?.proposalId === flow.previewId) : undefined)
     const plan = mode === 'auto' && !flow.reader ? planInput(question, today, prior) : undefined
     if (plan) {
@@ -939,10 +956,15 @@ export function AiAssistantPage({
         }
         return
       }
-      const context = planStep ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
+      if (checkin?.operation?.proposalId) {
+        await applyingCheckins.current.get(checkin.operation.proposalId)
+        controller.signal.throwIfAborted()
+      }
+      const context = planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
       await streamAiChat(token, question, context, {
         planStep,
         reviseCheckin: checkin?.operation?.proposalId,
+        appliedCheckinId: appliedId ?? undefined,
         providerConfigId: configId,
         ...(model ? { model } : {}),
         feature: 'auto',
@@ -952,7 +974,7 @@ export function AiAssistantPage({
           if (event.event === 'operation') {
             const data = event.data as { proposalId?: string; operation?: { type?: string } }
             turn.proposal = data.proposalId
-            if (data.operation?.type === (checkin ? 'checkin_task.create' : 'plan.create') && data.proposalId && previousPreview?.operation?.state === 'pending'
+            if (data.operation?.type === (checkin ? (checkin.operation?.operation as {type?: string})?.type : 'plan.create') && data.proposalId && previousPreview?.operation?.state === 'pending'
               && (checkin || flow.previewId === previousPreview.operation.proposalId) && previousPreview.operation.proposalId !== data.proposalId) {
               patchAssistant(previousPreview.id, { operation: { ...previousPreview.operation, state: 'cancelled' } })
               persistOperationState(previousPreview, 'cancelled')
