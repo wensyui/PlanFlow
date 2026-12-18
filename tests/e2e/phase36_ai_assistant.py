@@ -162,7 +162,7 @@ def install_ai_routes(context, state):
             user_stream_id = f"u-stream-{stream_seq}"
             assistant_stream_id = f"a-stream-{stream_seq}"
             feature = body.get("feature", "query")
-            operation = state.get("operation")
+            operation = body.get("suggestedAction") or state.get("operation")
             answer = state.get("answer", "这是 **流式回答**。\n\n| 列 | 值 |\n| --- | --- |\n| A | 1 |\n\n```js\nconsole.log(1)\n```")
             if body.get("planStep"):
                 answer = "请补充计划信息？"
@@ -348,6 +348,9 @@ def run_desktop(browser, url, state):
             page.get_by_text(answer, exact=True).wait_for(timeout=8000)
         assert "40 tokens" in page.locator(".agent-progress").nth(1).text_content()
         assert page.locator(".ai-assistant-message").count() == 10
+        page.get_by_role("button", name="安排明天", exact=True).click(timeout=5000)
+        page.locator(".agent-clarify").get_by_text("09:00-12:00", exact=True).wait_for()
+        page.locator(".agent-clarify").get_by_text("取消", exact=True).click()
         page.reload()
         page.wait_for_selector("text=优先推进测试项目", timeout=15000)
         assert page.locator(".ai-assistant-message").count() == 10
@@ -661,6 +664,23 @@ def run_desktop(browser, url, state):
         page.get_by_role("button", name="确认清除并新建").click()
         page.wait_for_selector("text=今天想推进什么？", timeout=10000)
         assert wait_cloud(has_task(NEW_TITLE)), "clearing chat must not roll back executed operations"
+        submit_goal("帮我给明天安排任务")
+        page.get_by_role("button", name="09:00-12:00", exact=True).click(timeout=6000)
+        schedule = page.locator("[data-ai-schedule-preview]").last
+        schedule.wait_for(timeout=10000)
+        assert TASK_TITLE in schedule.inner_text()
+        assert state["chat_requests"][-1]["suggestedAction"]["type"] == "schedule.plan"
+        schedule.get_by_role("button", name="取消").click()
+        print("PASS tomorrow action menu, schedule preview and cancellation")
+        submit_goal("帮我调整最危险的项目")
+        page.locator(".agent-clarify button").filter(has_text=TASK_TITLE).first.click(timeout=6000)
+        page.locator(".agent-clarify button").first.click()
+        action = page.locator("[data-ai-action-preview]").last
+        action.get_by_label("截止日期").wait_for(timeout=10000)
+        assert state["chat_requests"][-1]["suggestedAction"]["target"]["taskId"] == "lab-p1-t1"
+        action.get_by_role("button", name="取消").click()
+        assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == "2026-12-20")
+        print("PASS risk adjustment targets the selected task without writing on cancel")
 
         assert not errors, errors
         relevant_console = [item for item in console_errors if "realtime/v1/websocket" not in item and "[PlanFlow sync]" not in item]

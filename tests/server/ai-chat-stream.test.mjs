@@ -1024,6 +1024,36 @@ try {
     assert.equal(assistant.error_code, 'provider_aborted')
   })
 
+  test('analysis suggestions persist a preview with no model calls and reject other mutations', async () => {
+    const provider = new MockProvider([])
+    const conversationStore = new MockConversationStore()
+    const deps = makeDeps(new MockStore(await makeConfig()), provider, { conversationStore })
+    const suggestedAction = { type: 'task.update', target: { projectId: 'p', stageId: 's', taskId: 't' }, changes: { dueDate: '2026-12-20' } }
+    const body = { question: '调整截止日期', feature: 'auto', clientMessageId: 'next-task', suggestedAction }
+    const events = await collect(userId, body, deps)
+    assert.deepEqual(events.find(e => e.event === 'operation').data.operation, suggestedAction)
+    assert.equal(events.at(-1).data.persisted, true)
+    await assert.rejects(collect(userId, body, { ...deps, writeEnabled: false }))
+    await assert.rejects(collect(userId, { ...body, suggestedAction: { ...suggestedAction, changes: { status: 'done' } } }, deps))
+    await assert.rejects(collect(userId, { ...body, suggestedAction: { ...suggestedAction, type: 'task.delete', changes: {} } }, deps))
+    assert.equal(provider.calls.length, 0)
+  })
+
+  test('supplement task previews are bound to the chosen project and stage', async () => {
+    const request = { question: '帮我补充任务', feature: 'auto', taskDestination: { projectId: 'p', stageId: 's' } }
+    for (const projectId of ['p', 'other']) {
+      const action = { type: 'task.create', target: { projectId }, changes: { title: '整理复盘记录' } }
+      const provider = new MockProvider([{ type: 'text', delta: JSON.stringify({ action }) }, { type: 'finish', reason: 'stop' }])
+      const events = await collect(userId, { ...request, clientMessageId: projectId }, makeDeps(new MockStore(await makeConfig()), provider))
+      const proposed = events.find(e => e.event === 'operation')
+      if (projectId === 'p') assert.deepEqual(proposed.data.operation.target, request.taskDestination)
+      else {
+        assert.equal(proposed, undefined)
+        assert.ok(events.some(e => e.event === 'error'))
+      }
+    }
+  })
+
   test('implicit reminder after applied creation updates only its result ID without model calls', async () => {
     const store = new MockStore(await makeConfig())
     const conversationStore = new MockConversationStore()

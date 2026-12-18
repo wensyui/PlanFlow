@@ -48,8 +48,8 @@ export function classifyAiIntent(question: unknown): AiChatIntent {
   const dailySchedule = /(今天|今日|明天|后天|本周|这周|下周|上午|下午|晚上|空闲|排期|排进|排到|时间表)/
   if (planExplicit.test(text) && !dailySchedule.test(text)) return 'operation'
   const scheduleVerb = /(安排|排期|排进|排到|规划)/
-  const scheduleContext = /(今天|今日|明天|后天|本周|这周|下周|上午|下午|晚上|任务|计划|时间|空闲|待办|事项|\d{1,2}[:：]\d{2}|\d{1,2}点)/
-  const scheduleAction = /(帮我|请|麻烦|给我|替我|把|将)|^(安排|排期|规划)|(安排到|排进|排到|安排一下|安排下)/
+  const scheduleContext = /(今天|今日|明天|后天|本周|这周|下周|上午|下午|晚上|任务|计划|时间|时段|空闲|待办|事项|\d{1,2}[:：]\d{2}|\d{1,2}点)/
+  const scheduleAction = /(帮我|请|麻烦|给我|替我|把|将)|^(?:再|重新)?(安排|排期|规划)|(安排到|排进|排到|安排一下|安排下)/
   const scheduleQuery = /(有什么安排|有哪些安排|安排是什么|安排怎么样|安排得怎么样|看看.*安排|看看.*任务|如何安排|怎么安排|今天的安排|明天的安排)/
   if (scheduleVerb.test(text) && scheduleContext.test(text) && scheduleAction.test(text) && !scheduleQuery.test(text)) {
     return 'operation'

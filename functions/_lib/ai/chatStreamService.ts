@@ -96,6 +96,8 @@ const MAX_MUTATE_OUTPUT_TOKENS = 4_096
 export interface AiChatStreamInput {
   question?: unknown
   appliedCheckinId?: unknown
+  taskDestination?: unknown
+  suggestedAction?: unknown
   reviseCheckin?: unknown
   planStep?: unknown
   clientMessageId?: unknown
@@ -158,6 +160,8 @@ export interface AiChatStreamDependencies {
 interface ParsedStreamInput {
   question: string
   appliedCheckinId?: string
+  taskDestination?: { projectId: string; stageId: string }
+  suggestedAction?: AiActionProposal
   reviseCheckin?: string
   planQuestion?: string
   clientMessageId: string
@@ -172,7 +176,7 @@ interface ParsedStreamInput {
 }
 
 const STREAM_INPUT_KEYS = [
-  'question', 'appliedCheckinId', 'reviseCheckin', 'planStep', 'clientMessageId', 'messages', 'feature', 'timeZone', 'context',
+  'question', 'taskDestination', 'suggestedAction', 'appliedCheckinId', 'reviseCheckin', 'planStep', 'clientMessageId', 'messages', 'feature', 'timeZone', 'context',
   'providerConfigId', 'model', 'maxOutputTokens', 'temperature',
 ] as const
 
@@ -255,8 +259,28 @@ function parseStreamInput(input: AiChatStreamInput): ParsedStreamInput {
   ])
   const planQuestion = typeof input.planStep === 'string' ? prompts.get(input.planStep) : undefined
   if (input.planStep !== undefined && (!planQuestion || input.feature !== 'auto')) throw invalidRequest('无效的计划追问')
+  let taskDestination: ParsedStreamInput['taskDestination']
+  if (input.taskDestination !== undefined) {
+    if (!isPlainObject(input.taskDestination) || input.feature !== 'auto' || input.suggestedAction !== undefined || input.reviseCheckin || input.appliedCheckinId || planQuestion) throw invalidRequest('无效的任务位置')
+    const projectId = optionalText(input.taskDestination.projectId, '项目', 80)
+    const stageId = optionalText(input.taskDestination.stageId, '阶段', 80)
+    if (!projectId || !stageId) throw invalidRequest('请指定项目与阶段')
+    taskDestination = { projectId, stageId }
+  }
+  let suggestedAction: AiActionProposal | undefined
+  if (input.suggestedAction !== undefined) {
+    const parsed = parseAiActionProposal(input.suggestedAction)
+    if (!parsed.ok || input.feature !== 'auto' || planQuestion || input.reviseCheckin || input.appliedCheckinId ||
+      !(parsed.value.type === 'schedule.plan' || (parsed.value.type === 'task.update' && parsed.value.target.taskId &&
+        parsed.value.target.projectId && parsed.value.target.stageId && parsed.value.changes.dueDate && Object.keys(parsed.value.changes).length === 1))) {
+      throw invalidRequest('不支持该分析建议')
+    }
+    suggestedAction = parsed.value
+  }
   return {
     question,
+    taskDestination,
+    suggestedAction,
     planQuestion,
     appliedCheckinId: optionalText(input.appliedCheckinId, '已应用打卡', 200) ?? undefined,
     reviseCheckin: optionalText(input.reviseCheckin, '打卡候选', 100) ?? undefined,
@@ -637,10 +661,11 @@ export async function* runAiChatStream(
   const effectiveFeature: 'query' | 'mutate' | 'auto' = values.feature === 'auto'
     ? (deps.writeEnabled === true ? 'auto' : 'query')
     : values.feature
+  if ((values.suggestedAction || values.taskDestination) && effectiveFeature !== 'auto') throw invalidRequest('当前未启用写入预览')
   const requestedIntent: AiChatIntent = values.feature === 'mutate'
     ? 'operation'
     : values.feature === 'auto'
-      ? values.reviseCheckin ? 'operation' : classifyAiIntent(values.question)
+      ? values.reviseCheckin || values.suggestedAction || values.taskDestination ? 'operation' : classifyAiIntent(values.question)
       : 'query'
   const effectiveIntent: AiChatIntent = effectiveFeature === 'auto'
     ? requestedIntent
@@ -808,13 +833,15 @@ export async function* runAiChatStream(
   }
   // Exact edits to a pending draft need no model inference or target lookup.
   const throughMonth = draft && /^(?:把)?开始日期(?:改为|改成|设为|是)?今天[，,、\s]*(?:结束|截止)(?:日期)?(?:改为|改成|设为|为|到|是)?(?:这个月|本月|月)底[。！!]*$/.test(values.question)
+  let direct = values.suggestedAction
   if (draft && (throughMonth || reminder)) {
     const startDate = timeContext.today
     const [year, month] = startDate.split('-').map(Number)
     const endDate = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)
-    const proposal = { proposalId: crypto.randomUUID(), operation: {
-      ...draft, changes: { ...draft.changes, ...(reminder ?? { startDate, endDate }) },
-    } }
+    direct = { ...draft, changes: { ...draft.changes, ...(reminder ?? { startDate, endDate }) } }
+  }
+  if (direct) {
+    const proposal = { proposalId: crypto.randomUUID(), operation: direct }
     const persisted = await persistAssistant(deps, userId, assistantMessage?.id ?? null, generation, {
       status: 'complete', content: '', operation: proposal, usage: null, finish_reason: 'stop', error_code: null,
     })
@@ -928,6 +955,12 @@ export async function* runAiChatStream(
           invalidOutputCode = 'invalid_ai_output'
           invalidOutputMessage = `AI 返回的操作无效：${(parsed as { error?: string }).error || '参数无效'}`
         }
+      } else if (values.taskDestination && parsed.action && (parsed.action.type !== 'task.create' ||
+        (parsed.action.target.projectId && parsed.action.target.projectId !== values.taskDestination.projectId) ||
+        (parsed.action.target.stageId && parsed.action.target.stageId !== values.taskDestination.stageId))) {
+        invalidOutput = true
+        invalidOutputCode = 'invalid_ai_output'
+        invalidOutputMessage = '建议与所选项目或阶段不一致，请重新生成。'
       } else if (draft && parsed.action && (parsed.action.type !== 'checkin_task.create' || parsed.action.changes.title !== draft.changes.title)) {
         invalidOutput = true
         invalidOutputCode = 'invalid_ai_output'
@@ -937,6 +970,7 @@ export async function* runAiChatStream(
         invalidOutputCode = 'invalid_ai_output'
         invalidOutputMessage = '任务数量或单项工时超出计划范围，请调整学习周期或任务拆分'
       } else if (parsed.action) {
+        if (values.taskDestination) parsed.action.target = values.taskDestination
         if (draft) parsed.action.changes = { ...draft.changes, ...parsed.action.changes }
         proposal = { proposalId: crypto.randomUUID(), operation: parsed.action }
         actualFeature = 'mutate'

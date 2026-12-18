@@ -1,3 +1,6 @@
+import { actionGoal, nextAction, type NextStep } from '../../../lib/ai/agent/nextAction'
+import { rankRisk, riskRows } from '../../../lib/ai/agent/risk'
+import type { AiActionProposal } from '../../../lib/ai/actions/protocol'
 import { checkinReminderEdit } from '../../../lib/ai/intent'
 import { getPlanMeta } from '../../../lib/meta'
 import { AgentFlow } from '../../../lib/ai/agent/flow'
@@ -408,6 +411,9 @@ export function AiAssistantPage({
   const [native, setNative] = useState(true)
   const [budget, setBudget] = useState('')
   const generation = useRef<number | null>(null)
+  const [nextStep, setNextStep] = useState<NextStep>()
+  const nextMenu = nextStep && nextAction(projects, today, nextStep)
+  const canSuggest = mode === 'auto' && writeEnabled && serverWriteEnabled === true
   const [deferral, setDeferral] = useState<{ days: number; ids: string[] } | null>(null)
   const [references, setReferences] = useState<(ReferenceChoice & { proposalId?: string })[]>([])
   const [flow] = useState(() => new AgentFlow())
@@ -416,6 +422,7 @@ export function AiAssistantPage({
   const prompt = draft && clarification(draft)
   function resetFlow() {
     flow.reset()
+    setNextStep(undefined)
     setReferences([])
     setDeferral(null)
     renderFlow(n => n + 1)
@@ -771,9 +778,9 @@ export function AiAssistantPage({
     }
   }
 
-  async function sendQuestion(text = input, selectedProposal?: string) {
+  async function sendQuestion(text = input, selectedProposal?: string, selectedStep?: NextStep) {
     let question = text.trim()
-    if (!question || flow.busy || sending || conversationLoading || clearLoading) return
+    if ((!question && !selectedStep) || flow.busy || sending || conversationLoading || clearLoading) return
     if (!cloudSession || !userId) { onLogin(); return }
     if (!configId) { setSendError('请先选择 AI 服务。'); return }
     if (serverChatEnabled === false) {
@@ -786,15 +793,62 @@ export function AiAssistantPage({
     }
     const cancel = /^(算了[，,]?)?(不改了|取消|不用了|停止|结束追问|算了)[。！!]*$/.test(question)
     const approve = /^(就按(刚才|之前|上面)的方案来|确认执行|执行吧|同意执行|确认写入|批准执行)[。！!]*$/.test(question)
-    if (cancel && (flow.reader || draft || deferral || references.length)) {
+    if (cancel && (nextStep || flow.reader || draft || deferral || references.length)) {
       resetFlow()
       setInput('')
+      setSendError('')
       onNotify('已结束追问')
       return
     }
     setReferences([])
     const lastReply = messages[messages.length - 1]
-    if (mode === 'auto' && lastReply?.role === 'assistant' && lastReply.status === 'complete' && !flow.reader) {
+    let suggestedAction: AiActionProposal | undefined
+    const priorAnalysis = lastReply?.role === 'assistant' && !lastReply.operation && lastReply.status === 'complete' ? lastReply.content : ''
+    const goal = !selectedStep && canSuggest && !flow.reader && !draft ? actionGoal(question, priorAnalysis) : undefined
+    let step = selectedStep
+    if (goal) {
+      const active = readProjects({ projects }, false)
+      const mentioned = active.filter(p => p.title && priorAnalysis.includes(p.title))
+      const top = goal === 'risk' ? rankRisk(riskRows(createCommandContext(projects, { today, permissions: ['plan:read'] })), today)?.[0] : undefined
+      const specific = goal === 'risk' && !/最危险|风险最高/.test(question)
+      const focus = specific && mentioned.length === 1 ? mentioned
+        : top ? active.filter(p => p.title === top.sourceTitle) : goal === 'extend' ? mentioned : []
+      step = { goal, projectId: focus.length === 1 ? focus[0].id : undefined }
+      const previousQuestion = messages[messages.length - 2]?.content ?? ''
+      const window = previousQuestion.match(/明天.*?(\d{1,2}:\d\d)\s*(?:到|至|-|–|~)\s*(\d{1,2}:\d\d)/)
+      if (goal === 'tomorrow' && priorAnalysis && window) step.window = window[1].padStart(5,'0') + '-' + window[2].padStart(5,'0')
+    }
+    if (!step && nextStep && canSuggest) {
+      const range = question.match(/^(\d{1,2}:\d\d)\s*(?:到|至|-|–|~)\s*(\d{1,2}:\d\d)$/)
+      const choices = nextMenu && 'choices' in nextMenu ? nextMenu.choices : []
+      const ordinal = question.match(/^第?([1-9一二三四五六七八九])(?:个|项)?$/)?.[1]
+      const matches = choices.filter(item => item.label === question || (question.length >= 2 && item.label.includes(' · ' + question + ' · ')))
+      const choice = ordinal ? choices['123456789一二三四五六七八九'.indexOf(ordinal) % 9] : matches.length === 1 ? matches[0] : undefined
+      const relative = question.match(/^(?:改到|延期到|延到)?(今天|明天|后天)$/)?.[1]
+      if (choice) step = choice.step
+      else if (range && nextStep.goal === 'tomorrow') step = { ...nextStep, window: range[1].padStart(5,'0') + '-' + range[2].padStart(5,'0') }
+      else if (nextStep.taskId && relative) step = { ...nextStep, date: dateFromDayNumber(dateToDayNumber(today)! + ['今天','明天','后天'].indexOf(relative)) }
+      else if (nextStep.taskId && /^\d{4}-\d\d-\d\d$/.test(question)) step = { ...nextStep, date: question }
+      else if (!newTopic(question) && !approve && !/^(谢谢|你好|算了)/.test(question)) {
+        setSendError('请从上方选择，或输入日期、时间段。可取消后换个问题。')
+        return
+      }
+    }
+    if (selectedStep && !canSuggest) { setSendError('当前环境未启用写入预览。'); return }
+    if (step && canSuggest) {
+      const result = nextAction(projects, today, step)
+      setSendError('')
+      if ('choices' in result) {
+        resetFlow()
+        setNextStep(step)
+        setInput('')
+        return
+      }
+      suggestedAction = result.action
+      question = result.question
+    }
+    setNextStep(undefined)
+    if (!step && mode === 'auto' && lastReply?.role === 'assistant' && lastReply.status === 'complete' && !flow.reader) {
       const choices = resolveReference(question, lastReply.content, readProjects({ projects }, false))
       if (choices.length > 1) {
         resetFlow()
@@ -849,7 +903,7 @@ export function AiAssistantPage({
     const revise = /^(?:那|还是|请|把)?(?:每天|每日|周末|持续|改为|改成|改学|换成|目标改为|主题改为|从.+开始|周期|调整为|不休息|下周一开始|明天开始|截止到)/.test(question)
     const prior = switching ? undefined : draft ?? (revise ? flow.priorPlan : undefined)
     const reminder = mode === 'auto' && checkinReminderEdit(question)
-    const checkin = selectedProposal && reminder
+    const checkin = step ? undefined : selectedProposal && reminder
       ? messages.find(m => m.operation?.proposalId === selectedProposal && m.operation.state === 'pending')
       : checkinDraft(question)
     if (reminder && !checkin && !draft && (!flow.reader || selectedProposal)) {
@@ -888,7 +942,7 @@ export function AiAssistantPage({
       : undefined
     if (question.length > MAX_QUESTION_CHARS) { setSendError('补充后内容过长，请精简。'); return }
     const epoch = getAiCacheEpoch(userId)
-    const route = mode === 'agent' || flow.reader ? 'analysis' : mode === 'chat' || plan || checkin ? 'stream'
+    const route = mode === 'agent' || flow.reader ? 'analysis' : mode === 'chat' || plan || checkin || step ? 'stream'
       : autoRoute(question, !switching && !!messages[messages.length - 1]?.analysis)
     const useAgent = route !== 'stream'
     if (!prior && flow.previewId) flow.reset()
@@ -980,9 +1034,11 @@ export function AiAssistantPage({
         await applyingCheckins.current.get(checkin.operation.proposalId)
         controller.signal.throwIfAborted()
       }
-      const context = planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
+      const context = suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
       await streamAiChat(token, question, context, {
         planStep,
+        suggestedAction,
+        taskDestination: step?.goal === 'extend' && step.projectId && step.stageId ? { projectId: step.projectId, stageId: step.stageId } : undefined,
         reviseCheckin: checkin?.operation?.proposalId,
         appliedCheckinId: appliedId ?? undefined,
         providerConfigId: configId,
@@ -1175,6 +1231,14 @@ export function AiAssistantPage({
                           : <span className="muted-paragraph">没有文本回答。</span>}
                 {message.status === 'streaming' && message.content && <span className="ai-stream-cursor" aria-hidden="true"/>}
               </div>
+              {canSuggest && !sending && !nextStep && !flow.reader && message.analysis && message.status === 'complete' && index === messages.length - 1 &&
+                <div className="agent-choices" aria-label="根据分析继续">
+                  {/风险|危险|建议先检查/.test(message.content) && <button type="button" onClick={() => void sendQuestion('调整最危险的项目')}>调整高风险项目</button>}
+                  {/逾期/.test(message.content) && <button type="button" onClick={() => void sendQuestion('处理逾期任务')}>处理逾期</button>}
+                  <button type="button" onClick={() => void sendQuestion('安排明天的任务')}>安排明天</button>
+                  <button type="button" onClick={() => void sendQuestion('帮我减负')}>找可延期任务</button>
+                  <button type="button" onClick={() => void sendQuestion('继续完善这个项目')}>补充项目任务</button>
+                </div>}
               {flow.reader && index === messages.length - 1 && message.agent?.waiting &&
                 <div className="agent-choices">
                   {message.agent.choices.map(choice => <button key={choice} type="button" onClick={() => void sendQuestion(choice)}>{choice}</button>)}
@@ -1211,6 +1275,14 @@ export function AiAssistantPage({
 
     <div className="ai-assistant-composer-wrap">
       {sendError && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{sendError}</span></div>}
+      {nextMenu && 'choices' in nextMenu && <div className="agent-clarify" aria-live="polite">
+        <b>{nextMenu.title}</b>
+        <small>选择后生成预览，确认前不会修改数据。</small>
+        <div className="agent-choices">{nextMenu.choices.map(({ label, step }, i) =>
+          <button key={i} type="button" onClick={() => void sendQuestion('', undefined, step)}>{label}</button>)}
+          <button type="button" onClick={() => { resetFlow(); setSendError('') }}>取消</button>
+        </div>
+      </div>}
       {references.length > 0 && <div className="agent-clarify">
         <b>你指的是哪一个？</b>
         <div className="agent-choices">{references.map((choice, index) =>

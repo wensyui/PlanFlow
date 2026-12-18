@@ -12,6 +12,7 @@ try {
   const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc')
   execFileSync(process.execPath, [
     tsc,
+    path.join(root, 'src/lib/ai/agent/nextAction.ts'),
     path.join(root, 'src/lib/ai/agent/runtime.ts'),
     path.join(root, 'src/lib/ai/agent/flow.ts'),
     path.join(root, 'src/lib/ai/agent/clarification.ts'),
@@ -84,6 +85,33 @@ try {
     assert.equal(flow.phase, 'complete')
     assert.equal(flow.priorPlan, undefined)
     console.log('PASS flow lifecycle, stale requests, references and structured constraints')
+  }
+  {
+    const { nextAction, actionGoal } = require(path.join(outDir, 'src/lib/ai/agent/nextAction.js'))
+    const today = '2026-12-31'
+    const task = { id: 'task', title: '准备材料', startDate: today, dueDate: '2026-12-28', estimatedHours: 3, actualHours: 1, status: 'todo', priority: 'medium' }
+    const project = { id: 'p', title: '求职', status: 'active', stages: [{ id: 's', title: '材料', tasks: [task] }] }
+    const busy = { ...task, id: 'b', plannedStart: '2027-01-01T09:30', plannedEnd: '2027-01-01T10:15' }
+    const projects = [project, { ...project, id: 'other', stages: [{ id: 's2', tasks: [busy] }] }]
+    const before = JSON.stringify(projects)
+    assert.equal(actionGoal('那你帮我调整一下', '建议先检查「求职」'), 'risk')
+    assert.equal(actionGoal('帮我处理逾期任务', ''), 'overdue')
+    assert.equal(actionGoal('帮我给明天安排任务', ''), 'tomorrow')
+    assert.equal(actionGoal('最近太忙了，帮我减负', ''), 'relief')
+    assert.equal(actionGoal('帮我继续完善这个项目', '求职'), 'extend')
+    assert.equal(actionGoal('如何处理逾期任务？', ''), undefined)
+    const due = nextAction(projects, today, {goal:'overdue', projectId:'p'}).choices[0].step
+    const date = nextAction(projects, today, due).choices[0].step
+    assert.equal(nextAction(projects, today, date).action.changes.dueDate, '2027-01-01')
+    assert.equal(nextAction([], today, date).action, undefined)
+    assert.equal(nextAction(projects, today, {goal:'relief'}).choices.length, 1)
+    const schedule = {goal:'tomorrow', projectId:'p', window:'09:00-12:00'}
+    const blocks = nextAction(projects, today, schedule).action.changes.blocks
+    assert.deepEqual(blocks.map(b => [b.start.slice(11),b.end.slice(11)]), [['09:00','09:30'],['10:15','11:45']])
+    assert.ok(blocks.every(b => b.taskId === 'task'))
+    assert.equal(nextAction(projects, today, {...schedule, window:'09:30-10:15'}).action, undefined)
+    assert.equal(JSON.stringify(projects), before)
+    console.log('PASS analysis follow-ups, overdue dates, workload and scheduling around other projects')
   }
   const make = () => new ReadAgent({ today: '2026-12-17', projects: [], permissions: new Set(['plan:read']) })
   const call = name => ({ type: 'tools', calls: [{ name, args: {} }] })

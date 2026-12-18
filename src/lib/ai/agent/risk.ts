@@ -25,9 +25,9 @@ export function riskRows(context: AiCommandContext) {
 type Row = ReturnType<typeof riskRows>[number]
 
 // The browser sends aggregate metrics only. Render the same report locally and on the authenticated route.
-export function riskReport(rows: unknown, today: unknown): string | null {
+export function rankRisk(rows: unknown, today: unknown) {
   if (!isDateString(today) || !Array.isArray(rows) || rows.length > 500) return null
-  if (!rows.length) return '当前没有包含未完成任务的进行中或待开始项目。'
+  if (!rows.length) return []
   const day = dateToDayNumber(today)!
   const ranked = []
   for (const item of rows as Row[]) {
@@ -40,10 +40,17 @@ export function riskReport(rows: unknown, today: unknown): string | null {
     const pressure = item.hours / Math.max(1, days + 1)
     const level = days < 0 ? 4 : item.overdue ? 3 : Math.min(days, due) <= 3 ? 2 : days < Infinity ? 1 : 0
     const title = item.title.replace(/[|\r\n*_<>`[\]\\]/g, ' ').trim() || '未命名项目'
-    ranked.push({ ...item, title, days, due, level, pressure })
+    ranked.push({ ...item, sourceTitle: item.title, title, days, due, level, pressure })
   }
   ranked.sort((a, b) => b.level - a.level || b.overdue - a.overdue || b.pressure - a.pressure ||
     Math.min(a.days, a.due) - Math.min(b.days, b.due) || b.hours - a.hours || b.count - a.count)
+  return ranked
+}
+
+export function riskReport(rows: unknown, today: unknown): string | null {
+  const ranked = rankRisk(rows, today)
+  if (!ranked || !Array.isArray(rows)) return null
+  if (!ranked.length) return '当前没有包含未完成任务的进行中或待开始项目。'
   const top = ranked[0]
   const reason = top.days < 0 ? '项目已过截止日，仍有未完成任务' : top.overdue ? '有 ' + top.overdue + ' 项任务已逾期'
     : top.level === 2 ? '项目或任务将在 3 天内到期' : top.pressure > 0 ? '按剩余自然日摊算，每天约需 ' + formatHours(top.pressure) + ' 小时'

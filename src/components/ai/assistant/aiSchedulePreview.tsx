@@ -30,7 +30,10 @@ export function AiSchedulePreview({
 }: AiSchedulePreviewProps) {
   const expired = status === 'preview'
     && Date.parse(now ?? new Date().toISOString()) > Date.parse(candidate.expiresAt)
-  const totalHours = candidate.blocks.reduce((sum, block) => sum + Math.max(0, block.estimatedHours), 0)
+  const taskCount = new Set(candidate.blocks.map(block => block.taskId)).size
+  const minuteOf = (value: string) => Number(value.slice(11, 13)) * 60 + Number(value.slice(14, 16))
+  const duration = (block: ScheduleActionCandidate['blocks'][number]) => (minuteOf(block.end) - minuteOf(block.start)) / 60
+  const totalHours = candidate.blocks.reduce((sum, block) => sum + duration(block), 0)
 
   return <section className="panel ai-op-preview" data-ai-schedule-preview>
     <div className="ai-op-head">
@@ -50,18 +53,18 @@ export function AiSchedulePreview({
         <span role="columnheader">时间</span>
         <span role="columnheader">预计</span>
       </div>
-      {candidate.blocks.map(block => <div className="ai-op-row" role="row" key={block.taskId}>
+      {candidate.blocks.map(block => <div className="ai-op-row" role="row" key={block.taskId + block.start}>
         <span role="cell">
           <b>{block.taskTitle}</b>
           <small className="muted-paragraph">{block.projectTitle} · {block.stageTitle}</small>
         </span>
         <span role="cell">{timeOf(block.start)}–{timeOf(block.end)}</span>
-        <span role="cell">{formatHours(block.estimatedHours)}h</span>
+        <span role="cell">{formatHours(duration(block))}h</span>
       </div>)}
     </div>
 
     <p className="ai-op-note">
-      共 {candidate.blocks.length} 个任务，预计 {formatHours(totalHours)}h。候选不会自动执行；
+      共 {taskCount} 个任务、{candidate.blocks.length} 个时间块，预计安排 {formatHours(totalHours)}h。候选不会自动执行；
       确认时会重新检查任务状态、时间冲突、数据指纹和 10 分钟有效期。
     </p>
 

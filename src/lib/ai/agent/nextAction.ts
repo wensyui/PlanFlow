@@ -1,0 +1,115 @@
+import type { Project } from '../../../types'
+import { dateFromDayNumber, dateToDayNumber } from '../../../date'
+import { taskSlots } from '../../plan'
+import { formatHours } from '../../actualHours'
+import { buildSchedulePlan } from '../../schedulePlan'
+import { projectTaskRefs, readProjects } from '../commands/selectors'
+import type { AiActionProposal, AiScheduleBlock } from '../actions/protocol'
+
+export type ActionGoal = 'risk' | 'overdue' | 'relief' | 'tomorrow' | 'extend'
+export interface NextStep {
+  goal: ActionGoal
+  projectId?: string
+  taskId?: string
+  stageId?: string
+  date?: string
+  window?: string
+}
+type Choice = { label: string; step: NextStep }
+export type NextResult = { title: string; choices: Choice[] } | { question: string; action?: AiActionProposal }
+
+export function actionGoal(text: string, previous: string): ActionGoal | undefined {
+  const input = text.replace(/[，。！!\s]/g, '')
+  if (/^(?:那|请|帮我|给我|再|先|就|把|将|一下)*(?:处理|调整|重新安排|解决)(?:一下|这些|今天的|所有|已)*(?:逾期|过期)(?:的)?任务$/.test(input)) return 'overdue'
+  if (/^(?:那|请|帮我|给我|再|先)*(?:给明天安排任务|安排一下明天的任务|安排明天的?任务|安排明天|规划明天的?任务|明天怎么排)$/.test(input)) return 'tomorrow'
+  if (/^(?:最近太忙了?|我太忙了?)?(?:那|请|帮我|给我|先)*(?:减负|减轻负担|减少工作量)(?:一下)?$/.test(input)) return 'relief'
+  if (/^(?:那|请|帮我|给我|先|继续)*(?:优化|调整|处理)(?:一下)?(?:风险最高|最危险)的?项目$/.test(input)) return 'risk'
+  if (!previous) return
+  if (/^(?:那|你|请|帮我|给我|先|继续)*(?:完善|补充)(?:一下)?(?:这个|该)项目(?:的任务)?$/.test(input)) return 'extend'
+  if (/^(?:那|你|请|帮我|给我|先|就|按你的建议)*(调整|处理|安排)(一下|下)?(这个项目|这些任务|吧)?$/.test(input)) {
+    if (/危险|风险|建议先检查/.test(previous)) return 'risk'
+    if (/逾期/.test(previous)) return 'overdue'
+    if (/空档|空闲|明天/.test(previous)) return 'tomorrow'
+  }
+}
+
+const clock = (minutes: number) => [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, '0')).join(':')
+const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3))
+const order = { high: 0, medium: 1, low: 2 }
+
+export function nextAction(projects: Project[], today: string, step: NextStep): NextResult {
+  const { goal, projectId, taskId } = step
+  const ask = (title: string, choices: Choice[] = []) => ({ title, choices })
+  const choice = (label: string, patch: Partial<NextStep>) => ({ label, step: { ...step, ...patch } })
+  const active = readProjects({ projects }, false).filter(p => p.status === 'active' || p.status === 'todo')
+  const project = active.find(p => p.id === projectId)
+  if (projectId && !project) return ask('项目状态已改变，请重新分析。')
+  if (!project && (goal === 'risk' || goal === 'extend')) {
+    return ask('选择要调整的项目', active.map(p => choice(p.title, { projectId: p.id })))
+  }
+  const all = projectTaskRefs(active)
+  const refs = all.filter(r => (!project || r.project.id === project.id) && ['doing', 'todo'].includes(r.task.status))
+    .sort((a,b) => (a.task.dueDate || '9999').localeCompare(b.task.dueDate || '9999') || order[a.task.priority] - order[b.task.priority])
+  const tomorrow = dateFromDayNumber(dateToDayNumber(today)! + 1)
+  const scope = project ? '「' + project.title + '」' : ''
+  if (goal === 'extend' && project) {
+    const stage = project.stages.find(s => s.id === step.stageId)
+    if (!stage) return ask('选择需要补充任务的阶段', project.stages.map(s => choice(s.title, { stageId: s.id })))
+    return { question: '请在项目' + scope + '的阶段「' + stage.title + '」新增一个最需要补充的任务。根据已有任务找出缺口，避免重复，结合项目期限给出截止日期和优先级。仅生成 task.create 预览。' }
+  }
+  if (goal === 'tomorrow') {
+    const available = refs.filter(({ task }) => !taskSlots(task).length && (!task.startDate || task.startDate <= tomorrow))
+    if (!available.length) return ask(scope + '没有明天可安排的未排期任务。已有排程保持不变。')
+    if (!step.window || !/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/.test(step.window)) {
+      return ask(scope + '明天什么时候有空？也可输入 10:00-12:30。', ['09:00-12:00','14:00-18:00','19:00-21:00'].map(window => choice(window, { window })))
+    }
+    const [start, end] = step.window.split('-')
+    if (start >= end) return ask('结束时间需要晚于开始时间，请重新输入。')
+    const stamp = (m: number) => tomorrow + 'T' + clock(m)
+    const occupied = projectTaskRefs(readProjects({ projects }, false)).flatMap(({ task }) => task.status === 'done' ? [] : taskSlots(task))
+    const blocks: AiScheduleBlock[] = []
+    const limit = minutes(end)
+    let cursor = Math.ceil(minutes(start) / 15) * 15
+    for (const ref of available) {
+      const { task } = ref
+      let remaining = Math.ceil(((task.estimatedHours || 0) - (task.actualHours || 0)) * 4)
+      if (remaining <= 0) continue
+      while (remaining > 0 && cursor + 15 <= limit && blocks.length < 20) {
+        const from = stamp(cursor)
+        cursor += 15
+        const to = stamp(cursor)
+        if (occupied.some(slot => slot.start < to && slot.end > from)) continue
+        const last = blocks[blocks.length - 1]
+        if (last?.taskId === task.id && last.end === from) last.end = to
+        else blocks.push({ projectId: ref.project.id, stageId: ref.stage.id, taskId: task.id, start: from, end: to })
+        remaining--
+      }
+    }
+    if (!blocks.length) return ask('没有能安排的 15 分钟空档或任务缺少剩余估时。可输入其他时段。')
+    const changes = { date: tomorrow, windows: [{ start, end }], blocks }
+    const check = buildSchedulePlan(projects, changes)
+    if (!check.ok) return ask(check.error)
+    return { question: '安排' + scope + '明天 ' + step.window + ' 的任务，按截止日和优先级填入空档，保留已有排程。', action: { type: 'schedule.plan', target: {}, changes } }
+  }
+  const eligible = refs.filter(({task}) => goal === 'overdue' ? task.dueDate && task.dueDate < today
+    : goal === 'relief' ? task.priority !== 'high' && task.dueDate && task.dueDate <= dateFromDayNumber(dateToDayNumber(today)! + 6) && !taskSlots(task).length : true)
+  const ref = eligible.find(r => r.task.id === taskId)
+  if (taskId && !ref) return ask('该任务状态已变化，请重新选择。')
+  if (!ref) {
+    const choices = eligible.map(({project,task}) => choice(project.title + ' · ' + task.title + ' · ' + (task.dueDate || '无截止日') +
+      (task.estimatedHours ? ' · 估时 ' + formatHours(task.estimatedHours) + 'h' : ''), { taskId: task.id }))
+    if (goal === 'risk') choices.unshift(choice('优先安排明天的空档', { goal: 'tomorrow' }), choice('补充阶段任务', { goal: 'extend' }))
+    const dueSoon = refs.filter(({task}) => task.dueDate && task.dueDate <= dateFromDayNumber(dateToDayNumber(today)! + 6))
+    const hours = dueSoon.reduce((total, {task}) => total + Math.max(0, (task.estimatedHours || 0) - (task.actualHours || 0)), 0)
+    const workload = '含逾期在内，未来 7 天内到期 ' + dueSoon.length + ' 项，已知剩余估时 ' + formatHours(hours) + 'h。'
+    return ask(!choices.length ? '当前没有符合条件的任务。' : goal === 'risk' ? scope + '选择排程、补充任务或调整单项截止日'
+      : goal === 'relief' ? workload + '选择可延期的非高优先级任务，已排期任务已排除' : '先处理哪项逾期任务？按截止日期排序', choices)
+  }
+  const { task } = ref
+  const base = Math.max(dateToDayNumber(today)!, dateToDayNumber(task.dueDate) ?? 0, (dateToDayNumber(task.startDate) ?? 0) - 1)
+  if (!step.date) return ask('「' + task.title + '」原截止日 ' + (task.dueDate || '未设置') + '，选择新日期或输入 YYYY-MM-DD。',
+    [1,3,7].map(offset => { const date = dateFromDayNumber(base + offset); return choice(date, { date }) }))
+  if (dateToDayNumber(step.date) === null || step.date < today || step.date < task.startDate || step.date === task.dueDate || (goal === "relief" && step.date < task.dueDate)) return ask('新日期无效、没有变化或早于任务开始日，请重新输入。')
+  return { question: '将项目「' + ref.project.title + '」任务「' + task.title + '」的截止日期改为 ' + step.date,
+    action: { type: 'task.update', target: { taskId: task.id, stageId: ref.stage.id, projectId: ref.project.id }, changes: { dueDate: step.date } } }
+}
