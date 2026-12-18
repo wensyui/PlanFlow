@@ -122,9 +122,16 @@ def test_plan_preview_edit_confirm_and_cancel(browser, url, state):
         preview.locator('input[aria-label="阶段 1 任务 1 子任务 1.1 标题"]').fill("极限（已调整）")
         preview.locator('input[aria-label="阶段 1 任务 1 子任务 1.1.1 标题"]').fill("极限习题（已调整）")
 
+        assert preview.get_by_role("button", name="不创建", exact=True).get_attribute("aria-pressed") == "true"
+        preview.get_by_role("button", name="周一至周五").click()
         preview.get_by_role("button", name="确认创建").click()
         page.wait_for_selector('[data-ai-operation-state="applied"]', timeout=10000)
         assert wait_cloud(lambda projects: find_project("考研复习计划（已调整）")(projects) is not None)
+
+        assert wait_cloud(lambda projects: any(
+            item.get("title") == "考研复习计划（已调整）" and item.get("weekdaysOnly") is True
+            for p in projects for item in p.get("planflowMeta", {}).get("checkinTasks", [])
+        ))
 
         def edited_project(projects):
             project = find_project("考研复习计划（已调整）")(projects)
@@ -163,7 +170,9 @@ def test_plan_preview_edit_confirm_and_cancel(browser, url, state):
         preview.get_by_role("button", name="取消").click()
         page.wait_for_selector("text=已取消，不会写入任何数据。", timeout=8000)
         assert find_project("第二个计划")(STATE["data"][DATA_KEY]) is None
-        assert len(STATE["data"][DATA_KEY]) == 2
+        saved = STATE["data"][DATA_KEY]
+        assert len([p for p in saved if not p.get("isSystem")]) == 2
+        assert sum(len(p.get("planflowMeta", {}).get("checkinTasks", [])) for p in saved) == 1
         print("PASS smart task breakdown preview, edit, confirm and cancel")
     finally:
         context.close()

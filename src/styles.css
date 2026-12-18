@@ -3089,6 +3089,7 @@ body.schedule-pointer-dragging .schedule-block { cursor: grabbing; }
 }
 
 /* AI plan.create preview */
+.ai-plan-preview .agent-choices button[aria-pressed="true"] { background: var(--accent); color: white; border-color: var(--accent); }
 .ai-plan-preview { gap: 14px; }
 .ai-plan-project { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .ai-plan-project label { display: grid; gap: 4px; color: var(--muted); font-size: 8.5px; font-weight: 700; }

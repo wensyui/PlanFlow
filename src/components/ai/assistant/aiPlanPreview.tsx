@@ -1,3 +1,4 @@
+import { formatHours } from '../../../lib/actualHours'
 import { useEffect, useState } from 'react'
 import { AlertTriangle, CalendarDays, CheckCircle2, ListChecks, ListTree, Loader2, ShieldAlert } from 'lucide-react'
 import type { AiPlanFields, AiPlanSubtaskInput, AiPlanTaskInput } from '../../../lib/ai/actions'
@@ -11,7 +12,7 @@ interface AiPlanPreviewProps {
   error?: string
   cloud?: 'local' | 'pending'
   now?: string
-  onConfirm: (plan: AiPlanFields) => void
+  onConfirm: (plan: AiPlanFields, checkin?: PlanActionCandidate['checkin']) => void
   onCancel: () => void
   onReset: () => void
 }
@@ -80,8 +81,10 @@ export function AiPlanPreview({
   onCancel,
   onReset,
 }: AiPlanPreviewProps) {
+  const [checkin, setCheckin] = useState<PlanActionCandidate['checkin']>()
   const [draft, setDraft] = useState<AiPlanFields>(() => clonePlan(candidate.plan))
   useEffect(() => {
+    setCheckin(undefined)
     setDraft(clonePlan(candidate.plan))
   }, [candidate.operationId])
 
@@ -90,6 +93,7 @@ export function AiPlanPreview({
     && Date.parse(now ?? new Date().toISOString()) > Date.parse(candidate.expiresAt)
   const editable = status === 'preview' && !expired
   const summary = summarizeAiPlan(draft)
+  const total = draft.stages.flatMap(stage => stage.tasks).reduce((sum, task) => sum + (task.estimatedHours ?? 2), 0)
 
   function setProject(field: 'title' | 'startDate' | 'endDate', value: string) {
     setDraft(current => ({ ...current, [field]: value }))
@@ -149,6 +153,13 @@ export function AiPlanPreview({
       <span className={`ai-op-badge ${expired ? 'danger' : ''}`}>{expired ? '已过期' : '待确认'}</span>
     </div>
 
+    <b>预计总工时 {formatHours(total)} 小时</b>
+    <div className="agent-choices" role="group" aria-label="同步创建同名打卡">
+      <span>同名打卡</span>
+      {([undefined, 'weekdays', 'daily'] as const).map(value =>
+        <button type="button" key={value ?? 'none'} disabled={!editable} aria-pressed={checkin === value}
+          onClick={() => setCheckin(value)}>{value === 'daily' ? '每天' : value === 'weekdays' ? '周一至周五' : '不创建'}</button>)}
+    </div>
     <div className="ai-plan-project">
       <label>
         <span>项目标题</span>
@@ -215,7 +226,7 @@ export function AiPlanPreview({
 
     <p className="ai-op-note">
       共 {summary.stages} 个阶段、{summary.tasks} 个任务、{summary.subtasks} 个子任务。候选不会自动执行；
-      确认时会重新检查字段、日期、数量、数据指纹和 10 分钟有效期，通过后一次性创建新项目。
+      确认时会重新检查字段、日期、数量、数据指纹和 10 分钟有效期，通过后一次性创建新项目{checkin && '和同周期打卡'}。
     </p>
 
     {issue && editable && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{issue}</span></div>}
@@ -232,11 +243,11 @@ export function AiPlanPreview({
       {(status === 'applied' || status === 'cancelled' || expired) && <button type="button" className="secondary-btn small" onClick={onReset}>关闭候选</button>}
       {status === 'failed' && <>
         <button type="button" className="secondary-btn small" onClick={onCancel}>取消</button>
-        <button type="button" className="primary-btn small" disabled={Boolean(issue)} onClick={() => onConfirm(draft)}>重试</button>
+        <button type="button" className="primary-btn small" disabled={Boolean(issue)} onClick={() => onConfirm(draft, checkin)}>重试</button>
       </>}
       {status === 'preview' && !expired && <>
         <button type="button" className="secondary-btn small" onClick={onCancel}>取消</button>
-        <button type="button" className="primary-btn small" disabled={Boolean(issue)} onClick={() => onConfirm(draft)}>确认创建</button>
+        <button type="button" className="primary-btn small" disabled={Boolean(issue)} onClick={() => onConfirm(draft, checkin)}>确认创建</button>
       </>}
     </div>
   </section>

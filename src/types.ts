@@ -124,6 +124,7 @@ export interface CheckinSummary {
 }
 
 export interface CheckinTask {
+  weekdaysOnly?: boolean
   reminderEnabled?: boolean
   reminderTime?: string
   reminderRescheduledAt?: string

@@ -256,6 +256,7 @@ function normalizeCheckinTask(raw: unknown, index: number, ctx: Ctx): CheckinTas
     ...(typeof raw.reminderEnabled === 'boolean' ? { reminderEnabled: raw.reminderEnabled } : {}),
     ...(isDateTimeLocal(raw.reminderRescheduledAt) ? { reminderRescheduledAt: raw.reminderRescheduledAt } : {}),
     ...(validTime(raw.reminderTime) ? { reminderTime: raw.reminderTime } : {}),
+    ...(raw.weekdaysOnly === true ? { weekdaysOnly: true } : {}),
     id: uniqueId(raw.id, `auto-checkin-${index}`, ctx, label),
     title: asString(raw.title, `常驻任务 ${index + 1}`, ctx, label, 'title'),
     description: asString(raw.description, '', ctx, label, 'description'),

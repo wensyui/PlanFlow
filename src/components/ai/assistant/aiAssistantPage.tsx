@@ -262,7 +262,7 @@ function AssistantOperation({
     return <div className="ai-op-empty" role="status"><AlertTriangle size={14}/> 当前环境未启用写操作候选。</div>
   }
 
-  function confirm(fields?: AiActionEditFields) {
+  function confirm(fields?: AiActionEditFields, checkin?: 'daily' | 'weekdays') {
     if (status === 'applying' || status === 'applied') return
     setStatus('applying')
     setError('')
@@ -284,6 +284,7 @@ function AssistantOperation({
         }
         candidate = edited.value
       }
+      if (candidate.kind === 'plan' && checkin) candidate = { ...candidate, candidate: { ...candidate.candidate, checkin } }
       result = onApplyAction(candidate)
     } else if (built.kind === 'legacy') {
       result = onApplyWrite(built.candidate)
@@ -321,7 +322,7 @@ function AssistantOperation({
       status={status}
       error={error}
       cloud={cloud}
-      onConfirm={(plan: AiPlanFields) => confirm({ plan })}
+      onConfirm={(plan: AiPlanFields, checkin) => confirm({ plan }, checkin)}
       onCancel={() => { setStatus('cancelled'); setError(''); onPersistState(message, 'cancelled') }}
       onReset={() => setDismissed(true)}
     />
@@ -1137,11 +1138,11 @@ export function AiAssistantPage({
       </div>}
       {learningGoal && <div className="agent-clarify">
         <b>{choosingDuration ? '选一个周期生成学习项目预览' : '想学什么？每天能投入多久？'}</b>
-        <small>{choosingDuration ? learningGoal + '。从今天开始，按阶段拆分任务，不另建打卡。也可输入自定义要求。' : '点击选项继续，或在下方输入学习目标、可用时间和休息日。'}</small>
+        <small>{choosingDuration ? learningGoal + '。从今天开始，按阶段拆分任务。可在预览中选择是否打卡。也可输入自定义要求。' : '点击选项继续，或在下方输入学习目标、可用时间和休息日。'}</small>
         <div className="agent-choices">{(choosingDuration ? ['4 周', '8 周', '12 周'] :
           ['Python 入门，每天 1 小时，周末休息', '英语六级，每天 2 小时，周末休息']).map(v =>
           <button type="button" key={v} onClick={() => void sendQuestion(choosingDuration
-            ? '从今天（' + today + '）开始，持续 ' + v + '。创建学习项目，按常规学习路径分阶段拆解为任务，遵守上述工时和休息日，不另建打卡，直接生成项目预览。'
+            ? '从今天（' + today + '）开始，持续 ' + v + '。创建学习项目，按常规学习路径分阶段拆解为任务，遵守上述工时和休息日，直接生成项目预览。'
             : v)}>{v}</button>)}
           <button type="button" onClick={closeLearning}>取消</button></div>
       </div>}

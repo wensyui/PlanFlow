@@ -45,12 +45,51 @@ import type {
   AiChatMessageRow,
   AiChatUserMessageInsert,
 } from './conversationTypes'
+import { dateFromDayNumber, dateToDayNumber } from '../../../src/date'
 import type { AiChatStreamEvent } from '../../../src/lib/ai/chat/protocol'
 
 export const AI_CHAT_STREAM_MAX_BODY_BYTES = 192 * 1024
 const MAX_PROVIDER_CONFIG_ID = 80
 const MAX_MODEL_ID = 200
 const MAX_CLIENT_MESSAGE_ID = 80
+
+function studyBudget(question: string, today: string) {
+  if (!/学习项目|学习计划|备考计划/.test(question)) return null
+  const hours = Number(question.match(/每天\s*(\d+(?:\.\d+)?)\s*小时/)?.[1])
+  const weeks = Number(question.match(/(?:持续|周期为?|为期)\s*(\d+)\s*周/)?.[1])
+  if (!(hours > 0 && hours <= 24 && Number.isInteger(hours * 2) && weeks >= 1 && weeks <= 52)) return null
+  const from = question.match(/从\s*(?:今天[（(]?)?(\d{4}-\d\d-\d\d)/)?.[1]
+  if (!from && /明天|后天|下周|[0-9]月|\d{4}-\d{2}-\d{2}|周[一二三四五六日]开始/.test(question)) return null
+  const start = dateToDayNumber(from || today)
+  if (start === null) return null
+  const weekdays = /周末(?:休息|不排|不学)|仅工作日/.test(question)
+  const days = Array.from({length: weeks * 7}, (_, i) => start + i)
+    .filter(day => !weekdays || (day + 3) % 7 < 5)
+  return { hours, days, startDate: dateFromDayNumber(start), endDate: dateFromDayNumber(start + weeks * 7 - 1) }
+}
+
+// Distribute whole study sessions by relative effort, keeping rounding cumulative.
+function allocateStudyTime(action: AiActionProposal, budget: NonNullable<ReturnType<typeof studyBudget>>) {
+  const tasks = action.changes.stages!.flatMap(stage => stage.tasks)
+  const uniform = tasks.every(task => task.estimatedHours === tasks[0].estimatedHours)
+  const weights = tasks.map(task => uniform ? 1 + (task.subtasks?.length ?? 0) : task.estimatedHours || 1)
+  const total = weights.reduce((a,b) => a + b, 0)
+  const units = budget.days.length >= tasks.length ? 1 : budget.hours * 2
+  const capacity = budget.days.length * units
+  if (capacity < tasks.length) return false
+  let used = 0, cumulative = 0
+  tasks.forEach((task, i) => {
+    cumulative += weights[i]
+    const end = i + 1 + Math.round((capacity - tasks.length) * cumulative / total)
+    task.estimatedHours = (end - used) * budget.hours / units
+    task.dueDate = dateFromDayNumber(budget.days[Math.ceil(end / units) - 1])
+    used = end
+  })
+  action.changes.startDate = budget.startDate
+  action.changes.endDate = budget.endDate
+  return parseAiActionProposal(action, { today: budget.startDate }).ok
+}
+
 const MAX_MUTATE_OUTPUT_TOKENS = 4_096
 
 export interface AiChatStreamInput {
@@ -694,6 +733,14 @@ export async function* runAiChatStream(
       intent: promptIntent,
     }),
   }]
+  const study = effectiveFeature === 'auto' && (effectiveIntent === 'operation' || flexIntent)
+    ? studyBudget(values.question, timeContext.today) : null
+  if (study) {
+    messages[0].content += '\n本次只生成紧凑的 plan.create 项目预览，打卡由用户在预览单独选择。' +
+      `从 ${study.startDate} 到 ${study.endDate} 共 ${study.days.length} 个学习日，每天 ${study.hours} 小时。` +
+      `最多 4 个阶段、总计不超过 ${Math.min(16,study.days.length)} 个任务。按学习成果合并多日练习，禁止逐日重复展开。` +
+      '每个任务标题写明具体练习量或验收标准，按难度和练习量给出预计总工时 estimatedHours，最多两个简短子任务。省略 dueDate，系统按工时比例分配学习日和截止日期。'
+  }
   if (values.context && contextNonce) {
     messages.push({
       role: 'user',
@@ -726,7 +773,7 @@ export async function* runAiChatStream(
   const bufferResponse = effectiveFeature === 'mutate'
     || (effectiveFeature === 'auto' && (effectiveIntent === 'operation' || flexIntent))
   const outputTokenLimit = effectiveIntent === 'operation' || flexIntent
-    ? Math.max(values.maxOutputTokens, MAX_MUTATE_OUTPUT_TOKENS)
+    ? Math.max(values.maxOutputTokens, study ? 8192 : MAX_MUTATE_OUTPUT_TOKENS)
     : values.maxOutputTokens
 
   try {
@@ -804,6 +851,10 @@ export async function* runAiChatStream(
           invalidOutputCode = 'invalid_ai_output'
           invalidOutputMessage = `AI 返回的操作无效：${(parsed as { error?: string }).error || '参数无效'}`
         }
+      } else if (study && parsed.action?.type === 'plan.create' && !allocateStudyTime(parsed.action, study)) {
+        invalidOutput = true
+        invalidOutputCode = 'invalid_ai_output'
+        invalidOutputMessage = '任务数量或单项工时超出计划范围，请调整学习周期或任务拆分'
       } else if (parsed.action) {
         proposal = { proposalId: crypto.randomUUID(), operation: parsed.action }
         actualFeature = 'mutate'

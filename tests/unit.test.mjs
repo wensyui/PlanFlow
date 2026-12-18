@@ -849,6 +849,9 @@ try {
       const task = { id: 'c1', title: '阅读', description: '', startDate: '2026-12-01', endDate: '2026-12-31', createdAt: '' }
       assert.equal(isCheckinActive(task, '2026-11-30'), false)
       assert.equal(isCheckinActive(task, '2026-12-15'), true)
+      assert.equal(isCheckinActive({ ...task, weekdaysOnly: true }, '2026-12-18'), true)
+      assert.equal(isCheckinActive({ ...task, weekdaysOnly: true }, '2026-12-19'), false)
+      assert.equal(isCheckinActive({ ...task, weekdaysOnly: true }, '2026-12-20'), false)
       assert.equal(isCheckinActive(task, '2027-01-01'), false)
       assert.equal(isCheckinActive({ ...task, startDate: '', endDate: '' }, '2030-01-01'), true)
       const records = [{ id: 'r1', taskId: 'c1', date: '2026-12-01', checkedAt: '2026-12-01T08:00:00Z' }, { id: 'r2', taskId: 'c1', date: '2026-12-01', checkedAt: '2026-12-01T20:00:00Z' }, { id: 'r3', taskId: 'c1', date: '2026-12-02', checkedAt: '2026-12-02T08:00:00Z' }]

@@ -4,6 +4,7 @@ import { getPlanMeta, updatePlanMeta } from '../meta'
 import { addTombstones } from '../tombstones'
 
 export interface CheckinTaskFields {
+  weekdaysOnly?: boolean
   title: string
   description: string
   startDate: string
@@ -36,7 +37,7 @@ function normalizeFields(fields: CheckinTaskFields): CheckinWriteResult<CheckinT
   if (description.length > 2_000) return fail('常驻任务说明不能超过 2000 字符')
   const rangeError = dateRangeError(startDate, endDate)
   if (rangeError) return fail(rangeError)
-  return { ok: true, value: { title, description, startDate, endDate } }
+  return { ok: true, value: { title, description, startDate, endDate, ...(fields.weekdaysOnly === true ? { weekdaysOnly: true } : {}) } }
 }
 
 export function createCheckinTaskInDocument(

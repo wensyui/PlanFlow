@@ -4,6 +4,7 @@ import { weekStartOf } from './reviews'
 
 /** Inclusive validity range; blank boundaries mean open-ended. */
 export function isCheckinActive(task: CheckinTask, date: string): boolean {
+  if (task.weekdaysOnly && [0, 6].includes(new Date(date + 'T00:00:00Z').getUTCDay())) return false
   if (task.startDate && date < task.startDate) return false
   if (task.endDate && date > task.endDate) return false
   return true

@@ -590,6 +590,24 @@ try {
     assert.equal(executed.value.projects[1].id, 'p1')
   })
 
+  test('plan check-in is opt-in and follows the confirmed date range', () => {
+    const projects = projectsWithMeta()
+    const before = getPlanMeta(projects).checkinTasks.length
+    const built = buildAiActionCandidate(projects, planAction().value, options()).value
+    for (const checkin of [undefined, 'weekdays', 'daily']) {
+      const candidate = { ...built, candidate: { ...built.candidate, checkin } }
+      const result = executeAiActionCandidate(candidate, projects, options({ idFactory: planIds() }))
+      const tasks = getPlanMeta(result.value.projects).checkinTasks
+      assert.equal(tasks.length, before + (checkin ? 1 : 0))
+      if (checkin) {
+        assert.equal(tasks[0].title, candidate.candidate.plan.title)
+        assert.equal(tasks[0].endDate, candidate.candidate.plan.endDate)
+        assert.equal(!!tasks[0].weekdaysOnly, checkin === 'weekdays')
+      }
+      assert.equal(getPlanMeta(projects).checkinTasks.length, before)
+    }
+  })
+
   test('plan.create edits rebuild validation and apply the edited tree', () => {
     const projects = projectsWithMeta()
     const built = buildAiActionCandidate(projects, planAction().value, options({ operationId: 'plan-op-edit' }))

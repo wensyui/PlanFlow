@@ -568,6 +568,28 @@ try {
     assert.equal(events.some(item => item.event === 'operation' && item.data.operation.type === 'checkin_task.create'), false)
   })
 
+  test('CET-6 allocates 40 weekdays and 80 hours across the year boundary', async () => {
+    const chunks = planCreateChunks('六级')
+    const payload = JSON.parse(chunks[0].delta)
+    payload.action.changes.stages[0].tasks = [
+      { title: '摸底', estimatedHours: 1 }, { title: '听力', estimatedHours: 3 }, { title: '模考', estimatedHours: 2 },
+    ]
+    chunks[0].delta = JSON.stringify(payload)
+    const provider = new MockProvider(chunks)
+    const question = '帮我创建一个学习项目，补充要求：英语六级，每天 2 小时，周末休息，补充要求：从今天（2026-12-17）开始，持续 8 周。创建学习项目，按常规学习路径分阶段拆解为任务，遵守上述工时和休息日，直接生成项目预览。'
+    const events = await collect(userId, { question, feature: 'auto', clientMessageId: 'cet6' },
+      makeDeps(new MockStore(await makeConfig()), provider))
+    const plan = events.find(e => e.event === 'operation').data.operation.changes
+    assert.equal(plan.startDate, '2026-12-17')
+    assert.equal(plan.endDate, '2027-02-10')
+    const tasks = plan.stages[0].tasks
+    assert.equal(tasks.reduce((sum,t) => sum + t.estimatedHours, 0), 80)
+    assert.ok(tasks[1].estimatedHours > tasks[2].estimatedHours)
+    assert.equal(tasks.at(-1).dueDate, plan.endDate)
+    assert.ok(tasks.every(t => ![0,6].includes(new Date(t.dueDate).getUTCDay())))
+    assert.match(provider.calls[0].request.messages[0].content, /40 个学习日/)
+  })
+
   test('operation truncation returns an explicit error and no candidate', async () => {
     const store = new MockStore(await makeConfig())
     const provider = new MockProvider([

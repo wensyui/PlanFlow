@@ -81,6 +81,7 @@ const AI_AUTO_OPERATION_PROMPT = [
   'schedule.plan 的 target 必须是 {}；changes 必须是 {"date":"YYYY-MM-DD","windows":[{"start":"HH:mm","end":"HH:mm"}],"blocks":[{"projectId":"...","stageId":"...","taskId":"...","start":"YYYY-MM-DDTHH:mm","end":"YYYY-MM-DDTHH:mm"}]}；windows 可以是多个不连续时段，blocks 可以安排多个任务，也可以把同一任务拆成多个不重叠时间块；只能使用上下文中未完成、尚未排期任务的 ID；用户未指定任务时，可从这些任务中选择，但不得编造；一次最多 20 个时间块；日期或可用时间窗口不明确时必须追问，不得猜测，不得要求用户把多个时段改成连续窗口。',
   'plan.create 只用于从零创建一个全新的项目计划，不能追加到已有项目；target 必须是 {}；changes 必须是 {"title":"项目标题","startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD","stages":[{"title":"阶段标题","tasks":[{"title":"任务标题","dueDate":"YYYY-MM-DD","priority":"high|medium|low","estimatedHours":2,"subtasks":[{"title":"子任务标题","subtasks":[]}]}]}]}。startDate 必填，endDate 可为空；用户未指定开始日期时使用用户本地日期；任务截止日期必须位于项目起止日期内。一次最多 8 个阶段、每阶段最多 30 个任务、总计最多 60 个任务、总计最多 120 个子任务，子任务最多 3 层；不要输出 projectId/stageId/taskId，客户端会生成全部 ID；只输出上述字段，不得编造已有数据。',
   'task.create 必须有 title；task.update / task.delete 必须有 taskId 或 taskTitle；checkin_task.update / delete 必须有 checkinTaskId 或 checkinTaskTitle；project.update 必须有 projectId 或 projectTitle。',
+  '生成计划时，根据各任务难度、工作量、练习次数独立估算 estimatedHours，检查总工时与用户可用时间，合理安排截止日期和休息日，避免机械套用相同工时。',
   '用户要求把复杂目标拆解成新项目、阶段、任务或子任务时使用 plan.create；只创建一个空项目时使用 project.create；向已有项目追加任务时使用 task.create，绝不能使用 plan.create。',
   '常驻打卡只能使用 checkin_task.*，绝不能创建成普通任务。用户说“没有开始和截止日期”时省略 startDate/endDate，不要补默认日期。',
   '上下文数据中 tasks 是普通任务，checkins 是常驻打卡；两者的 ID 和标题不能混用。',

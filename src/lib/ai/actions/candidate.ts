@@ -63,6 +63,7 @@ export interface ScheduleActionCandidate {
 }
 
 export interface PlanActionCandidate {
+  checkin?: 'daily' | 'weekdays'
   kind: 'plan'
   operationId: string
   type: 'plan.create'
@@ -574,7 +575,17 @@ export function executeAiActionCandidate(
       return fail(error instanceof Error ? error.message : '计划生成失败')
     }
     if (built.ok === false) return fail(built.error)
-    return { ok: true, value: { projects: [built.project, ...projects], resultId: built.project.id } }
+    const next = [built.project, ...projects]
+    if (data.checkin === 'daily' || data.checkin === 'weekdays') {
+      const { title, startDate, endDate } = data.plan
+      const weekdaysOnly = data.checkin === 'weekdays'
+      const added = createCheckinTaskInDocument(next, {
+        title, startDate, endDate, weekdaysOnly, description: weekdaysOnly ? '周一至周五打卡' : '每日打卡',
+      }, 'checkin-' + built.project.id, now)
+      if (isCheckinWriteFailure(added)) return fail(added.error)
+      return { ok: true, value: { projects: added.value.projects, resultId: built.project.id } }
+    }
+    return { ok: true, value: { projects: next, resultId: built.project.id } }
   }
 
   if (candidate.kind === 'schedule') {
