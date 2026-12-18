@@ -76,9 +76,12 @@ export async function handleChat(
         : false
       return json({ reply: JSON.stringify({ type: 'finish', text: answer }), persisted, usage: { totalTokens: 0 }, costCny: 0, usageRecorded: true })
     }
+    const question = typeof agentTurn?.question === 'string' ? agentTurn.question : ''
+    const summaryTopic = /空档|空闲|空余|有空|时间窗|能塞|能放下/.test(question) ? 'availability'
+      : /忙|成果|产出|工作量|效率/.test(question) ? 'workload' : undefined
     const summarize = agentTurn?.summarize === true && agentTurn.canFinish === true
     const result = await runAiChat(auth.userId, { ...input, feature: 'query', context: undefined },
-      { ...deps, agentRead: true, summarize, semantic: agentTurn?.canChat === true, nativeTools: !summarize && request.headers.get('X-PlanFlow-Tools') === 'native' })
+      { ...deps, agentRead: true, summarize, summaryTopic, semantic: agentTurn?.canChat === true, nativeTools: !summarize && request.headers.get('X-PlanFlow-Tools') === 'native' })
     if (!agentTurn || !('reply' in result)) return json(result)
     if (summarize && result.reply.trim() && !/^(?:[\[{]|`{3})/.test(result.reply.trim())) {
       result.reply = JSON.stringify({ type: 'finish', text: result.reply.trim() })

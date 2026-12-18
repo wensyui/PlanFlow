@@ -1039,6 +1039,17 @@ try {
     assert.equal(provider.calls.length, 0)
   })
 
+  test('scoped supplements accept simple task fields and ignore unrelated history', async () => {
+    const conversationStore = new MockConversationStore()
+    conversationStore.messages.push(historyMessage({ id: 'before', seq: 1, role: 'user', content: '无关历史' }))
+    const provider = new MockProvider([{type:'text', delta: JSON.stringify({title:'验证提醒',dueDate:'2026-12-20',priority:'high',estimatedHours:2})}, {type:'finish',reason:'stop'}])
+    const taskDestination = {projectId:'p',stageId:'s'}
+    const events = await collect(userId, {question:'请为项目「app优化」的「Agent Flow」阶段补充一项任务',feature:'auto',clientMessageId:'compact',taskDestination},
+      makeDeps(new MockStore(await makeConfig()), provider, {conversationStore}))
+    assert.deepEqual(events.find(e => e.event === 'operation').data.operation, {type:'task.create',target:taskDestination,changes:{title:'验证提醒',dueDate:'2026-12-20',priority:'high'}})
+    assert.doesNotMatch(JSON.stringify(provider.calls[0].request.messages), /无关历史|schedule.plan/)
+  })
+
   test('supplement task previews are bound to the chosen project and stage', async () => {
     const request = { question: '帮我补充任务', feature: 'auto', taskDestination: { projectId: 'p', stageId: 's' } }
     for (const projectId of ['p', 'other']) {

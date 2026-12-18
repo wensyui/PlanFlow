@@ -1,4 +1,4 @@
-import { actionGoal, nextAction, type NextStep } from '../../../lib/ai/agent/nextAction'
+import { actionGoal, nextAction, stageContext, type NextStep } from '../../../lib/ai/agent/nextAction'
 import { rankRisk, riskRows } from '../../../lib/ai/agent/risk'
 import type { AiActionProposal } from '../../../lib/ai/actions/protocol'
 import { checkinReminderEdit } from '../../../lib/ai/intent'
@@ -98,6 +98,7 @@ interface ChatMessage {
   errorCode?: string | null
   errorMessage?: string | null
   retryText?: string
+  retryStep?: NextStep
   model?: string | null
   agent?: AgentSnapshot
   analysis?: boolean
@@ -134,6 +135,7 @@ function fromView(message: AiChatMessageView): ChatMessage {
     usage: message.usage ?? null,
     createdAt: message.createdAt,
     errorCode: message.errorCode,
+    errorMessage: message.errorCode === 'invalid_ai_output' ? '模型返回的操作未通过校验，未生成预览。请重新选择目标后再试。' : undefined,
     model: message.model,
   }
 }
@@ -977,6 +979,7 @@ export function AiAssistantPage({
       id: assistantId,
       role: 'assistant',
       retryText: flow.retryText(turn),
+      retryStep: step,
       content: '',
       status: 'streaming',
       feature: 'auto',
@@ -1034,7 +1037,7 @@ export function AiAssistantPage({
         await applyingCheckins.current.get(checkin.operation.proposalId)
         controller.signal.throwIfAborted()
       }
-      const context = suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
+      const context = step?.goal === 'extend' ? stageContext(projects, step) : suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
       await streamAiChat(token, question, context, {
         planStep,
         suggestedAction,
@@ -1265,7 +1268,7 @@ export function AiAssistantPage({
               </div>}
               {message.role === 'assistant' && (message.content || message.status === 'error') && message.status !== 'streaming' && <div className="ai-assistant-message-actions">
                 {message.content && <button type="button" className="text-btn" onClick={() => copyAnswer(message.content)}><Copy size={13}/> 复制回答</button>}
-                {message.status === 'error' && <button type="button" className="text-btn" onClick={() => { void sendQuestion(message.retryText ?? previousUserContent(index)) }}><RotateCcw size={13}/> 重试</button>}
+                {message.status === 'error' && <button type="button" className="text-btn" onClick={() => { void sendQuestion(message.retryText ?? previousUserContent(index), undefined, message.retryStep) }}><RotateCcw size={13}/> 重试</button>}
               </div>}
             </div>)}
       <div ref={endRef}/>

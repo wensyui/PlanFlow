@@ -1,3 +1,4 @@
+import type { AiChatContextPayload } from '../chatContextProtocol'
 import type { Project } from '../../../types'
 import { dateFromDayNumber, dateToDayNumber } from '../../../date'
 import { taskSlots } from '../../plan'
@@ -55,7 +56,7 @@ export function nextAction(projects: Project[], today: string, step: NextStep): 
   if (goal === 'extend' && project) {
     const stage = project.stages.find(s => s.id === step.stageId)
     if (!stage) return ask('选择需要补充任务的阶段', project.stages.map(s => choice(s.title, { stageId: s.id })))
-    return { question: '请在项目' + scope + '的阶段「' + stage.title + '」新增一个最需要补充的任务。根据已有任务找出缺口，避免重复，结合项目期限给出截止日期和优先级。仅生成 task.create 预览。' }
+    return { question: '请为项目' + scope + '的「' + stage.title + '」阶段补充一项任务，建议截止日期和优先级。' }
   }
   if (goal === 'tomorrow') {
     const available = refs.filter(({ task }) => !taskSlots(task).length && (!task.startDate || task.startDate <= tomorrow))
@@ -112,4 +113,19 @@ export function nextAction(projects: Project[], today: string, step: NextStep): 
   if (dateToDayNumber(step.date) === null || step.date < today || step.date < task.startDate || step.date === task.dueDate || (goal === "relief" && step.date < task.dueDate)) return ask('新日期无效、没有变化或早于任务开始日，请重新输入。')
   return { question: '将项目「' + ref.project.title + '」任务「' + task.title + '」的截止日期改为 ' + step.date,
     action: { type: 'task.update', target: { taskId: task.id, stageId: ref.stage.id, projectId: ref.project.id }, changes: { dueDate: step.date } } }
+}
+
+export function stageContext(projects: Project[], step: NextStep): AiChatContextPayload {
+  const project = readProjects({ projects }, false).find(p => p.id === step.projectId)
+  const stage = project?.stages.find(s => s.id === step.stageId)
+  if (!project || !stage) throw new Error('目标阶段已变化，请重新选择')
+  const tasks = [...stage.tasks].sort((a,b) => Number(a.status === 'done') - Number(b.status === 'done'))
+  return {
+    version: 1, generatedAt: new Date().toISOString(), truncated: tasks.length > 40,
+    commands: [{ source: 'query_action_targets', data: {
+      project: project.title.slice(0,100), projectEnd: project.endDate,
+      stage: stage.title.slice(0,100), stageEnd: stage.endDate,
+      tasks: tasks.slice(0,40).map(t => ({ title: t.title.slice(0,90), status: t.status, dueDate: t.dueDate })),
+    } }],
+  }
 }

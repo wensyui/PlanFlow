@@ -681,6 +681,26 @@ def run_desktop(browser, url, state):
         action.get_by_role("button", name="取消").click()
         assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == "2026-12-20")
         print("PASS risk adjustment targets the selected task without writing on cancel")
+        state["invalid_action"] = True
+        submit_goal("帮我调整最危险的项目")
+        page.locator(".agent-clarify").get_by_text("补充阶段任务", exact=True).click()
+        page.locator(".agent-clarify").get_by_text("阶段一", exact=True).click()
+        retry = page.locator(".ai-assistant-message.assistant").last.get_by_role("button", name="重试")
+        retry.wait_for(timeout=10000)
+        original = state["chat_requests"][-1]
+        assert original["taskDestination"] == {"projectId":"lab-p1","stageId":"lab-p1-s1"}
+        assert original["context"]["commands"][0]["data"]["stage"] == "阶段一"
+        assert len(original["context"]["commands"]) == 1
+        state["invalid_action"] = False
+        state["operation"] = {"type":"task.create","target":original["taskDestination"],"changes":{"title":"验证提醒","priority":"high"}}
+        retry.click()
+        card = page.locator("[data-ai-action-preview]").last
+        card.get_by_label("标题").wait_for(timeout=10000)
+        assert state["chat_requests"][-1]["taskDestination"] == original["taskDestination"]
+        assert card.get_by_label("标题").input_value() == "验证提醒"
+        card.get_by_role("button", name="取消").click()
+        state["operation"] = None
+        print("PASS focused supplement context and retry after invalid output")
 
         assert not errors, errors
         relevant_console = [item for item in console_errors if "realtime/v1/websocket" not in item and "[PlanFlow sync]" not in item]
