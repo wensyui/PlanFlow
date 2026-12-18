@@ -337,7 +337,7 @@ def run_desktop(browser, url, state):
         page.get_by_role("button", name="分析选项").click()
         page.locator(".agent-settings .select-control").wait_for()
         page.locator(".agent-settings button.primary-btn").click()
-        for question, answer in [("最近感觉忙了半天没什么成果", "每天有几小时？"), ("两小时", "已分析项目工作量"), ("那我应该先做哪个？", "优先推进测试项目"), ("今天 09:00 到 18:00 有哪些空档？", "已核对今天的空档")]:
+        for question, answer in [("感觉最近总在忙，能帮我理理吗", "每天有几小时？"), ("两小时", "已分析项目工作量"), ("那我应该先做哪个？", "优先推进测试项目"), ("今天 09:00 到 18:00 有哪些空档？", "已核对今天的空档")]:
             if question == "两小时":
                 page.locator(".agent-choices").get_by_text("两小时", exact=True).click()
             else:

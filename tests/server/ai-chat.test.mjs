@@ -363,6 +363,14 @@ try {
       }, { headers: { 'X-PlanFlow-Mode': 'agent-read' } }), makeDeps(store, provider))
       assert.equal((await response.json()).persisted, persisted)
     }
+    provider.result = { ...provider.result, text: 'Plain summary' }
+    const summary = await callChat(makeRequest(owner, {
+      messages: [{ role: 'user', content: 'context' }],
+      agentTurn: { question: 'Goal', generation: 3, canFinish: true, summarize: true },
+    }, { headers: { 'X-PlanFlow-Mode': 'agent-read', 'X-PlanFlow-Tools': 'native' } }), makeDeps(store, provider))
+    assert.equal(provider.calls.at(-1).request.tools, undefined)
+    assert.deepEqual(JSON.parse((await summary.json()).reply), { type: 'finish', text: 'Plain summary' })
+    assert.equal(saved.pop()[3], 'Plain summary')
     assert.deepEqual(saved.map(a => a.slice(0, 4)), [[owner, 3, 'Goal', 'Greeting'], [owner, 3, 'Goal', 'Which?'], [owner, 3, 'Goal', 'Answer']])
   })
 

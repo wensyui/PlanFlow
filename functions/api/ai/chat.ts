@@ -64,10 +64,14 @@ export async function handleChat(
     ? { ...dependencies, chatEnabled, writeEnabled }
     : createAiChatDependencies(env, serverChatRequestId(request))
   if (request.headers.get('X-PlanFlow-Mode') === 'agent-read') {
-    const { agentTurn, ...input } = body as AiChatInput & { agentTurn?: { question: string; generation: number; canFinish: boolean; canChat?: boolean } }
+    const { agentTurn, ...input } = body as AiChatInput & { agentTurn?: { question: string; generation: number; canFinish: boolean; canChat?: boolean; summarize?: boolean } }
+    const summarize = agentTurn?.summarize === true && agentTurn.canFinish === true
     const result = await runAiChat(auth.userId, { ...input, feature: 'query', context: undefined },
-      { ...deps, agentRead: true, semantic: agentTurn?.canChat === true, nativeTools: request.headers.get('X-PlanFlow-Tools') === 'native' })
+      { ...deps, agentRead: true, summarize, semantic: agentTurn?.canChat === true, nativeTools: !summarize && request.headers.get('X-PlanFlow-Tools') === 'native' })
     if (!agentTurn || !('reply' in result)) return json(result)
+    if (summarize && result.reply.trim() && !/^(?:[\[{]|`{3})/.test(result.reply.trim())) {
+      result.reply = JSON.stringify({ type: 'finish', text: result.reply.trim() })
+    }
     const decision = parseAgentDecision(result.reply)
     let persisted = false
     if (typeof agentTurn.question === 'string' && agentTurn.question.trim() && agentTurn.question.length <= 4000 &&

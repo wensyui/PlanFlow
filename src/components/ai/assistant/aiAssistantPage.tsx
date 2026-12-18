@@ -874,7 +874,7 @@ export function AiAssistantPage({
               method: 'POST', signal: controller.signal,
               headers: { 'X-PlanFlow-Mode': 'agent-read', 'X-PlanFlow-Tools': useNative ? 'native' : 'json' },
               body: JSON.stringify({ providerConfigId: configId, model: model || undefined, messages: steps,
-                agentTurn: { question, generation: generation.current, canFinish: run.canFinish, canChat: run.canChat },
+                agentTurn: { question, generation: generation.current, canFinish: run.canFinish, canChat: run.canChat, summarize: run.summarizing },
                 timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, maxOutputTokens: 1800 }),
             })
             persisted = result.persisted === true
@@ -908,8 +908,8 @@ export function AiAssistantPage({
         patchAssistant(assistantId, { status: 'cancelled', errorCode: 'provider_aborted' })
       } else {
         const message = useAgent && error instanceof Error ? error.message : labErrorMessage(error)
-        patchAssistant(assistantId, { status: 'error', errorCode: code || 'stream_error' })
-        setSendError(message)
+        patchAssistant(assistantId, { status: 'error', errorMessage: message, errorCode: code || 'stream_error' })
+        if (!useAgent) setSendError(message)
       }
     } finally {
       if (activeRequestRef.current === controller) {
@@ -1093,7 +1093,7 @@ export function AiAssistantPage({
                 {message.usage?.usageRecorded === false && <span className="warning">用量记录暂不可用</span>}
                 {message.persisted === false && <span className="warning">本回答未保存到会话</span>}
                 {message.status === 'cancelled' && <span>已停止</span>}
-                {message.status === 'error' && <span className="warning">{message.errorCode || '生成失败'}</span>}
+                {message.status === 'error' && !message.errorMessage && <span className="warning">{message.errorCode || '生成失败'}</span>}
                 {message.status === 'interrupted' && <span className="warning">上次生成未完成</span>}
               </div>}
               {message.role === 'assistant' && message.content && message.status !== 'streaming' && <div className="ai-assistant-message-actions">

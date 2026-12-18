@@ -14,7 +14,7 @@ const extra: AiCommandMetadata[] = [
   { name: 'project_load', description: '未完成任务的总估时、已用工时、缺少估时及逾期数，不代表剩余工时', permission: 'plan:read', parameters: [project] },
   { name: 'history_hours', description: '周期内已结束计时、专注和实际工时，包含归档历史', permission: 'plan:read', parameters: [...dates, project] },
   { name: 'review_history', description: '按周起始日查询复盘摘要，最近五条', permission: 'plan:read', parameters: [...dates, project] },
-  { name: 'available_time', description: '每日指定连续时间窗内扣除未完成任务排程，计算空闲分钟和区间，含周末，不知道时间窗时先追问',
+  { name: 'available_time', description: '每日指定连续时间窗内扣除未完成任务排程，计算空闲分钟和区间，含周末，结束时间允许24:00，不知道时间窗时先追问',
     permission: 'plan:read', parameters: [...dates, ...['start', 'end'].map((name, i) => ({
       name, type: 'string' as const, required: true, description: (i ? '结束' : '开始') + '时间 HH:mm',
     }))] },
@@ -40,6 +40,7 @@ function availability(context: AiCommandContext, first: number, last: number, st
   const intervals = projectTaskRefs(readProjects(context, false)).filter(r => r.task.status !== 'done')
     .flatMap(r => taskIntervals(r.task)).sort((a, b) => a.start - b.start)
   let freeMinutes = 0
+  let longestGapMinutes = 0
   const days = []
   for (let i = first; i <= last; i++) {
     const date = dateFromDayNumber(i)
@@ -50,7 +51,8 @@ function availability(context: AiCommandContext, first: number, last: number, st
     function gap(to: number) {
       if (to <= cursor) return
       minutes += (to - cursor) / 60000
-      gaps.push([cursor, to].map(t => localDateTimeString(new Date(t)).slice(11, 16)).join('–'))
+      longestGapMinutes = Math.max(longestGapMinutes, (to - cursor) / 60000)
+      gaps.push([cursor, to].map(t => t === until ? end : localDateTimeString(new Date(t)).slice(11, 16)).join('–'))
     }
     for (const block of intervals) {
       if (block.start >= until) break
@@ -62,7 +64,7 @@ function availability(context: AiCommandContext, first: number, last: number, st
     freeMinutes += minutes
     days.push({ date, minutes, gaps })
   }
-  return { freeMinutes, days }
+  return { freeMinutes, longestGapMinutes, days }
 }
 
 export function runTool(command: string, args: Record<string, unknown>, context: AiCommandContext) {
@@ -98,7 +100,7 @@ export function runTool(command: string, args: Record<string, unknown>, context:
   const last = dateToDayNumber(dateTo)!
   if (last < first || last - first >= 62) return fail('查询范围应为 1 至 62 天')
   if (command === 'available_time') {
-    if (![start, end].every(v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v)) || start >= end) return fail('请指定同一天的有效起止时间')
+    if (![start, ...(end === '24:00' ? [] : [end])].every(v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v)) || start >= end) return fail('请指定同一天的有效起止时间')
     return ok(availability(context, first, last, start, end))
   }
   const meta = getPlanMeta([...context.projects])

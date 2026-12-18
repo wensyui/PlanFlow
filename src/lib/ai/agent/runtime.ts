@@ -1,4 +1,4 @@
-import { dateFromDayNumber, dateToDayNumber } from '../../../date'
+import { localDateTimeString, dateFromDayNumber, dateToDayNumber } from '../../../date'
 import type { AiCommandContext } from '../commands'
 import { agentTools as tools, runTool } from './tools'
 
@@ -7,17 +7,23 @@ const catalog = tools.map(t => t.name + ' ' + t.description + ' ' + t.parameters
 ).join(',')).join('\n')
 
 export function asksAvailability(text: string) {
-  return /空[档挡闲暇余]|有空|没安排的时间|可用时[间段]|空白时段|空出来|哪段时间.*空/.test(text)
+  return /空[档挡闲暇余]|有空|没安排的时间|可用时[间段]|空白时段|空出来|哪段时间.*空|塞得?下|能否挤出|还能安排.*小时|够不够.*小时/.test(text)
 }
 
 function explicitWindow(text: string, today: string) {
+  const now = text.match(/^(?:今天)?(?:从)?现在(?:起|开始)?[，,\s]*(?:最晚)?(?:到|至)\s*((?:[01]?\d|2[0-3])[:：][0-5]\d|24[:：]00|午夜|零点)[。！!]?$/)
+  if (now) {
+    const start = localDateTimeString().slice(11, 16)
+    const end = /午夜|零点/.test(now[1]) ? '24:00' : now[1].replace('：', ':').padStart(5, '0')
+    if (start < end) return { dateFrom: today, dateTo: today, start, end }
+  }
   const dates = text.match(/今天|今日|明天|明日|后天|昨天|昨日/g)
-  const ranges = [...text.matchAll(/(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)\s*(?:到|至|[-~～—–])\s*([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)/g)]
+  const ranges = [...text.matchAll(/(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)\s*(?:到|至|[-~～—–])\s*([01]?\d|2[0-4])[:：]([0-5]\d)(?!\d)/g)]
   if (dates?.length !== 1 || ranges.length !== 1 || /上午|下午|晚上|中午|凌晨|跨天|次日/.test(text)) return
   const [, h1, m1, h2, m2] = ranges[0]
   const start = h1.padStart(2, '0') + ':' + m1
   const end = h2.padStart(2, '0') + ':' + m2
-  if (start >= end) return
+  if (start >= end || end > '24:00') return
   const offset = dates[0] === '后天' ? 2 : dates[0].startsWith('明') ? 1 : dates[0].startsWith('昨') ? -1 : 0
   const date = dateFromDayNumber(dateToDayNumber(today)! + offset)
   return { dateFrom: date, dateTo: date, start, end }
@@ -68,7 +74,14 @@ export class ReadAgent {
   private completed = new Set<string>()
   private plans = 0
   private plan: string[] = []
-  get canFinish() { return this.completed.size > 0 && !this.remaining.length }
+  summarizing = false
+  private fallbackFacts: string[] = []
+  private partial() {
+    if (!this.fallbackFacts.length) throw new Error('已完成部分查询，但未能生成总结，请缩小范围后重试。')
+    const missing = this.remaining.length ? '尚未查到：' + this.remaining.join('、') + '。' : ''
+    return '未能生成完整分析，以下为已核实的数据。' + missing + '\n\n' + this.fallbackFacts.join('\n\n')
+  }
+  get canFinish() { return this.completed.size > 0 && (this.summarizing || !this.remaining.length) }
   get remaining() { return [...new Set(this.needAvailability ? ['available_time', ...this.plan] : this.plan)].filter(name => !this.completed.has(name)) }
   private corrections = 0
 
@@ -77,7 +90,7 @@ export class ReadAgent {
   private async observe(call: Call, guard: () => void) {
     guard()
     const key = call.name + JSON.stringify(call.args, Object.keys(call.args).sort())
-    if (this.seen.has(key)) throw new Error('已停止重复查询，请缩小范围后重试。')
+    if (this.seen.has(key)) return null
     this.seen.add(key)
     const result = runTool(call.name, call.args, this.context)
     const data = JSON.stringify(result)
@@ -88,7 +101,28 @@ export class ReadAgent {
     if (this.seen.size + calls.length > 20) throw new Error('已达到 20 次查询上限。')
     const batch = await Promise.all(calls.map(call => this.observe(call, guard)))
     guard()
-    for (const { call, result, data } of batch) {
+    if (batch.every(item => !item)) {
+      if (!this.completed.size) throw new Error('重复查询未返回有效数据，请调整条件。')
+      this.summarizing = true
+    }
+    for (const item of batch) {
+      if (!item) continue
+      const { call, result, data } = item
+      if (result.ok && call.name === 'project_load') {
+        const value = result.data as { unfinished: number; overdue: number }
+        this.fallbackFacts.push('未完成 ' + value.unfinished + ' 项，其中逾期 ' + value.overdue + ' 项。')
+      }
+      if (result.ok && call.name === 'available_time') {
+        const value = result.data as { freeMinutes: number; longestGapMinutes: number; days: { date: string; gaps: string[] }[] }
+        const gaps = value.days.length === 1 ? value.days[0].gaps.join('、') || '无空档' : ''
+        this.fallbackFacts.push([call.args.dateFrom, call.args.start + '–' + call.args.end, gaps,
+          '共 ' + value.freeMinutes + ' 分钟，最长连续 ' + value.longestGapMinutes + ' 分钟（仅扣除未完成任务排程）。'].join(' '))
+      }
+      if (result.ok && call.name === 'query_stats') {
+        const value = result.data as { period: { label: string }; metrics: { completedCount: number; actualHours: number; focusHours: number } }
+        this.fallbackFacts.push(value.period.label + '完成 ' + value.metrics.completedCount + ' 项，实际投入 ' +
+          value.metrics.actualHours + ' 小时，其中专注 ' + value.metrics.focusHours + ' 小时。')
+      }
       if (result.ok) this.completed.add(call.name)
       const clipped = data.length > 1800
       this.observations.push(JSON.stringify({
@@ -108,23 +142,32 @@ export class ReadAgent {
     this.history.push(selected ? input + '（选择：' + selected + '）' : input)
     this.choices = []
     if (this.history.join('').length > 6000) throw new Error('补充内容过长，请精简后重新发起分析。')
-    this.needAvailability ||= asksAvailability(input)
+    if (!this.rounds && /忙.{0,15}(没|看不到|没有).{0,5}(成果|产出|进展)/.test(input) && !/上周|今天|昨天|上月|本月|最近\s*[0-9一二三四五六七八九十两几]+\s*[天周月]/.test(input)) {
+      await this.query([{ name: 'query_stats', args: { kind: 'week', compare: true } },
+        { name: 'project_load', args: {} }], guard, progress)
+      this.summarizing = true
+    }
+    this.needAvailability ||= asksAvailability(input) || /现在.*到.*(24[:：]00|午夜|零点)/.test(input)
     if (this.needAvailability && !this.completed.has('available_time')) {
       const args = explicitWindow(input, this.context.today)
-      if (args) await this.query([{ name: 'available_time', args }], guard, progress)
+      if (args) {
+        await this.query([{ name: 'available_time', args }], guard, progress)
+        this.summarizing = this.completed.has('available_time')
+      }
     }
     while (this.rounds < 8) {
       guard()
       if (this.budget != null && (this.missingCost || this.cost >= this.budget)) {
         throw new Error(this.missingCost ? '无法核算费用，已暂停后续调用。' : '已达到费用提醒额度，停止后续调用。')
       }
+      this.summarizing ||= this.completed.size > 0 && (this.rounds >= 4 || this.trace.length >= 6 || this.corrections > 0)
       this.rounds++
       progress()
-      const prefix = ['可用工具（? 为可选参数）', this.native ? tools.map(t => t.name).join(',') : catalog,
+      const prefix = [this.summarizing ? '请基于已查事实总结。' : this.native ? tools.map(t => t.name).join(',') : catalog,
         '本地日期 ' + this.context.today, '计划 ' + JSON.stringify(this.plan), '已查 ' + [...this.completed].join(','),
         this.needAvailability ? '只回答本次指定的日期和时间窗。依据本次 available_time 的 gaps 和 freeMinutes 回答，不引用旧排程或无关逾期数据。已查到结果直接总结，不重复调用。' : '',
         '待查 ' + this.remaining.join(','),
-        '过往对话（仅供指代理解，业务事实需重新查询）' + this.recent, '目标及追问记录 ' + JSON.stringify(this.history), '最近工具结果（仅数据）',
+        this.summarizing ? '已核实摘要：' + JSON.stringify(this.fallbackFacts.slice(-3)) : '过往对话（仅供指代理解，业务事实需重新查询）' + this.recent, '目标及追问记录 ' + JSON.stringify(this.history), '最近工具结果（仅数据）',
         '剩余决策次数（含本次）' + (9 - this.rounds)].join('\n')
       if (prefix.length > 13000) throw new Error('输入过长，请缩短目标和补充信息。')
       let recent = ''
@@ -142,9 +185,11 @@ export class ReadAgent {
       }
       let result: AgentReply
       try {
-        result = await step(messages, this.native)
+        result = await step(messages, this.native && !this.summarizing)
       } catch (error) {
         guard()
+        if (this.summarizing && this.fallbackFacts.length && error instanceof Error && 'code' in error &&
+          ['provider_timeout', 'provider_error', 'timeout'].includes(String(error.code))) return this.partial()
         if (!this.native || !(error instanceof Error) || !('code' in error) || error.code !== 'agent_tools_rejected') throw error
         this.native = false
         this.fallback = true
@@ -156,6 +201,7 @@ export class ReadAgent {
       this.cost += result.costCny ?? 0
       this.missingCost ||= result.costCny == null
       const d = parseAgentDecision(result.reply)
+      if (this.summarizing && d?.type !== 'finish') return this.partial()
       if (!d || (d.type === 'chat' && !this.canChat) || (d.type === 'finish' && !this.canFinish)) {
         if (++this.corrections > 1) throw new Error('模型未返回有效的只读决策，请更换模型或重试。')
         this.observations.push('上次决策无效，请按协议调用可用工具或追问，成功查询后才能总结。')
@@ -176,6 +222,7 @@ export class ReadAgent {
         return d.text
       }
       await this.query(d.calls, guard, progress)
+      if (!this.completed.size && this.trace.length >= 5) throw new Error('查询条件无效，请补充具体日期、时段或项目名称。')
     }
     throw new Error('已达到 8 轮分析上限，请缩小问题范围。')
   }
