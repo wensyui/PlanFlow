@@ -1,7 +1,7 @@
 import { ReadAgent, type AgentReply } from '../../../lib/ai/agent/runtime'
 import { createCommandContext } from '../../../lib/ai/commands'
 import { aiRequestJson } from '../../../lib/ai/apiClient'
-import { AgentProgress, agentSnapshot, needsAnalysis, type AgentSnapshot } from './agentPanel'
+import { ThinkingDots, AgentProgress, agentSnapshot, needsAnalysis, type AgentSnapshot } from './agentPanel'
 import { assistantDrafts } from '../../../lib/ai/aiPageCache'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import {
@@ -979,7 +979,7 @@ export function AiAssistantPage({
                   : message.content
                     ? <AiMarkdown content={message.content}/>
                     : message.status === 'streaming'
-                      ? <span className="ai-assistant-generating"><Loader2 size={14} className="ai-spinner"/> 正在生成…</span>
+                      ? <span className="ai-assistant-generating">{!message.agent && <ThinkingDots/>} {message.agent ? '正在整理结果…' : '正在思考…'}</span>
                       : message.operation?.operation != null
                         ? <span className="muted-paragraph">已生成操作候选，请检查下方卡片并确认。</span>
                         : message.status === 'error'
@@ -1060,8 +1060,8 @@ export function AiAssistantPage({
     {options && <Modal title="分析设置" onClose={() => setOptions(false)}>
       <div className="agent-settings">
         <p>自动模式会根据问题调用只读工具。深度分析最多 8 轮，按轮计费。普通对话保留任务操作预览。</p>
-        <label>工具调用<select value={native ? 'native' : 'json'} onChange={e => setNative(e.target.value === 'native')}>
-          <option value="native">原生优先</option><option value="json">JSON 兼容</option></select></label>
+        <label>工具调用<Select aria-label="工具调用" value={native ? 'native' : 'json'} onChange={e => setNative(e.target.value === 'native')}>
+          <option value="native">原生优先</option><option value="json">JSON 兼容</option></Select></label>
         <label>费用提醒（元）<input type="number" min="0.01" step="0.01" placeholder="不限" value={budget} onChange={e => setBudget(e.target.value)}/></label>
         <small>设置对新分析生效。每轮结束后检查，达到额度或价格未知时停止后续调用，单轮可能超额。</small>
         <button className="primary-btn" onClick={() => setOptions(false)}>完成</button>

@@ -1,6 +1,6 @@
-import { Activity, CheckCircle2, ChevronDown, Loader2, Sparkles } from 'lucide-react'
+import { Activity, CheckCircle2, ChevronDown, Sparkles } from 'lucide-react'
 import { classifyAiIntent, isApprovalMessage } from '../../../lib/ai/intent'
-import type { ReadAgent } from '../../../lib/ai/agent/runtime'
+import { asksAvailability, type ReadAgent } from '../../../lib/ai/agent/runtime'
 
 const names: Record<string, string> = {
   query_projects: '项目进度', query_tasks: '任务清单', query_calendar: '日历', query_daily_plan: '每日计划',
@@ -10,7 +10,7 @@ const names: Record<string, string> = {
 
 export function needsAnalysis(text: string, followup: boolean) {
   if (classifyAiIntent(text) === 'operation' || isApprovalMessage(text)) return false
-  return /分析|对比|比较|延期风险|工作量|空闲时间|实际耗时|专注时间|复盘|优先做|优先处理|先推进|优先推进/.test(text)
+  return asksAvailability(text) || /分析|对比|比较|延期风险|工作量|空闲时间|实际耗时|专注时间|复盘|优先做|优先处理|先推进|优先推进/.test(text)
     || (followup && /^(那|再|其中|这些|哪些|为什么|具体|继续|还|如果|它|他们|上面|刚才)/.test(text))
 }
 
@@ -21,10 +21,14 @@ export function agentSnapshot(run: ReadAgent) {
 }
 export type AgentSnapshot = ReturnType<typeof agentSnapshot>
 
+export function ThinkingDots() {
+  return <span className="ai-thinking" aria-hidden="true"><i/><i/><i/></span>
+}
+
 export function AgentProgress({ data, running, answered }: { data: AgentSnapshot; running: boolean; answered: boolean }) {
   return <details className="agent-progress">
     <summary>
-      {running ? <Loader2 size={15} className="ai-spinner"/> : data.waiting ? <Sparkles size={15}/> : <Activity size={15}/>}
+      {running ? <ThinkingDots/> : data.waiting ? <Sparkles size={15}/> : <Activity size={15}/>}
       <b>{running ? data.remaining[0] ? '正在查询' + data.remaining[0] : '正在分析' : data.waiting ? answered ? '已补充' : '等待补充' : '分析记录'}</b>
       <span>{data.rounds} 轮 · {data.trace.length} 次查询</span><ChevronDown size={14}/>
     </summary>

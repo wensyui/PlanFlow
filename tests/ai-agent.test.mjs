@@ -92,6 +92,17 @@ try {
     return reply(modes.length === 2 ? call('query_tasks') : finish)
   }, noop, noop)
   assert.deepEqual(modes, [true, false, false])
+  const example = { ...task, plannedSlots: [
+    { start: day+'T09:00', end: day+'T11:15' }, { start: day+'T14:00', end: day+'T18:00' },
+  ] }
+  const free = new ReadAgent({ ...context, projects: [{ id: 'p', stages: [{ tasks: [example] }] }] })
+  await free.run('今天 09:00 到 18:00 有哪些空档？', async messages => {
+    const prompt = messages.map(m => m.content).join('')
+    assert.match(prompt, /"freeMinutes":165/)
+    assert.match(prompt, /11:15–14:00/)
+    return reply(finish)
+  }, noop, noop)
+  assert.equal(free.trace.length, 1)
   const limited = new ReadAgent(context, true, 0.01)
   await assert.rejects(limited.run('test', async () => ({ ...reply(batch), costCny: 0.02 }), noop, noop), /额度/)
   assert.equal(limited.rounds, 1)

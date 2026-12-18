@@ -82,12 +82,15 @@ def install_ai_routes(context, state):
                 {"type": "finish", "text": "已分析项目工作量"},
                 {"type": "tools", "calls": [{"name": "query_projects", "args": {}}]},
                 {"type": "finish", "text": "优先推进测试项目"},
+                {"type": "finish", "text": "已核对今天的空档"},
             ]
             index = state.get("agent_steps", 0)
             state["agent_steps"] = index + 1
             if index == 3:
                 payload = "".join(m["content"] for m in request.post_data_json["messages"])
                 assert "unfinished" in payload and "两小时" in payload
+            if index == 6:
+                assert "freeMinutes" in "".join(m["content"] for m in request.post_data_json["messages"])
             if index == 4:
                 assert "已分析项目工作量" in "".join(m["content"] for m in request.post_data_json["messages"])
             if "text" in decisions[index]:
@@ -328,15 +331,18 @@ def run_desktop(browser, url, state):
         page.wait_for_selector("text=服务端已启用", timeout=10000)
         page.wait_for_selector("text=历史回答", timeout=15000)
         print(f"PASS assistant first data load completed in {round((time.monotonic() - data_load_started) * 1000)}ms")
-        for question, answer in [("分析项目工作量", "每天有几小时？"), ("两小时", "已分析项目工作量"), ("那我应该先做哪个？", "优先推进测试项目")]:
+        page.get_by_role("button", name="分析选项").click()
+        page.locator(".agent-settings .select-control").wait_for()
+        page.locator(".agent-settings button.primary-btn").click()
+        for question, answer in [("分析项目工作量", "每天有几小时？"), ("两小时", "已分析项目工作量"), ("那我应该先做哪个？", "优先推进测试项目"), ("今天 09:00 到 18:00 有哪些空档？", "已核对今天的空档")]:
             page.get_by_label("AI 助手输入框").fill(question)
             page.get_by_role("button", name="发送", exact=True).click()
             page.get_by_text(answer, exact=True).wait_for(timeout=8000)
         assert "40 tokens" in page.locator(".agent-progress").nth(1).text_content()
-        assert page.locator(".ai-assistant-message").count() == 8
+        assert page.locator(".ai-assistant-message").count() == 10
         page.reload()
         page.wait_for_selector("text=优先推进测试项目", timeout=15000)
-        assert page.locator(".ai-assistant-message").count() == 8
+        assert page.locator(".ai-assistant-message").count() == 10
         print("PASS automatic analysis, followup, context and history after reload")
         assert not page.locator(".ai-assistant-back").is_visible()
         # P1-4.1: desktop has no three-dot tool menu; model config and new chat share one row.

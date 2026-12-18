@@ -3401,7 +3401,8 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 .agent-controls button[aria-pressed=true] { color: #505ac2; background: white; font-weight: 600; box-shadow: 0 1px 5px #2931661a; }
 .agent-settings { display: grid; gap: 16px; font-size: 14px; line-height: 1.65; }
 .agent-settings label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.agent-settings input, .agent-settings select { width: 45%; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.agent-settings .select-control { width: 45%; }
+.agent-settings input { width: 45%; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
 .agent-progress { max-width: 100%; color: #58608b; background: #f3f5ff; border-radius: 12px; align-self: flex-start; font-size: 12px; }
 .agent-progress summary { padding: 9px 12px; list-style: none; cursor: pointer; flex-wrap: wrap; }
 .agent-progress summary::-webkit-details-marker { display: none; }
@@ -3419,3 +3420,15 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
   .agent-welcome { padding: 10px 0 16px; }
   .agent-controls button { padding: 6px 8px; }
 }
+
+.ai-thinking { display: inline-flex; gap: 3px; align-items: center; height: 16px; color: #6972dc; }
+.ai-thinking i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: ai-hop 1.15s ease-in-out infinite; }
+.ai-thinking i:nth-child(2) { animation-delay: .13s; }
+.ai-thinking i:nth-child(3) { animation-delay: .26s; }
+@keyframes ai-hop {
+  0%, 55%, 100% { transform: translateY(1px) scale(.85); opacity: .55; }
+  13% { transform: translateY(2px) scale(1.12,.8); }
+  30% { transform: translateY(-4px) scale(.94,1.12); opacity: 1; }
+  45% { transform: translateY(1px) scale(1.12,.88); }
+}
+@media (prefers-reduced-motion: reduce) { .ai-thinking i { animation: none; } }
