@@ -3,7 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f7f8fc" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121622" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f8fc" />
     <meta name="description" content="PlanFlow 个人项目规划与任务管理" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -25,6 +27,7 @@
       @keyframes slow{to{opacity:1}}
       @keyframes breathe{to{opacity:.25}}
       @media(prefers-reduced-motion:reduce){#launch footer:before{animation:none}#launch{transition:none}}
+    @media(prefers-color-scheme:dark){html{background:#121622}#launch{background:radial-gradient(ellipse at top left,#262f52,transparent 65%),#121622;color:#eef1ff}#launch footer{color:#bbc4df}}
     </style>
     <div id="root"></div>
     <div id="launch" role="status">

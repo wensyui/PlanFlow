@@ -531,14 +531,16 @@ def run_desktop(browser, url, state):
             "type": "task.update", "target": {"taskTitle": TASK_TITLE},
             "changes": {"dueDate": "2026-12-15"},
         }
+        from datetime import date, timedelta
+        edited_due = (date.fromisoformat(state["tomorrow"]) + timedelta(days=1)).isoformat()
         page.locator(".ai-assistant-composer textarea").fill("确认把截止日期改到12/15")
         page.get_by_role("button", name="发送").click()
         page.wait_for_selector(".ai-op-preview", timeout=15000)
-        page.locator(".ai-op-preview").last.locator('input[aria-label="截止日期"]').fill("2026-12-20")
+        page.locator(".ai-op-preview").last.locator('input[aria-label="截止日期"]').fill(edited_due)
         page.locator(".ai-op-preview").last.get_by_role("button", name="确认应用").click()
         page.locator(".ai-op-preview").last.get_by_text("已应用到本地").first.wait_for(timeout=10000)
         wait_operation_state(state, "applied")
-        assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == "2026-12-20"), "edited due date did not persist"
+        assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == edited_due), "edited due date did not persist"
 
         state["operation"] = {
             "type": "task.create", "target": {"projectTitle": "测试项目"},
@@ -679,8 +681,17 @@ def run_desktop(browser, url, state):
         assert state["chat_requests"][-1]["suggestedAction"]["type"] == "task.batch"
         batch.locator(".select-trigger").first.click()
         page.locator("button.select-option", has_text="低优先级").click()
+        page.emulate_media(color_scheme="dark")
+        assert batch.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(27, 33, 48)"
+        assert "低优先级" in batch.locator(".select-trigger").first.inner_text()
+        batch.get_by_role("button", name="全不选", exact=True).click()
+        assert batch.locator(".select-trigger").count() == 0
+        batch.get_by_role("button", name="全选", exact=True).click()
+        page.emulate_media(color_scheme="light")
+        assert batch.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(255, 255, 255)"
+        assert "低优先级" in batch.locator(".select-trigger").first.inner_text()
         batch.get_by_role("button", name="取消").click()
-        assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == "2026-12-20")
+        assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == edited_due)
         submit_goal("帮我调整最危险的项目")
         page.locator(".agent-clarify button").filter(has_text=TASK_TITLE).first.click(timeout=6000)
         page.locator(".agent-clarify button").first.click()
@@ -688,7 +699,7 @@ def run_desktop(browser, url, state):
         action.get_by_label("截止日期").wait_for(timeout=10000)
         assert state["chat_requests"][-1]["suggestedAction"]["target"]["taskId"] == "lab-p1-t1"
         action.get_by_role("button", name="取消").click()
-        assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == "2026-12-20")
+        assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == edited_due)
         print("PASS risk adjustment targets the selected task without writing on cancel")
         state["invalid_action"] = True
         submit_goal("帮我调整最危险的项目")
