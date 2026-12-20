@@ -2,23 +2,12 @@ import { ListChecks } from 'lucide-react'
 import { useState } from 'react'
 import { Select } from '../../common'
 import type { Project, Priority } from '../../../types'
-import { dateFromDayNumber, dateToDayNumber } from '../../../date'
 import { projectTaskRefs, readProjects } from '../../../lib/ai/commands/selectors'
 import type { AiActionProposal, TaskBatch } from '../../../lib/ai/actions/protocol'
 
 function activeTasks(projects: readonly Project[]) {
   return projectTaskRefs(readProjects({ projects }, false)).filter(({ project, task }) =>
     ['active', 'todo'].includes(project.status) && ['doing', 'todo'].includes(task.status))
-}
-
-export function suggestTaskBatch(projects: readonly Project[], today: string, overdue: boolean): TaskBatch {
-  const tomorrow = dateFromDayNumber(dateToDayNumber(today)! + 1)
-  const tasks = activeTasks(projects).filter(({ task }) => task.dueDate && (!overdue || task.dueDate < today))
-    .sort((a, b) => a.task.dueDate.localeCompare(b.task.dueDate)).slice(0, 8)
-  return { type: 'task.batch', actions: tasks.map(({ project, stage, task }) => ({
-    type: 'task.update', target: { projectId: project.id, stageId: stage.id, taskId: task.id },
-    changes: { dueDate: task.dueDate <= today ? tomorrow : dateFromDayNumber(dateToDayNumber(task.dueDate)! + 1) },
-  })) }
 }
 
 const priorities = { high: '高', medium: '中', low: '低' }
@@ -48,7 +37,7 @@ export function TaskBatchPreview({ projects, batch, status, error, onConfirm, on
         {selected.length === rows.length ? '全不选' : '全选'}
       </button>
     </div>
-    <p className="ai-op-note">按截止日从早到晚选取，最多 8 项。到期和逾期任务建议改到明天，其余顺延一天。可逐项修改或取消勾选。</p>
+    <p className="ai-op-note">按原截止日选取前 8 项有日期的待办或进行中任务。逾期从今天起算，可逐项修改或取消勾选。</p>
     {rows.map(({ action, checked, ref }, index) => {
       const update = (changes: AiActionProposal['changes'], include = checked) => setRows(current =>
         current.map((row, i) => i !== index ? row : { ...row, checked: include, action: { ...action, changes: { ...action.changes, ...changes } } }))

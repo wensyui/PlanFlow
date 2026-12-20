@@ -5,7 +5,7 @@ import { taskSlots } from '../../plan'
 import { formatHours } from '../../actualHours'
 import { buildSchedulePlan } from '../../schedulePlan'
 import { projectTaskRefs, readProjects } from '../commands/selectors'
-import type { AiActionProposal, AiScheduleBlock } from '../actions/protocol'
+import type { AiActionProposal, AiScheduleBlock, TaskBatch } from '../actions/protocol'
 
 export type ActionGoal = 'risk' | 'overdue' | 'relief' | 'tomorrow' | 'extend'
 export interface NextStep {
@@ -128,4 +128,34 @@ export function stageContext(projects: Project[], step: NextStep): AiChatContext
       tasks: tasks.slice(0,40).map(t => ({ title: t.title.slice(0,90), status: t.status, dueDate: t.dueDate })),
     } }],
   }
+}
+
+export function suggestTaskBatch(projects: readonly Project[], today: string, question: string): TaskBatch | string | undefined {
+  const text = question.trim().replace(/^(?:请帮我|请|帮我)/, '').replace(/[。！!]+$/, '')
+  const legacy = /^批量(?:调整任务|延期逾期任务|调整逾期任务|延期逾期任务到明天)$/.test(text)
+  const match = text.match(/^(?:把|将)?(?:项目)?(?:「([^」]+)」|“([^”]+)”|([^「」“”]+?))的(?:所有|全部)?(逾期)?任务(?:批量)?(?:顺延|延期|推迟)\s*(\d+)\s*(工作日|天)(?:[，, ]*跳过周末)?$/)
+  if (!legacy && !match) return
+  const days = match ? Number(match[5]) : 1
+  if (days < 1 || days > 365) return '请指定 1 到 365 天的顺延时间。'
+  const weekdays = match?.[6] === '工作日' || text.endsWith('跳过周末')
+  const overdue = match ? !!match[4] : text.includes('逾期')
+  let scope = readProjects({ projects }, false).filter(p => ['active', 'todo'].includes(p.status))
+  if (match) {
+    const title = (match[1] || match[2] || match[3]).trim()
+    scope = scope.filter(p => p.title === title)
+    if (scope.length !== 1) return scope.length ? '有多个同名项目，请先区分项目名称。' : '未找到对应的进行中或待开始项目，请核对完整项目名。'
+  }
+  const tasks = projectTaskRefs(scope).filter(({ task }) => ['doing','todo'].includes(task.status) &&
+    dateToDayNumber(task.dueDate) !== null && (!overdue || task.dueDate < today))
+    .sort((a,b) => a.task.dueDate.localeCompare(b.task.dueDate)).slice(0, 8)
+  return { type: 'task.batch', actions: tasks.map(({ project, stage, task }) => {
+    let day = dateToDayNumber(task.dueDate < today ? today : task.dueDate)!
+    for (let left = days; left > 0;) {
+      day++
+      const weekday = new Date(day * 86400000).getUTCDay()
+      if (!weekdays || (weekday !== 0 && weekday !== 6)) left--
+    }
+    return { type: 'task.update', target: { projectId: project.id, stageId: stage.id, taskId: task.id },
+      changes: { dueDate: dateFromDayNumber(day) } }
+  }) }
 }

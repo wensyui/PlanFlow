@@ -1,7 +1,8 @@
 import { turnUsage, type AiChatStreamUsage } from '../../../lib/ai/chat/protocol'
 import { actionGoal, nextAction, stageContext, type NextStep } from '../../../lib/ai/agent/nextAction'
 import { rankRisk, riskRows } from '../../../lib/ai/agent/risk'
-import { TaskBatchPreview, suggestTaskBatch } from './taskBatchPreview'
+import { suggestTaskBatch } from '../../../lib/ai/agent/nextAction'
+import { TaskBatchPreview } from './taskBatchPreview'
 import { buildTaskBatch } from '../../../lib/ai/actions/candidate'
 import { parseTaskBatch, type TaskBatch, type AiActionProposal } from '../../../lib/ai/actions/protocol'
 import { checkinReminderEdit } from '../../../lib/ai/intent'
@@ -817,9 +818,8 @@ export function AiAssistantPage({
     }
     setReferences([])
     const lastReply = messages[messages.length - 1]
-    const batchRequest = canSuggest && !flow.reader && !draft && !selectedStep &&
-      /^(?:请|帮我)?批量(?:调整任务|延期逾期任务|调整逾期任务|延期逾期任务到明天)[。！!]*$/.test(question)
-    const batch = batchRequest ? suggestTaskBatch(projects, today, question.includes('逾期')) : undefined
+    const batch = canSuggest && !flow.reader && !draft && !selectedStep ? suggestTaskBatch(projects, today, question) : undefined
+    if (typeof batch === 'string') { setSendError(batch); return }
     if (batch && !batch.actions.length) { setSendError('没有符合条件的未完成任务。'); return }
     let suggestedAction: AiActionProposal | TaskBatch | undefined = batch
     const priorAnalysis = lastReply?.role === 'assistant' && !lastReply.operation && lastReply.status === 'complete' ? lastReply.content : ''

@@ -87,7 +87,7 @@ try {
     console.log('PASS flow lifecycle, stale requests, references and structured constraints')
   }
   {
-    const { nextAction, actionGoal } = require(path.join(outDir, 'src/lib/ai/agent/nextAction.js'))
+    const { nextAction, actionGoal, suggestTaskBatch } = require(path.join(outDir, 'src/lib/ai/agent/nextAction.js'))
     const today = '2026-12-31'
     const task = { id: 'task', title: '准备材料', startDate: today, dueDate: '2026-12-28', estimatedHours: 3, actualHours: 1, status: 'todo', priority: 'medium' }
     const project = { id: 'p', title: '求职', status: 'active', stages: [{ id: 's', title: '材料', tasks: [task] }] }
@@ -100,6 +100,12 @@ try {
     assert.equal(actionGoal('最近太忙了，帮我减负', ''), 'relief')
     assert.equal(actionGoal('帮我继续完善这个项目', '求职'), 'extend')
     assert.equal(actionGoal('如何处理逾期任务？', ''), undefined)
+    const request = '把「求职」的任务顺延 3 天，跳过周末'
+    const scoped = suggestTaskBatch([project, { ...projects[1], title: '其他' }], today, request)
+    assert.equal(scoped.actions.length, 1)
+    assert.equal(scoped.actions[0].changes.dueDate, '2027-01-05')
+    assert.equal(typeof suggestTaskBatch(projects, today, request), 'string')
+    assert.equal(suggestTaskBatch([project], today, '批量调整任务').actions[0].changes.dueDate, '2027-01-01')
     const due = nextAction(projects, today, {goal:'overdue', projectId:'p'}).choices[0].step
     const date = nextAction(projects, today, due).choices[0].step
     assert.equal(nextAction(projects, today, date).action.changes.dueDate, '2027-01-01')

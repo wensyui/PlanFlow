@@ -3488,8 +3488,8 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 .theme-setting [role=group] { display:flex; gap:4px; background:var(--soft); border-radius:12px; padding:4px; }
 .theme-setting button { flex:auto; padding:9px 14px; background:transparent; border:0; border-radius:9px; color:var(--ink); font-size:13px; }
 .theme-setting button[aria-pressed=true] { background:var(--panel); color:var(--night-link,#5058c6); font-weight:600; box-shadow:0 2px 6px #11152c18; }
-.ai-assistant-page .ai-assistant-message.assistant:has(.ai-batch) { align-self:stretch; width:100%; max-width:100%; }
-.ai-assistant-message .ai-op-preview.ai-batch { width:100%; max-width:none; min-width:0; gap:6px; }
+.ai-assistant-page .ai-assistant-message.assistant:has(.ai-batch) { width:min(620px,100%); }
+.ai-assistant-message .ai-op-preview.ai-batch { min-width:0; gap:6px; }
 .ai-batch .ai-batch-row { margin:1px 0; grid-template-columns:minmax(0,1fr) minmax(165px,24%) minmax(124px,18%); }
 @container (max-width: 560px) {
   .ai-batch .ai-batch-row { grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); }
