@@ -10,6 +10,7 @@ import type { AiActionProposal, AiScheduleBlock, TaskBatch } from '../actions/pr
 export type ActionGoal = 'risk' | 'overdue' | 'relief' | 'tomorrow' | 'extend' | 'expand'
 export interface NextStep {
   goal: ActionGoal
+  schedule?: boolean
   projectId?: string
   taskId?: string
   stageId?: string
@@ -25,7 +26,7 @@ export function actionGoal(text: string, previous: string): ActionGoal | undefin
   if (/^(?:那|请|帮我|给我|再|先)*(?:给明天安排任务|安排一下明天的任务|安排明天的?任务|安排明天|规划明天的?任务|明天怎么排)$/.test(input)) return 'tomorrow'
   if (/^(?:最近太忙了?|我太忙了?)?(?:那|请|帮我|给我|先)*(?:减负|减轻负担|减少工作量)(?:一下)?$/.test(input)) return 'relief'
   if (/^(?:那|请|帮我|给我|先|继续)*(?:优化|调整|处理)(?:一下)?(?:风险最高|最危险)的?项目$/.test(input)) return 'risk'
-  if (/^(?:请|帮我)?(?:规划阶段任务|批量补充阶段任务|规划这个阶段的任务)$/.test(input)) return 'expand'
+  if (/^(?:请|帮我)?(?:规划阶段任务|批量补充阶段任务|规划这个阶段的任务)(?:(?:并|同时)?(?:自动)?(?:排程|安排时间)(?:并设置提醒)?)?$/.test(input)) return 'expand'
   if (!previous) return
   if (/^(?:那|你|请|帮我|给我|先|继续)*(?:完善|补充)(?:一下)?(?:这个|该)项目(?:的任务)?$/.test(input)) return 'extend'
   if (/^(?:那|你|请|帮我|给我|先|就|按你的建议)*(调整|处理|安排)(一下|下)?(这个项目|这些任务|吧)?$/.test(input)) {
@@ -57,7 +58,7 @@ export function nextAction(projects: Project[], today: string, step: NextStep): 
   if ((goal === 'extend' || goal === 'expand') && project) {
     const stage = project.stages.find(s => s.id === step.stageId)
     if (!stage) return ask('选择需要补充任务的阶段', project.stages.map(s => choice(s.title, { stageId: s.id })))
-    if (goal === 'expand') return { question: '分析项目' + scope + '的「' + stage.title + '」阶段缺口，结合已有任务及期限补充一组任务，估算工时、优先级和截止日期。' }
+    if (goal === 'expand') return { question: (step.schedule ? '自动排程并设置到期提醒。' : '') + '分析项目' + scope + '的「' + stage.title + '」阶段缺口，结合已有任务及期限补充一组任务，估算工时、优先级和截止日期。' }
     return { question: '请为项目' + scope + '的「' + stage.title + '」阶段补充一项任务，建议截止日期和优先级。' }
   }
   if (goal === 'tomorrow') {

@@ -3,6 +3,7 @@ import { actionGoal, nextAction, stageContext, type NextStep } from '../../../li
 import { rankRisk, riskRows } from '../../../lib/ai/agent/risk'
 import { reviseTaskBatch, suggestTaskBatch } from '../../../lib/ai/agent/nextAction'
 import { TaskBatchPreview } from './taskBatchPreview'
+import type { StageOptions } from '../../../lib/ai/actions/stageSchedule'
 import { StagePlanPreview } from './stagePlanPreview'
 import { parseStagePlan, type StagePlan } from '../../../lib/ai/actions/protocol'
 import { buildStagePlan, buildTaskBatch } from '../../../lib/ai/actions/candidate'
@@ -289,7 +290,7 @@ function AssistantOperation({
     return <div className="ai-op-empty" role="status"><AlertTriangle size={14}/> 当前环境未启用写操作候选。</div>
   }
 
-  function confirm(fields?: AiActionEditFields, checkin?: 'daily' | 'weekdays', actions?: AiActionProposal[], tasks?: StagePlan['tasks']) {
+  function confirm(fields?: AiActionEditFields, checkin?: 'daily' | 'weekdays', actions?: AiActionProposal[], tasks?: StagePlan['tasks'], options?: StageOptions) {
     if (status === 'applying' || status === 'applied') return
     setStatus('applying')
     setError('')
@@ -297,7 +298,7 @@ function AssistantOperation({
     if (built.kind === 'action') {
       let candidate = built.candidate
       if (candidate.kind === 'batch' && actions) candidate = { ...candidate, candidate: { ...candidate.candidate, actions } }
-      if (candidate.kind === 'expansion' && tasks) candidate = { ...candidate, candidate: { ...candidate.candidate, tasks } }
+      if (candidate.kind === 'expansion' && tasks) candidate = { ...candidate, candidate: { ...candidate.candidate, tasks, options } }
       if (fields && candidate.kind !== 'expansion' && candidate.kind !== 'batch' && candidate.kind !== 'schedule' && !candidate.candidate.type.endsWith('.delete')) {
         const edited = editAiActionCandidate(candidate, fields, projects, {
           permissions: new Set<AiWritePermission>(['plan:write']),
@@ -336,7 +337,8 @@ function AssistantOperation({
 
   if (built.kind === 'action' && built.candidate.kind === 'expansion') {
     return <StagePlanPreview plan={built.candidate.candidate} projects={projects} today={today} status={status} error={error}
-      onConfirm={tasks => confirm(undefined, undefined, undefined, tasks)}
+      autoSchedule={message.retryStep?.schedule === true}
+      onConfirm={(tasks, options) => confirm(undefined, undefined, undefined, tasks, options)}
       onCancel={() => { setStatus('cancelled'); onPersistState(message, 'cancelled') }}/>
   }
   if (built.kind === 'action' && built.candidate.kind === 'batch') {
@@ -856,7 +858,7 @@ export function AiAssistantPage({
       const specific = goal === 'risk' && !/最危险|风险最高/.test(question)
       const focus = specific && mentioned.length === 1 ? mentioned
         : top ? active.filter(p => p.title === top.sourceTitle) : (goal === 'extend' || goal === 'expand') ? mentioned : []
-      step = { goal, projectId: focus.length === 1 ? focus[0].id : undefined }
+      step = { goal, ...(goal === 'expand' && /排程|安排时间/.test(question) ? {schedule:true} : {}), projectId: focus.length === 1 ? focus[0].id : undefined }
       const previousQuestion = messages[messages.length - 2]?.content ?? ''
       const window = previousQuestion.match(/明天.*?(\d{1,2}:\d\d)\s*(?:到|至|-|–|~)\s*(\d{1,2}:\d\d)/)
       if (goal === 'tomorrow' && priorAnalysis && window) step.window = window[1].padStart(5,'0') + '-' + window[2].padStart(5,'0')
@@ -1287,6 +1289,7 @@ export function AiAssistantPage({
                   <button type="button" onClick={() => void sendQuestion('帮我减负')}>找可延期任务</button>
                   <button type="button" onClick={() => void sendQuestion('继续完善这个项目')}>补充项目任务</button>
                   <button type="button" onClick={() => void sendQuestion('规划阶段任务')}>规划阶段任务</button>
+                  <button type="button" onClick={() => void sendQuestion('规划阶段任务并排程')}>规划并排程</button>
                 </div>}
               {flow.reader && index === messages.length - 1 && message.agent?.waiting &&
                 <div className="agent-choices">

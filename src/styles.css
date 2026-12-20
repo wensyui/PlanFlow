@@ -3507,3 +3507,12 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 .ai-stage-proposal > :is(label,small,input,.select-control) { grid-column:1/-1; overflow-wrap:anywhere; }
 .ai-stage-proposal input:is([type=text],[type=number]) { width:100%; min-width:0; padding:8px; height:40px; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:9px; font-size:13px; }
 @container (max-width:305px) { .ai-batch .ai-stage-proposal { grid-template-columns:minmax(0,1fr); } }
+
+.stage-options { display:flex; flex-wrap:wrap; gap:12px; min-width:0; margin:6px 0; padding:12px; border:1px solid var(--line); border-radius:12px; background:var(--soft); color:var(--ink); font-size:12px; }
+.stage-options label,.stage-options div,.stage-slots { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.stage-options input { margin:0; accent-color:var(--accent); }
+.stage-options input[type=time] { min-width:0; padding:6px; border-radius:7px; background:var(--panel); color:var(--ink); border:1px solid var(--line); }
+.stage-options small { font-size:11px; line-height:1.6; color:var(--night-hint,#656b80); }
+.stage-slots { grid-column:1/-1; font-size:12px; }
+.stage-slots span { background:var(--night-green,#dcf5ed); color:var(--night-success,#19634f); padding:4px 7px; border-radius:6px; }
+.stage-slots strong { color:var(--night-danger,#aa3838); }

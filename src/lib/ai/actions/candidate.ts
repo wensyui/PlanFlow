@@ -26,7 +26,8 @@ import {
   validateProjectFields,
   type ProjectFields,
 } from '../projectWrites'
-import { emptyTask } from '../../plan'
+import { stageSchedule, type StageOptions } from './stageSchedule'
+import { emptyTask, withTaskSlots } from '../../plan'
 import { createTaskInDocument } from '../../taskWrites'
 import { parseStagePlan, type StagePlan, parseTaskBatch, type TaskBatch } from './protocol'
 import type { AiActionProposal, AiActionType, AiPlanFields, AiScheduleWindow } from './protocol'
@@ -95,7 +96,7 @@ export interface ProjectActionCandidate {
 
 export type AiActionCandidate = SingleActionCandidate | {
   kind: 'expansion'
-  candidate: StagePlan & { operationId: string; expectedDocumentFingerprint: string; createdAt: string; expiresAt: string }
+  candidate: StagePlan & { options?: StageOptions; operationId: string; expectedDocumentFingerprint: string; createdAt: string; expiresAt: string }
 } | {
   kind: 'batch'
   candidate: TaskBatch & { operationId: string; expectedDocumentFingerprint: string; createdAt: string; expiresAt: string }
@@ -618,15 +619,21 @@ export function executeAiActionCandidate(
     const { type, projectId, stageId, tasks, operationId } = candidate.candidate
     const issue = stagePlanIssue(projects, { type, projectId, stageId, tasks }, today)
     if (issue) return fail(issue)
+    const settings = candidate.candidate.options
+    const schedule = settings && stageSchedule(projects, { type, projectId, stageId, tasks }, today, settings)
+    if (schedule?.error) return fail(schedule.error)
     const ids = collectProjectIds(projects)
     let next = [...projects]
-    for (const row of tasks) {
+    for (const [index, row] of tasks.entries()) {
       const task = emptyTask()
       const id = options.idFactory?.() ?? task.id
       if (!id || ids.has(id)) return fail('任务 ID 冲突')
       ids.add(id)
-      next = createTaskInDocument(next, projectId, stageId, { ...task, id, title: row.title.trim(),
-        startDate: '', dueDate: row.dueDate, estimatedHours: row.estimatedHours, priority: row.priority, description: row.reason })
+      const created = { ...task, id, title: row.title.trim(),
+        ...(settings ? { reminderEnabled: settings.reminders } : {}),
+        startDate: '', dueDate: row.dueDate, estimatedHours: row.estimatedHours, priority: row.priority, description: row.reason }
+      next = createTaskInDocument(next, projectId, stageId, settings?.schedule && schedule
+        ? withTaskSlots(created, schedule.slots[index]) : created)
     }
     return { ok: true, value: { projects: next, resultId: operationId } }
   }

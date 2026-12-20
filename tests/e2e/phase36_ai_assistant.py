@@ -736,17 +736,25 @@ def run_desktop(browser, url, state):
         card.get_by_role("button", name="取消").click()
         state["operation"] = None
         print("PASS focused supplement context and retry after invalid output")
-        row = {"title":"发布检查","estimatedHours":2.5,"reason":"验证交付物","dueDate":state["tomorrow"],"priority":"high"}
+        row = {"title":"发布检查","estimatedHours":2.5,"reason":"验证交付物","dueDate":(date.fromisoformat(state["tomorrow"])+timedelta(days=7)).isoformat(),"priority":"high"}
         state["operation"] = {"type":"stage.plan", **original["taskDestination"], "tasks":[row,dict(row,title="上线回访")]}
-        submit_goal("规划阶段任务")
+        submit_goal("规划阶段任务并排程")
         page.locator(".agent-clarify").get_by_text("测试项目", exact=True).click(timeout=6000)
         page.locator(".agent-clarify").get_by_text("阶段一", exact=True).click(timeout=6000)
         preview = page.locator(".ai-stage-proposal").first
         preview.wait_for(timeout=8000)
         assert state["chat_requests"][-1]["taskDestination"]["expand"]
+        assert page.get_by_label("自动排程", exact=True).is_checked()
+        page.locator(".stage-options input").nth(1).uncheck()
+        page.get_by_label("每日结束").fill("09:15")
+        assert page.get_by_role("button", name="确认新增 2 项").is_disabled()
+        page.get_by_label("每日结束").fill("18:00")
         preview.get_by_label("预计工时").fill("3.5")
+        assert preview.locator(".stage-slots span").count() > 0
         page.get_by_role("button", name="确认新增 2 项").click(timeout=5000)
         assert wait_cloud(has_task("发布检查")) and wait_cloud(has_task("上线回访"))
+        assert wait_cloud(lambda projects: any(t["title"] == "发布检查" and t.get("plannedStart") and t.get("reminderEnabled") is False
+            for p in projects for s in p.get("stages", []) for t in s["tasks"]))
         state["operation"] = None
 
         assert not errors, errors

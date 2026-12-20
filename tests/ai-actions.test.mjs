@@ -154,6 +154,28 @@ try {
     assert.equal(parseAiActionProposal({ type: 'task.update', target: {}, changes: { dueDate: '12/15' } }, { today: TODAY }).ok, false)
   })
 
+  test('stage scheduling splits around busy slots, skips weekends and rejects insufficient time atomically', () => {
+    const projects = [project()]
+    const existing = projects[0].stages[0].tasks[0]
+    Object.assign(existing,{plannedStart:'2026-12-10T09:15',plannedEnd:'2026-12-10T09:45'})
+    const row = { title:'检查', reason:'检查结果', priority:'high', estimatedHours:1.75, dueDate:'2026-12-14' }
+    const candidate = buildStagePlan({type:'stage.plan',projectId:'p1',stageId:'s1',tasks:[row]},projects,'combined',NOW)
+    const settings = {schedule:true,weekdays:true,reminders:false,start:'09:00',end:'09:30'}
+    candidate.candidate.options = settings
+    const writes = []
+    const session = new AiActionSession()
+    const opts = options({apply: next => {writes.push(next)}})
+    assert.equal(session.confirm(candidate,projects,opts).ok,false)
+    assert.equal(writes.length,0)
+    settings.end = '10:00'
+    assert.equal(session.confirm(candidate,projects,opts).ok,true)
+    const task = writes[0][0].stages[0].tasks[1]
+    assert.equal(task.reminderEnabled,false)
+    assert.deepEqual(task.plannedSlots.map(s=>s.start),['2026-12-10T09:00','2026-12-10T09:45','2026-12-11T09:00','2026-12-14T09:00'])
+    assert.equal(task.plannedSlots.at(-1).end,'2026-12-14T09:15')
+    assert.equal(projects[0].stages[0].tasks.length,1)
+  })
+
   test('stage expansion checks dates, duplicates and stale data before a single commit', () => {
     const projects = [project()]
     const row = { title:'验收', reason:'测试验收结果', priority:'high', estimatedHours:2.5, dueDate:TODAY }
