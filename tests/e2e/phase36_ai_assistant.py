@@ -736,6 +736,18 @@ def run_desktop(browser, url, state):
         card.get_by_role("button", name="取消").click()
         state["operation"] = None
         print("PASS focused supplement context and retry after invalid output")
+        row = {"title":"发布检查","estimatedHours":2.5,"reason":"验证交付物","dueDate":state["tomorrow"],"priority":"high"}
+        state["operation"] = {"type":"stage.plan", **original["taskDestination"], "tasks":[row,dict(row,title="上线回访")]}
+        submit_goal("规划阶段任务")
+        page.locator(".agent-clarify").get_by_text("测试项目", exact=True).click(timeout=6000)
+        page.locator(".agent-clarify").get_by_text("阶段一", exact=True).click(timeout=6000)
+        preview = page.locator(".ai-stage-proposal").first
+        preview.wait_for(timeout=8000)
+        assert state["chat_requests"][-1]["taskDestination"]["expand"]
+        preview.get_by_label("预计工时").fill("3.5")
+        page.get_by_role("button", name="确认新增 2 项").click(timeout=5000)
+        assert wait_cloud(has_task("发布检查")) and wait_cloud(has_task("上线回访"))
+        state["operation"] = None
 
         assert not errors, errors
         relevant_console = [item for item in console_errors if "realtime/v1/websocket" not in item and "[PlanFlow sync]" not in item]
@@ -908,6 +920,7 @@ def main():
         fixture = valid_project("lab-p1", "测试项目", TASK_TITLE)
         from datetime import date, timedelta
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        fixture["endDate"] = fixture["stages"][0]["endDate"] = (date.fromisoformat(tomorrow) + timedelta(days=30)).isoformat()
         fixture["stages"][0]["tasks"][0]["dueDate"] = tomorrow
         STATE["data"]["ai-user"] = [fixture]
         proc = start_vite(port, {

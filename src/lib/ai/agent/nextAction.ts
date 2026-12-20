@@ -7,7 +7,7 @@ import { buildSchedulePlan } from '../../schedulePlan'
 import { projectTaskRefs, readProjects } from '../commands/selectors'
 import type { AiActionProposal, AiScheduleBlock, TaskBatch } from '../actions/protocol'
 
-export type ActionGoal = 'risk' | 'overdue' | 'relief' | 'tomorrow' | 'extend'
+export type ActionGoal = 'risk' | 'overdue' | 'relief' | 'tomorrow' | 'extend' | 'expand'
 export interface NextStep {
   goal: ActionGoal
   projectId?: string
@@ -25,6 +25,7 @@ export function actionGoal(text: string, previous: string): ActionGoal | undefin
   if (/^(?:那|请|帮我|给我|再|先)*(?:给明天安排任务|安排一下明天的任务|安排明天的?任务|安排明天|规划明天的?任务|明天怎么排)$/.test(input)) return 'tomorrow'
   if (/^(?:最近太忙了?|我太忙了?)?(?:那|请|帮我|给我|先)*(?:减负|减轻负担|减少工作量)(?:一下)?$/.test(input)) return 'relief'
   if (/^(?:那|请|帮我|给我|先|继续)*(?:优化|调整|处理)(?:一下)?(?:风险最高|最危险)的?项目$/.test(input)) return 'risk'
+  if (/^(?:请|帮我)?(?:规划阶段任务|批量补充阶段任务|规划这个阶段的任务)$/.test(input)) return 'expand'
   if (!previous) return
   if (/^(?:那|你|请|帮我|给我|先|继续)*(?:完善|补充)(?:一下)?(?:这个|该)项目(?:的任务)?$/.test(input)) return 'extend'
   if (/^(?:那|你|请|帮我|给我|先|就|按你的建议)*(调整|处理|安排)(一下|下)?(这个项目|这些任务|吧)?$/.test(input)) {
@@ -45,7 +46,7 @@ export function nextAction(projects: Project[], today: string, step: NextStep): 
   const active = readProjects({ projects }, false).filter(p => p.status === 'active' || p.status === 'todo')
   const project = active.find(p => p.id === projectId)
   if (projectId && !project) return ask('项目状态已改变，请重新分析。')
-  if (!project && (goal === 'risk' || goal === 'extend')) {
+  if (!project && (goal === 'risk' || goal === 'extend' || goal === 'expand')) {
     return ask('选择要调整的项目', active.map(p => choice(p.title, { projectId: p.id })))
   }
   const all = projectTaskRefs(active)
@@ -53,9 +54,10 @@ export function nextAction(projects: Project[], today: string, step: NextStep): 
     .sort((a,b) => (a.task.dueDate || '9999').localeCompare(b.task.dueDate || '9999') || order[a.task.priority] - order[b.task.priority])
   const tomorrow = dateFromDayNumber(dateToDayNumber(today)! + 1)
   const scope = project ? '「' + project.title + '」' : ''
-  if (goal === 'extend' && project) {
+  if ((goal === 'extend' || goal === 'expand') && project) {
     const stage = project.stages.find(s => s.id === step.stageId)
     if (!stage) return ask('选择需要补充任务的阶段', project.stages.map(s => choice(s.title, { stageId: s.id })))
+    if (goal === 'expand') return { question: '分析项目' + scope + '的「' + stage.title + '」阶段缺口，结合已有任务及期限补充一组任务，估算工时、优先级和截止日期。' }
     return { question: '请为项目' + scope + '的「' + stage.title + '」阶段补充一项任务，建议截止日期和优先级。' }
   }
   if (goal === 'tomorrow') {
@@ -125,6 +127,11 @@ export function stageContext(projects: Project[], step: NextStep): AiChatContext
     commands: [{ source: 'query_action_targets', data: {
       project: project.title.slice(0,100), projectEnd: project.endDate,
       stage: stage.title.slice(0,100), stageEnd: stage.endDate,
+      ...(step.goal === 'expand' ? {
+        stageStart: stage.startDate, projectStart: project.startDate,
+        remainingHours: tasks.reduce((sum,t) => sum + (t.status === 'done' ? 0 : Math.max(0, (t.estimatedHours || 0) - (t.actualHours || 0))), 0),
+        otherTasks: project.stages.filter(s => s.id !== stage.id).flatMap(s => s.tasks.map(t => t.title.slice(0,60))).slice(0,40),
+      } : {}),
       tasks: tasks.slice(0,40).map(t => ({ title: t.title.slice(0,90), status: t.status, dueDate: t.dueDate })),
     } }],
   }

@@ -516,3 +516,27 @@ export function parseTaskBatch(value: unknown): TaskBatch | null {
   }
   return { type: 'task.batch', actions }
 }
+
+export interface StagePlan {
+  type: 'stage.plan'
+  projectId: string
+  stageId: string
+  tasks: { title: string; dueDate: string; priority: Priority; estimatedHours: number; reason: string }[]
+}
+
+export function parseStagePlan(input: unknown): StagePlan | null {
+  if (!isPlainObject(input) || input.type !== 'stage.plan' || Object.keys(input).length !== 4 ||
+      typeof input.projectId !== 'string' || !input.projectId || typeof input.stageId !== 'string' || !input.stageId ||
+      !Array.isArray(input.tasks) || !input.tasks.length || input.tasks.length > 5) return null
+  const tasks: StagePlan['tasks'] = []
+  for (const row of input.tasks) {
+    if (!isPlainObject(row) || Object.keys(row).length !== 5 ||
+        typeof row.title !== 'string' || !row.title.trim() || row.title.length > 100 ||
+        typeof row.reason !== 'string' || !row.reason.trim() || row.reason.length > 200 ||
+        typeof row.dueDate !== 'string' || !isDateString(row.dueDate) ||
+        typeof row.estimatedHours !== 'number' || !Number.isFinite(row.estimatedHours) || row.estimatedHours <= 0 || row.estimatedHours > 1000 ||
+        (row.priority !== 'low' && row.priority !== 'medium' && row.priority !== 'high')) return null
+    tasks.push({ title: row.title.trim(), dueDate: row.dueDate, priority: row.priority, estimatedHours: row.estimatedHours, reason: row.reason.trim() })
+  }
+  return { type: 'stage.plan', projectId: input.projectId, stageId: input.stageId, tasks }
+}

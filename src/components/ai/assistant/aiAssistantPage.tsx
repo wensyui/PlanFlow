@@ -3,7 +3,9 @@ import { actionGoal, nextAction, stageContext, type NextStep } from '../../../li
 import { rankRisk, riskRows } from '../../../lib/ai/agent/risk'
 import { reviseTaskBatch, suggestTaskBatch } from '../../../lib/ai/agent/nextAction'
 import { TaskBatchPreview } from './taskBatchPreview'
-import { buildTaskBatch } from '../../../lib/ai/actions/candidate'
+import { StagePlanPreview } from './stagePlanPreview'
+import { parseStagePlan, type StagePlan } from '../../../lib/ai/actions/protocol'
+import { buildStagePlan, buildTaskBatch } from '../../../lib/ai/actions/candidate'
 import { parseTaskBatch, type TaskBatch, type AiActionProposal } from '../../../lib/ai/actions/protocol'
 import { checkinReminderEdit } from '../../../lib/ai/intent'
 import { getPlanMeta } from '../../../lib/meta'
@@ -162,6 +164,10 @@ function buildOperation(
   }
   const permissions = new Set<AiWritePermission>(['plan:write'])
   const operationId = typeof stored.proposalId === 'string' ? stored.proposalId : undefined
+  const expansion = parseStagePlan(stored.operation)
+  if (expansion && operationId && Number.isFinite(Date.parse(message.createdAt))) {
+    return { kind: 'action', candidate: buildStagePlan(expansion, projects, operationId, message.createdAt) }
+  }
   const batch = parseTaskBatch(stored.operation)
   if (batch && operationId && Number.isFinite(Date.parse(message.createdAt))) {
     return { kind: 'action', candidate: buildTaskBatch(batch, projects, operationId, message.createdAt) }
@@ -283,7 +289,7 @@ function AssistantOperation({
     return <div className="ai-op-empty" role="status"><AlertTriangle size={14}/> 当前环境未启用写操作候选。</div>
   }
 
-  function confirm(fields?: AiActionEditFields, checkin?: 'daily' | 'weekdays', actions?: AiActionProposal[]) {
+  function confirm(fields?: AiActionEditFields, checkin?: 'daily' | 'weekdays', actions?: AiActionProposal[], tasks?: StagePlan['tasks']) {
     if (status === 'applying' || status === 'applied') return
     setStatus('applying')
     setError('')
@@ -291,7 +297,8 @@ function AssistantOperation({
     if (built.kind === 'action') {
       let candidate = built.candidate
       if (candidate.kind === 'batch' && actions) candidate = { ...candidate, candidate: { ...candidate.candidate, actions } }
-      if (fields && candidate.kind !== 'batch' && candidate.kind !== 'schedule' && !candidate.candidate.type.endsWith('.delete')) {
+      if (candidate.kind === 'expansion' && tasks) candidate = { ...candidate, candidate: { ...candidate.candidate, tasks } }
+      if (fields && candidate.kind !== 'expansion' && candidate.kind !== 'batch' && candidate.kind !== 'schedule' && !candidate.candidate.type.endsWith('.delete')) {
         const edited = editAiActionCandidate(candidate, fields, projects, {
           permissions: new Set<AiWritePermission>(['plan:write']),
           activeProjectId,
@@ -327,6 +334,11 @@ function AssistantOperation({
     }
   }
 
+  if (built.kind === 'action' && built.candidate.kind === 'expansion') {
+    return <StagePlanPreview plan={built.candidate.candidate} projects={projects} today={today} status={status} error={error}
+      onConfirm={tasks => confirm(undefined, undefined, undefined, tasks)}
+      onCancel={() => { setStatus('cancelled'); onPersistState(message, 'cancelled') }}/>
+  }
   if (built.kind === 'action' && built.candidate.kind === 'batch') {
     return <TaskBatchPreview drafts={drafts} messageId={message.id} sending={sending} projects={projects} batch={built.candidate.candidate} status={status} error={error}
       onConfirm={actions => confirm(undefined, undefined, actions)}
@@ -354,7 +366,7 @@ function AssistantOperation({
       onReset={() => setDismissed(true)}
     />
   }
-  if (built.kind === 'action' && built.candidate.kind !== 'batch' && built.candidate.kind !== 'schedule' && built.candidate.kind !== 'plan') {
+  if (built.kind === 'action' && built.candidate.kind !== 'expansion' && built.candidate.kind !== 'batch' && built.candidate.kind !== 'schedule' && built.candidate.kind !== 'plan') {
     return <AiActionPreview
       candidate={built.candidate}
       status={status}
@@ -843,7 +855,7 @@ export function AiAssistantPage({
       const top = goal === 'risk' ? rankRisk(riskRows(createCommandContext(projects, { today, permissions: ['plan:read'] })), today)?.[0] : undefined
       const specific = goal === 'risk' && !/最危险|风险最高/.test(question)
       const focus = specific && mentioned.length === 1 ? mentioned
-        : top ? active.filter(p => p.title === top.sourceTitle) : goal === 'extend' ? mentioned : []
+        : top ? active.filter(p => p.title === top.sourceTitle) : (goal === 'extend' || goal === 'expand') ? mentioned : []
       step = { goal, projectId: focus.length === 1 ? focus[0].id : undefined }
       const previousQuestion = messages[messages.length - 2]?.content ?? ''
       const window = previousQuestion.match(/明天.*?(\d{1,2}:\d\d)\s*(?:到|至|-|–|~)\s*(\d{1,2}:\d\d)/)
@@ -1069,11 +1081,11 @@ export function AiAssistantPage({
         await applyingCheckins.current.get(checkin.operation.proposalId)
         controller.signal.throwIfAborted()
       }
-      const context = step?.goal === 'extend' ? stageContext(projects, step) : suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
+      const context = step?.goal === 'extend' || step?.goal === 'expand' ? stageContext(projects, step) : suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
       await streamAiChat(token, question, context, {
         planStep,
         suggestedAction,
-        taskDestination: step?.goal === 'extend' && step.projectId && step.stageId ? { projectId: step.projectId, stageId: step.stageId } : undefined,
+        taskDestination: (step?.goal === 'extend' || step?.goal === 'expand') && step.projectId && step.stageId ? { projectId: step.projectId, stageId: step.stageId, ...(step.goal === 'expand' ? { expand: true } : {}) } : undefined,
         reviseCheckin: checkin?.operation?.proposalId,
         appliedCheckinId: appliedId ?? undefined,
         providerConfigId: configId,
@@ -1274,6 +1286,7 @@ export function AiAssistantPage({
                   <button type="button" onClick={() => void sendQuestion('安排明天的任务')}>安排明天</button>
                   <button type="button" onClick={() => void sendQuestion('帮我减负')}>找可延期任务</button>
                   <button type="button" onClick={() => void sendQuestion('继续完善这个项目')}>补充项目任务</button>
+                  <button type="button" onClick={() => void sendQuestion('规划阶段任务')}>规划阶段任务</button>
                 </div>}
               {flow.reader && index === messages.length - 1 && message.agent?.waiting &&
                 <div className="agent-choices">

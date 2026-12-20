@@ -1048,6 +1048,15 @@ try {
   test('scoped supplements accept simple task fields and ignore unrelated history', async () => {
     const conversationStore = new MockConversationStore()
     conversationStore.messages.push(historyMessage({ id: 'before', seq: 1, role: 'user', content: '无关历史' }))
+    const row = {title:'验收',reason:'核对提醒',dueDate:'2026-12-20',estimatedHours:2.5,priority:'high'}
+    const tasks = [row, {...row,title:'发布'}]
+    for (const payload of [{tasks},{tasks,stageId:'elsewhere'}]) {
+      const model = new MockProvider([{type:'text',delta:JSON.stringify(payload)},{type:'finish',reason:'stop'}])
+      const output = await collect(userId,{question:'规划阶段任务',feature:'auto',taskDestination:{projectId:'p',stageId:'s',expand:true}},
+        makeDeps(new MockStore(await makeConfig()),model))
+      assert.deepEqual(output.find(e=>e.event==='operation')?.data.operation,
+        payload.stageId ? undefined : {type:'stage.plan',projectId:'p',stageId:'s',tasks})
+    }
     const provider = new MockProvider([{type:'text', delta: JSON.stringify({title:'验证提醒',dueDate:'2026-12-20',priority:'high',estimatedHours:2})}, {type:'finish',reason:'stop'}])
     const taskDestination = {projectId:'p',stageId:'s'}
     const events = await collect(userId, {question:'请为项目「app优化」的「Agent Flow」阶段补充一项任务',feature:'auto',clientMessageId:'compact',taskDestination},

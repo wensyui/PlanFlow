@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, Trash2 } from 'lucide-react'
 import type { AiActionCandidate, AiActionEditFields } from '../../../lib/ai/actions'
 
-type FlatActionCandidate = Exclude<AiActionCandidate, { kind: 'schedule' | 'plan' | 'batch' }>
+type FlatActionCandidate = Exclude<AiActionCandidate, { kind: 'schedule' | 'plan' | 'batch' | 'expansion' }>
 
 export type AiActionPreviewStatus = 'preview' | 'applying' | 'applied' | 'failed' | 'cancelled' | 'expired'
 

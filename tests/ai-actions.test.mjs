@@ -44,7 +44,7 @@ try {
 
   const require = createRequire(import.meta.url)
   const { parseAiActionProposal } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'protocol.js'))
-  const { buildTaskBatch, buildAiActionCandidate, editAiActionCandidate, executeAiActionCandidate } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'candidate.js'))
+  const { buildStagePlan, buildTaskBatch, buildAiActionCandidate, editAiActionCandidate, executeAiActionCandidate } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'candidate.js'))
   const { AiActionSession } = require(path.join(outDir, 'src', 'lib', 'ai', 'actions', 'session.js'))
   const { getPlanMeta, upsertPlanMeta, defaultPlanMeta } = require(path.join(outDir, 'src', 'lib', 'meta.js'))
   const { findScheduleConflict } = require(path.join(outDir, 'src', 'lib', 'schedulePlan.js'))
@@ -152,6 +152,26 @@ try {
     assert.equal(parseAiActionProposal({ type: 'task.delete', target: { taskTitle: 'x' }, changes: {} }, { today: TODAY }).ok, true)
     assert.equal(parseAiActionProposal({ type: 'unknown', changes: {} }, { today: TODAY }).ok, false)
     assert.equal(parseAiActionProposal({ type: 'task.update', target: {}, changes: { dueDate: '12/15' } }, { today: TODAY }).ok, false)
+  })
+
+  test('stage expansion checks dates, duplicates and stale data before a single commit', () => {
+    const projects = [project()]
+    const row = { title:'验收', reason:'测试验收结果', priority:'high', estimatedHours:2.5, dueDate:TODAY }
+    const proposal = patch => buildStagePlan({ type:'stage.plan', projectId:'p1', stageId:'s1',
+      tasks:[row, { ...row, title:'发布', ...patch }] }, projects, 'stage-op', NOW)
+    const writes = []
+    const session = new AiActionSession()
+    const opts = options({apply: next => { writes.push(next) }})
+    for (const patch of [{title:'验 收'}, {title:'新增手机电脑'}, {estimatedHours:0}, {dueDate:'2027-02-01'}]) {
+      assert.equal(session.confirm(proposal(patch), projects, opts).ok, false)
+    }
+    assert.equal(session.confirm(proposal({}), [], opts).ok, false)
+    assert.equal(writes.length, 0)
+    assert.equal(session.confirm(proposal({}), projects, opts).ok, true)
+    assert.equal(writes[0][0].stages[0].tasks.length, 3)
+    assert.equal(writes[0][0].stages[0].tasks[1].estimatedHours, 2.5)
+    assert.equal(projects[0].stages[0].tasks.length, 1)
+    assert.equal(session.confirm(proposal({}), projects, opts).ok, false)
   })
 
   test('batch validates all targets before one commit and refuses replay', () => {

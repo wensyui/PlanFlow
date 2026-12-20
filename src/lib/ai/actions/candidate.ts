@@ -26,7 +26,9 @@ import {
   validateProjectFields,
   type ProjectFields,
 } from '../projectWrites'
-import { parseTaskBatch, type TaskBatch } from './protocol'
+import { emptyTask } from '../../plan'
+import { createTaskInDocument } from '../../taskWrites'
+import { parseStagePlan, type StagePlan, parseTaskBatch, type TaskBatch } from './protocol'
 import type { AiActionProposal, AiActionType, AiPlanFields, AiScheduleWindow } from './protocol'
 import { resolveAiAction } from './targets'
 import { buildSchedulePlan, type ScheduleBlockView } from '../../schedulePlan'
@@ -92,6 +94,9 @@ export interface ProjectActionCandidate {
 }
 
 export type AiActionCandidate = SingleActionCandidate | {
+  kind: 'expansion'
+  candidate: StagePlan & { operationId: string; expectedDocumentFingerprint: string; createdAt: string; expiresAt: string }
+} | {
   kind: 'batch'
   candidate: TaskBatch & { operationId: string; expectedDocumentFingerprint: string; createdAt: string; expiresAt: string }
 }
@@ -554,6 +559,28 @@ export function editAiActionCandidate(
   })
 }
 
+export function buildStagePlan(plan: StagePlan, projects: readonly Project[], operationId: string, createdAt: string): AiActionCandidate {
+  return { kind: 'expansion', candidate: { ...plan, operationId, createdAt,
+    expectedDocumentFingerprint: fingerprintProjects(projects),
+    expiresAt: new Date(Date.parse(createdAt) + AI_WRITE_OPERATION_TTL_MS).toISOString() } }
+}
+
+export function stagePlanIssue(projects: readonly Project[], plan: StagePlan, today: string) {
+  const project = projects.find(p => p.id === plan.projectId && !p.isSystem && ['todo','active'].includes(p.status))
+  const stage = project?.stages.find(s => s.id === plan.stageId)
+  if (!project || !stage) return '项目或阶段不可用，请重新选择。'
+  if (!parseStagePlan(plan)) return '请选择任务并填写标题、有效日期和正数工时。'
+  const key = (title: string) => title.normalize('NFKC').replace(/\s/g,'').toLowerCase()
+  const titles = new Set(project.stages.flatMap(s => s.tasks.map(t => key(t.title))))
+  for (const t of plan.tasks) {
+    if (titles.has(key(t.title))) return '任务名称重复：' + t.title
+    titles.add(key(t.title))
+    if ([today, project.startDate, stage.startDate].some(d => d && t.dueDate < d) ||
+        [project.endDate, stage.endDate].some(d => d && t.dueDate > d)) return t.title + ' 的截止日期须在今天及以后，且符合项目和阶段期限。'
+  }
+  return ''
+}
+
 export function buildTaskBatch(batch: TaskBatch, projects: readonly Project[], operationId: string, createdAt: string): AiActionCandidate {
   return { kind: 'batch', candidate: { ...batch, operationId, createdAt,
     expectedDocumentFingerprint: fingerprintProjects(projects),
@@ -587,6 +614,22 @@ export function executeAiActionCandidate(
   const now = parsedNow(options.now)
   const today = parsedToday(options.today)
 
+  if (candidate.kind === 'expansion') {
+    const { type, projectId, stageId, tasks, operationId } = candidate.candidate
+    const issue = stagePlanIssue(projects, { type, projectId, stageId, tasks }, today)
+    if (issue) return fail(issue)
+    const ids = collectProjectIds(projects)
+    let next = [...projects]
+    for (const row of tasks) {
+      const task = emptyTask()
+      const id = options.idFactory?.() ?? task.id
+      if (!id || ids.has(id)) return fail('任务 ID 冲突')
+      ids.add(id)
+      next = createTaskInDocument(next, projectId, stageId, { ...task, id, title: row.title.trim(),
+        startDate: '', dueDate: row.dueDate, estimatedHours: row.estimatedHours, priority: row.priority, description: row.reason })
+    }
+    return { ok: true, value: { projects: next, resultId: operationId } }
+  }
   if (candidate.kind === 'batch') {
     const data = candidate.candidate
     const batch = parseTaskBatch({ type: data.type, actions: data.actions })

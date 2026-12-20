@@ -3502,3 +3502,8 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
   .ai-batch .ai-batch-row { padding:9px; gap:6px; }
   .ai-batch-row input[type=date], .ai-batch-row .select-trigger { padding:0 5px; font-size:12px; }
 }
+
+.ai-batch .ai-stage-proposal { grid-template-columns: minmax(0,1fr) minmax(0,1.4fr); align-items:end; }
+.ai-stage-proposal > :is(label,small,input,.select-control) { grid-column:1/-1; overflow-wrap:anywhere; }
+.ai-stage-proposal input:is([type=text],[type=number]) { width:100%; min-width:0; padding:8px; height:40px; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:9px; font-size:13px; }
+@container (max-width:305px) { .ai-batch .ai-stage-proposal { grid-template-columns:minmax(0,1fr); } }
