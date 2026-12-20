@@ -678,6 +678,13 @@ def run_desktop(browser, url, state):
         submit_goal("批量调整任务")
         batch = page.locator(".ai-op-preview").filter(has=page.locator(".ai-batch-row")).last
         batch.wait_for(timeout=8000)
+        original_size = page.viewport_size
+        for width in [1280, 390, 320]:
+            page.set_viewport_size({"width": width, "height": 850})
+            page.wait_for_timeout(350)
+            sizes = batch.evaluate("""el => [el.clientWidth, el.scrollWidth, el.closest('.ai-assistant-thread').clientWidth]""")
+            assert sizes[0] >= sizes[2] * .94 and sizes[1] <= sizes[0] + 1, (width, sizes)
+        page.set_viewport_size(original_size)
         assert state["chat_requests"][-1]["suggestedAction"]["type"] == "task.batch"
         batch.locator(".select-trigger").first.click()
         page.locator("button.select-option", has_text="低优先级").click()

@@ -4,8 +4,30 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121622" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f8fc" />
+    <meta name="theme-color" content="#f7f8fc" />
+    <script>
+      // Apply before first paint, including the standalone launch screen.
+      (() => {
+        const key = 'planflow-theme'
+        const media = matchMedia('(prefers-color-scheme: dark)')
+        const root = document.documentElement
+        function apply(value) {
+          const mode = ['dark','light'].includes(value) ? value : 'system'
+          const dark = mode === 'system' ? media.matches : mode === 'dark'
+          root.dataset.preference = mode
+          root.dataset.theme = dark ? 'dark' : 'light'
+          document.querySelector('meta[name="theme-color"]').content = dark ? '#121622' : '#f7f8fc'
+        }
+        let saved
+        try { saved = localStorage.getItem(key) } catch {}
+        apply(saved)
+        media.addEventListener('change', () => apply(root.dataset.preference))
+        window.addEventListener(key, event => {
+          apply(event.detail)
+          try { localStorage.setItem(key, root.dataset.preference) } catch {}
+        })
+      })()
+    </script>
     <meta name="description" content="PlanFlow 个人项目规划与任务管理" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -27,7 +49,7 @@
       @keyframes slow{to{opacity:1}}
       @keyframes breathe{to{opacity:.25}}
       @media(prefers-reduced-motion:reduce){#launch footer:before{animation:none}#launch{transition:none}}
-    @media(prefers-color-scheme:dark){html{background:#121622}#launch{background:radial-gradient(ellipse at top left,#262f52,transparent 65%),#121622;color:#eef1ff}#launch footer{color:#bbc4df}}
+    html{color-scheme:light}html[data-theme=dark]{color-scheme:dark;background:#121622}html[data-theme=dark] #launch{background:radial-gradient(ellipse at top left,#262f52,transparent 65%),#121622;color:#eef1ff}html[data-theme=dark] #launch footer{color:#bbc4df}
     </style>
     <div id="root"></div>
     <div id="launch" role="status">

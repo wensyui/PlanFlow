@@ -3467,10 +3467,8 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 }
 @container (max-width: 305px) { .ai-batch-row { grid-template-columns:minmax(0,1fr); } }
 
-/* Dark tokens override the original light palette only when requested by the OS. */
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
+/* The document theme is resolved before first paint. */
+:root[data-theme=dark] {
     --night-canvas:#121622; --night-panel:#1b2130; --night-soft:#242c3e;
     --night-edge:#384359; --night-glass:27,33,48;
     --night-text:#edf0fb; --night-copy:#cdd4e6; --night-hint:#aab5cc;
@@ -3478,8 +3476,29 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
     --night-violet:#30365c; --night-green:#193e37; --night-gold:#453526; --night-red:#492a37;
     --shadow:0 8px 28px #07091030;
   }
-  .primary-btn { background:#565fc4; color:white; }
-  .primary-btn:hover { background:#626bcf; }
-  .ai-batch-row:has(:checked) { border-color:#494f83; background:#232a41; }
-  .modal-backdrop,.drawer-backdrop { background:#050916aa; }
+  [data-theme=dark] .primary-btn { background:#565fc4; color:white; }
+  [data-theme=dark] .primary-btn:hover { background:#626bcf; }
+  [data-theme=dark] .ai-batch-row:has(:checked) { border-color:#494f83; background:#232a41; }
+  [data-theme=dark] :is(.modal-backdrop,.drawer-backdrop) { background:#050916aa; }
+
+.project-card, .project-overview.panel { background:var(--panel); }
+.theme-setting { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; margin-bottom:16px; }
+.theme-setting h3 { font-size:15px; margin:0 0 4px; }
+.theme-setting small { font-size:12px; color:var(--night-hint,#71768a); }
+.theme-setting [role=group] { display:flex; gap:4px; background:var(--soft); border-radius:12px; padding:4px; }
+.theme-setting button { flex:auto; padding:9px 14px; background:transparent; border:0; border-radius:9px; color:var(--ink); font-size:13px; }
+.theme-setting button[aria-pressed=true] { background:var(--panel); color:var(--night-link,#5058c6); font-weight:600; box-shadow:0 2px 6px #11152c18; }
+.ai-assistant-page .ai-assistant-message.assistant:has(.ai-batch) { align-self:stretch; width:100%; max-width:100%; }
+.ai-assistant-message .ai-op-preview.ai-batch { width:100%; max-width:none; min-width:0; gap:6px; }
+.ai-batch .ai-batch-row { margin:1px 0; grid-template-columns:minmax(0,1fr) minmax(165px,24%) minmax(124px,18%); }
+@container (max-width: 560px) {
+  .ai-batch .ai-batch-row { grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); }
+  .ai-batch-row label { grid-column:1/-1; }
+}
+@container (max-width: 285px) { .ai-batch .ai-batch-row { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:767px) {
+  .theme-setting [role=group] { width:100%; }
+  .ai-assistant-message .ai-op-preview.ai-batch { padding:10px; }
+  .ai-batch .ai-batch-row { padding:9px; gap:6px; }
+  .ai-batch-row input[type=date], .ai-batch-row .select-trigger { padding:0 5px; font-size:12px; }
 }
