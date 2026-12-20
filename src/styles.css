@@ -3520,3 +3520,9 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 .stage-review { display:grid; gap:6px; padding:12px; border-radius:10px; background:var(--night-violet,#eff1ff); color:var(--ink); font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
 .stage-review[role=alert] { background:var(--night-gold,#fff4e4); color:var(--night-amber,#864e0f); }
 .stage-review button { justify-self:start; font-size:12px; }
+
+.stage-review summary { cursor:pointer; font-weight:600; }
+.stage-review > span { display:block; }
+.stage-reflect { grid-template-columns:minmax(0,1fr) auto; align-items:center; }
+.stage-reflect small { grid-column:1/-1; }
+.stage-reflect input { min-width:0; width:100%; height:38px; border-radius:8px; background:var(--panel); color:var(--ink); border:1px solid var(--line); padding:0 8px; }

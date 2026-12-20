@@ -756,6 +756,20 @@ def run_desktop(browser, url, state):
         page.get_by_label("每日结束").fill("18:00")
         preview.get_by_label("预计工时").fill("3.5")
         assert preview.locator(".stage-slots span").count() > 0
+        state["invalid_action"] = True
+        page.get_by_role("button", name="AI 复核", exact=True).click()
+        page.locator(".ai-assistant-message.assistant").last.get_by_role("button",name="重试").wait_for(timeout=8000)
+        assert preview.get_by_label("预计工时").input_value() == "3.5"
+        state["invalid_action"] = False
+        page.get_by_label("复核要求").fill("细化验收标准")
+        state["operation"] = {"type":"stage.plan", **original["taskDestination"], "tasks":[dict(row,reason="复核后验收标准"),dict(row,title="上线回访")]}
+        page.get_by_role("button", name="AI 复核", exact=True).click()
+        page.get_by_text("复核后验收标准", exact=True).wait_for(timeout=8000)
+        feedback = state["chat_requests"][-1]["context"]["commands"][0]["data"]["review"]
+        assert len(feedback["tasks"]) == 2 and feedback["tasks"][0]["estimatedHours"] == 3.5
+        assert feedback["request"] == "细化验收标准"
+        assert not page.locator(".stage-options input").nth(1).is_checked()
+        assert page.locator(".stage-reflect").count() == 1
         page.get_by_role("button", name="确认新增 2 项").click(timeout=5000)
         assert wait_cloud(has_task("发布检查")) and wait_cloud(has_task("上线回访"))
         assert wait_cloud(lambda projects: any(t["title"] == "发布检查" and t.get("plannedStart") and t.get("reminderEnabled") is False

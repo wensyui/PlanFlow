@@ -1,4 +1,5 @@
 import { reviewStage, stageSchedule, type StageRow, type StageOptions } from '../../../lib/ai/actions/stageSchedule'
+import type { StageFeedback } from '../../../lib/ai/agent/nextAction'
 import { useState } from 'react'
 import type { Project, Priority } from '../../../types'
 import { formatHours } from '../../../lib/actualHours'
@@ -6,7 +7,10 @@ import { stagePlanIssue } from '../../../lib/ai/actions/candidate'
 import type { StagePlan } from '../../../lib/ai/actions/protocol'
 import { Select } from '../../common'
 
-export function StagePlanPreview({ autoSchedule, plan, projects, today, status, error, onConfirm, onCancel }: {
+export function StagePlanPreview({ feedback, onReview, sending, autoSchedule, plan, projects, today, status, error, onConfirm, onCancel }: {
+  feedback?: StageFeedback
+  sending: boolean
+  onReview?: (feedback: StageFeedback) => void
   autoSchedule: boolean
   plan: StagePlan & { expiresAt: string }
   projects: Project[]
@@ -16,7 +20,8 @@ export function StagePlanPreview({ autoSchedule, plan, projects, today, status, 
   onConfirm: (tasks: StagePlan['tasks'], options: StageOptions) => void
   onCancel: () => void
 }) {
-  const [options, setOptions] = useState<StageOptions>({ schedule: autoSchedule, reminders: true, weekdays: true, start: '09:00', end: '18:00' })
+  const [request, setRequest] = useState('')
+  const [options, setOptions] = useState<StageOptions>(feedback?.options ?? { schedule: autoSchedule, reminders: true, weekdays: true, start: '09:00', end: '18:00' })
   const [initial] = useState(() => {
     const original = plan.tasks.map(task => ({ task, checked: true }))
     return { original, ...reviewStage(projects, plan, original, today, options) }
@@ -33,10 +38,16 @@ export function StagePlanPreview({ autoSchedule, plan, projects, today, status, 
     stagePlanIssue(projects, { type, projectId, stageId, tasks }, today))
   const schedule = !validation && options.schedule ? stageSchedule(projects, { type, projectId, stageId, tasks }, today, options) : null
   const issue = validation || schedule?.error
-  const locked = status !== 'preview'
+  const locked = sending || status !== 'preview'
+  const total = tasks.reduce((sum,t) => sum + t.estimatedHours, 0)
   return <section className="panel ai-op-preview ai-batch">
-    <div className="ai-batch-heading"><h3>阶段任务规划</h3><span>{tasks.length} 项 · {formatHours(tasks.reduce((sum,t) => sum + t.estimatedHours, 0))}h</span></div>
+    <div className="ai-batch-heading"><h3>阶段任务规划</h3><span>{tasks.length} 项 · {formatHours(total)}h</span></div>
     <b>{project?.title} / {stage?.title}</b>
+    {feedback && <details className="stage-review">
+      <summary>复核前后 · {feedback.tasks.length} 项 → {tasks.length} 项 · {formatHours(feedback.tasks.reduce((sum,t) => sum + t.estimatedHours,0))}h → {formatHours(total)}h</summary>
+      {feedback.issue && <span>原方案问题 · {feedback.issue}</span>}
+      {feedback.tasks.map((t,i) => <span key={i}>{t.title} · {formatHours(t.estimatedHours)}h · {t.dueDate}</span>)}
+    </details>}
     <fieldset className="stage-options" disabled={locked}>
       <legend>同时应用</legend>
       <label><input type="checkbox" checked={options.schedule} onChange={e => setOptions({...options, schedule:e.target.checked})}/>自动排程</label>
@@ -92,6 +103,14 @@ export function StagePlanPreview({ autoSchedule, plan, projects, today, status, 
         </>}
       </div>
     })}
+    {onReview && <div className="stage-review stage-reflect">
+      <input aria-label="复核要求" placeholder="可选，例如把大任务拆成两小时以内的小任务" value={request}
+        maxLength={240} disabled={locked} onChange={event => setRequest(event.target.value)}/>
+      <button type="button" className="secondary-btn" disabled={locked || !tasks.length || Date.now() > Date.parse(plan.expiresAt)}
+        onClick={() => onReview({ tasks, options, issue: issue || '', missingHours: schedule?.missing ?? [],
+          shortage: review.shortage, corrections: [...(revision?.notes ?? []), ...review.notes], request: request.trim() })}>AI 复核</button>
+      <small>按勾选内容重新规划，调用一次模型并计费。新预览仍需确认。</small>
+    </div>}
     <p className="ai-op-note" role="status">{issue || '确认后一起新增勾选的任务，不修改已有任务或日程。'}</p>
     <div className="ai-op-actions">
       <button className="secondary-btn" type="button" disabled={locked} onClick={onCancel}>取消</button>

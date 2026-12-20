@@ -233,7 +233,7 @@ function OperationStateNotice({
 }
 
 function AssistantOperation({
-  drafts, sending,
+  drafts, sending, onReview,
   message,
   projects,
   today,
@@ -244,6 +244,7 @@ function AssistantOperation({
   onPersistState,
   onNotify,
 }: {
+  onReview?: (step: NextStep) => void
   drafts: Map<string, AiActionProposal[]>
   sending: boolean
   message: ChatMessage
@@ -336,7 +337,11 @@ function AssistantOperation({
   }
 
   if (built.kind === 'action' && built.candidate.kind === 'expansion') {
-    return <StagePlanPreview plan={built.candidate.candidate} projects={projects} today={today} status={status} error={error}
+    const { projectId, stageId, operationId } = built.candidate.candidate
+    return <StagePlanPreview sending={sending} feedback={message.retryStep?.review?.feedback}
+      onReview={onReview && (feedback => onReview({ goal: 'expand', projectId, stageId,
+        schedule: feedback.options.schedule, review: { proposalId: operationId, feedback } }))}
+      plan={built.candidate.candidate} projects={projects} today={today} status={status} error={error}
       autoSchedule={message.retryStep?.schedule === true}
       onConfirm={(tasks, options) => confirm(undefined, undefined, undefined, tasks, options)}
       onCancel={() => { setStatus('cancelled'); onPersistState(message, 'cancelled') }}/>
@@ -880,6 +885,15 @@ export function AiAssistantPage({
       }
     }
     if (selectedStep && !canSuggest) { setSendError('当前环境未启用写入预览。'); return }
+    const reviewSource = step?.review ? messages.find(m => m.operation?.proposalId === step?.review?.proposalId) : undefined
+    if (step?.review) {
+      const source = parseStagePlan(reviewSource?.operation?.operation)
+      if (!source || source.projectId !== step.projectId || source.stageId !== step.stageId ||
+          reviewSource?.operation?.state !== 'pending' || Date.now() - Date.parse(reviewSource.createdAt) > 600000) {
+        setSendError('原阶段方案已失效，请重新规划。')
+        return
+      }
+    }
     if (step && canSuggest) {
       const result = nextAction(projects, today, step)
       setSendError('')
@@ -946,7 +960,7 @@ export function AiAssistantPage({
       setDeferral(null)
     }
     const revise = /^(?:那|还是|请|把)?(?:每天|每日|周末|持续|改为|改成|改学|换成|目标改为|主题改为|从.+开始|周期|调整为|不休息|下周一开始|明天开始|截止到)/.test(question)
-    const prior = batch || switching ? undefined : draft ?? (revise ? flow.priorPlan : undefined)
+    const prior = step || batch || switching ? undefined : draft ?? (revise ? flow.priorPlan : undefined)
     const reminder = mode === 'auto' && checkinReminderEdit(question)
     const checkin = step || batch ? undefined : selectedProposal && reminder
       ? messages.find(m => m.operation?.proposalId === selectedProposal && m.operation.state === 'pending')
@@ -974,7 +988,7 @@ export function AiAssistantPage({
       return
     }
     const previousPreview = revision ? lastReply : checkin ?? (prior && flow.previewId ? messages.find(m => m.operation?.proposalId === flow.previewId) : undefined)
-    const plan = !batch && mode === 'auto' && !flow.reader ? planInput(question, today, prior) : undefined
+    const plan = !step && !batch && mode === 'auto' && !flow.reader ? planInput(question, today, prior) : undefined
     if (plan) {
       if (goalSummary(plan).length > MAX_QUESTION_CHARS - 100) { setSendError('补充后内容过长，请精简。'); return }
       if (!clarification(plan)) {
@@ -1084,6 +1098,7 @@ export function AiAssistantPage({
         controller.signal.throwIfAborted()
       }
       const context = step?.goal === 'extend' || step?.goal === 'expand' ? stageContext(projects, step) : suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
+      let reviewed: { event: string; data: unknown } | undefined
       await streamAiChat(token, question, context, {
         planStep,
         suggestedAction,
@@ -1098,6 +1113,15 @@ export function AiAssistantPage({
           if (controller.signal.aborted) return
           if (event.event === 'operation') {
             const data = event.data as { proposalId?: string; operation?: { type?: string } }
+            if (reviewSource?.operation) {
+              const replacement = parseStagePlan(data.operation)
+              if (!data.proposalId || data.proposalId === reviewSource.operation.proposalId ||
+                  !replacement || replacement.projectId !== step?.projectId || replacement.stageId !== step.stageId) {
+                throw new Error('复核结果与原阶段不一致')
+              }
+              reviewed = event
+              return
+            }
             turn.proposal = data.proposalId
             if (data.operation?.type === (revision ? 'task.batch' : checkin ? (checkin.operation?.operation as {type?: string})?.type : 'plan.create') && data.proposalId && previousPreview?.operation?.state === 'pending'
               && (revision || checkin || flow.previewId === previousPreview.operation.proposalId) && previousPreview.operation.proposalId !== data.proposalId) {
@@ -1106,7 +1130,15 @@ export function AiAssistantPage({
             }
           }
           if (!planStep && event.event === 'answer') turn.response += (event.data as { delta?: string }).delta ?? ''
-          if (event.event === 'done') outcome = 'complete'
+          if (event.event === 'done') {
+            if (reviewed && reviewSource?.operation) {
+              turn.proposal = (reviewed.data as { proposalId: string }).proposalId
+              handleStreamEvent(assistantId, reviewed)
+              patchAssistant(reviewSource.id, { operation: { ...reviewSource.operation, state: 'cancelled' } })
+              persistOperationState(reviewSource, 'cancelled')
+            }
+            outcome = 'complete'
+          }
           if (event.event === 'error') outcome = 'failed'
           handleStreamEvent(assistantId, event)
         },
@@ -1297,6 +1329,7 @@ export function AiAssistantPage({
                   <button type="button" onClick={() => void sendQuestion('结束追问')}>结束追问</button>
                 </div>}
               {message.role === 'assistant' && message.operation && <AssistantOperation drafts={batchDrafts.current} sending={sending}
+                onReview={canSuggest && !flow.reader && !draft ? step => void sendQuestion('', undefined, step) : undefined}
                 message={message}
                 projects={projects}
                 today={today}

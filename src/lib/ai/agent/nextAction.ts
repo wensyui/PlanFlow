@@ -8,7 +8,17 @@ import { projectTaskRefs, readProjects } from '../commands/selectors'
 import type { AiActionProposal, AiScheduleBlock, TaskBatch } from '../actions/protocol'
 
 export type ActionGoal = 'risk' | 'overdue' | 'relief' | 'tomorrow' | 'extend' | 'expand'
+export interface StageFeedback {
+  tasks: import('../actions/protocol').StagePlan['tasks']
+  options: import('../actions/stageSchedule').StageOptions
+  issue: string
+  missingHours: number[]
+  shortage: number
+  corrections: string[]
+  request: string
+}
 export interface NextStep {
+  review?: { proposalId: string; feedback: StageFeedback }
   goal: ActionGoal
   schedule?: boolean
   projectId?: string
@@ -58,6 +68,9 @@ export function nextAction(projects: Project[], today: string, step: NextStep): 
   if ((goal === 'extend' || goal === 'expand') && project) {
     const stage = project.stages.find(s => s.id === step.stageId)
     if (!stage) return ask('选择需要补充任务的阶段', project.stages.map(s => choice(s.title, { stageId: s.id })))
+    if (goal === 'expand' && step.review) {
+      return { question: '请复核项目' + scope + '的「' + stage.title + '」阶段方案，结合检查结果重新拆分任务、估算工时与调整期限。' + step.review.feedback.request }
+    }
     if (goal === 'expand') return { question: (step.schedule ? '自动排程并设置到期提醒。' : '') + '分析项目' + scope + '的「' + stage.title + '」阶段缺口，结合已有任务及期限补充一组任务，估算工时、优先级和截止日期。' }
     return { question: '请为项目' + scope + '的「' + stage.title + '」阶段补充一项任务，建议截止日期和优先级。' }
   }
@@ -124,16 +137,17 @@ export function stageContext(projects: Project[], step: NextStep): AiChatContext
   if (!project || !stage) throw new Error('目标阶段已变化，请重新选择')
   const tasks = [...stage.tasks].sort((a,b) => Number(a.status === 'done') - Number(b.status === 'done'))
   return {
-    version: 1, generatedAt: new Date().toISOString(), truncated: tasks.length > 40,
+    version: 1, generatedAt: new Date().toISOString(), truncated: tasks.length > (step.review ? 20 : 40),
     commands: [{ source: 'query_action_targets', data: {
       project: project.title.slice(0,100), projectEnd: project.endDate,
       stage: stage.title.slice(0,100), stageEnd: stage.endDate,
       ...(step.goal === 'expand' ? {
+        ...(step.review ? { review: step.review.feedback } : {}),
         stageStart: stage.startDate, projectStart: project.startDate,
         remainingHours: tasks.reduce((sum,t) => sum + (t.status === 'done' ? 0 : Math.max(0, (t.estimatedHours || 0) - (t.actualHours || 0))), 0),
-        otherTasks: project.stages.filter(s => s.id !== stage.id).flatMap(s => s.tasks.map(t => t.title.slice(0,60))).slice(0,40),
+        otherTasks: project.stages.filter(s => s.id !== stage.id).flatMap(s => s.tasks.map(t => t.title.slice(0,60))).slice(0,step.review ? 16 : 40),
       } : {}),
-      tasks: tasks.slice(0,40).map(t => ({ title: t.title.slice(0,90), status: t.status, dueDate: t.dueDate })),
+      tasks: tasks.slice(0,step.review ? 20 : 40).map(t => ({ title: t.title.slice(0,90), status: t.status, dueDate: t.dueDate })),
     } }],
   }
 }

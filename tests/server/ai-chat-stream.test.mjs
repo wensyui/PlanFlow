@@ -1052,8 +1052,13 @@ try {
     const tasks = [row, {...row,title:'发布'}]
     for (const payload of [{tasks},{tasks,stageId:'elsewhere'}]) {
       const model = new MockProvider([{type:'text',delta:JSON.stringify(payload)},{type:'finish',reason:'stop'}])
-      const output = await collect(userId,{question:'规划阶段任务',feature:'auto',taskDestination:{projectId:'p',stageId:'s',expand:true}},
+      const output = await collect(userId,{question:'复核阶段方案',feature:'auto',
+        context:{version:1,generatedAt:new Date().toISOString(),truncated:false,commands:[
+          {source:'query_action_targets',data:{review:{shortage:2.5,request:'细化验收标准'}}}]},
+        taskDestination:{projectId:'p',stageId:'s',expand:true}},
         makeDeps(new MockStore(await makeConfig()),model))
+      assert.equal(model.calls.length, 1)
+      assert.match(JSON.stringify(model.calls[0].request.messages), /细化验收标准/)
       assert.deepEqual(output.find(e=>e.event==='operation')?.data.operation,
         payload.stageId ? undefined : {type:'stage.plan',projectId:'p',stageId:'s',tasks})
     }
