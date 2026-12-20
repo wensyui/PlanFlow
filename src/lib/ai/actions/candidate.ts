@@ -26,7 +26,7 @@ import {
   validateProjectFields,
   type ProjectFields,
 } from '../projectWrites'
-import { stageSchedule, type StageOptions } from './stageSchedule'
+import { stageTitleKey, stageSchedule, type StageOptions } from './stageSchedule'
 import { emptyTask, withTaskSlots } from '../../plan'
 import { createTaskInDocument } from '../../taskWrites'
 import { parseStagePlan, type StagePlan, parseTaskBatch, type TaskBatch } from './protocol'
@@ -571,7 +571,7 @@ export function stagePlanIssue(projects: readonly Project[], plan: StagePlan, to
   const stage = project?.stages.find(s => s.id === plan.stageId)
   if (!project || !stage) return '项目或阶段不可用，请重新选择。'
   if (!parseStagePlan(plan)) return '请选择任务并填写标题、有效日期和正数工时。'
-  const key = (title: string) => title.normalize('NFKC').replace(/\s/g,'').toLowerCase()
+  const key = stageTitleKey
   const titles = new Set(project.stages.flatMap(s => s.tasks.map(t => key(t.title))))
   for (const t of plan.tasks) {
     if (titles.has(key(t.title))) return '任务名称重复：' + t.title

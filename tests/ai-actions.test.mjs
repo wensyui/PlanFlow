@@ -154,6 +154,30 @@ try {
     assert.equal(parseAiActionProposal({ type: 'task.update', target: {}, changes: { dueDate: '12/15' } }, { today: TODAY }).ok, false)
   })
 
+  test('stage review repairs duplicates and deadlines without mutating source or shrinking work', () => {
+    const { reviewStage, stageSchedule } = require(path.join(outDir,'src','lib','ai','actions','stageSchedule.js'))
+    const projects = [project()]
+    const stage = projects[0].stages[0]
+    stage.endDate = '2026-12-14'
+    Object.assign(stage.tasks[0], { plannedStart:'2026-12-10T09:00', plannedEnd:'2026-12-10T10:00' })
+    const row = { title:'验收', reason:'检查', estimatedHours:1.5, dueDate:'2026-12-08', priority:'high' }
+    const plan = { type:'stage.plan', projectId:'p1', stageId:'s1', tasks:[
+      row, {...row,title:'验 收'}, {...row,title:'新增手机电脑'}, {...row,title:'发布',estimatedHours:0.5,dueDate:'2027-01-10'}] }
+    const rows = plan.tasks.map(task => ({task,checked:true}))
+    const opts = {schedule:true,start:'09:00',end:'10:00',weekdays:true,reminders:true}
+    const result = reviewStage(projects,plan,rows,TODAY,opts)
+    assert.deepEqual(result.rows.map(r=>r.checked),[true,false,false,true])
+    const tasks = result.rows.filter(r=>r.checked).map(r=>r.task)
+    assert.deepEqual(tasks.map(t=>t.dueDate), ['2026-12-14','2026-12-14'])
+    assert.equal(stageSchedule(projects,{...plan,tasks},TODAY,opts).error,'')
+    assert.equal(reviewStage(projects,plan,result.rows,TODAY,opts).notes.length,0)
+    const impossible = reviewStage(projects,plan,rows,TODAY,{...opts,end:'09:30'})
+    assert.equal(impossible.shortage,1)
+    assert.equal(impossible.rows[0].task.estimatedHours,1.5)
+    assert.equal(row.dueDate,'2026-12-08')
+    assert.ok(rows.every(r=>r.checked))
+  })
+
   test('stage scheduling splits around busy slots, skips weekends and rejects insufficient time atomically', () => {
     const projects = [project()]
     const existing = projects[0].stages[0].tasks[0]

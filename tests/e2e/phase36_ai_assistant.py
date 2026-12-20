@@ -737,7 +737,7 @@ def run_desktop(browser, url, state):
         state["operation"] = None
         print("PASS focused supplement context and retry after invalid output")
         row = {"title":"发布检查","estimatedHours":2.5,"reason":"验证交付物","dueDate":(date.fromisoformat(state["tomorrow"])+timedelta(days=7)).isoformat(),"priority":"high"}
-        state["operation"] = {"type":"stage.plan", **original["taskDestination"], "tasks":[row,dict(row,title="上线回访")]}
+        state["operation"] = {"type":"stage.plan", **original["taskDestination"], "tasks":[dict(row,dueDate="2020-01-01"),dict(row,title="上线回访"),dict(row,title="上线 回访")]}
         submit_goal("规划阶段任务并排程")
         page.locator(".agent-clarify").get_by_text("测试项目", exact=True).click(timeout=6000)
         page.locator(".agent-clarify").get_by_text("阶段一", exact=True).click(timeout=6000)
@@ -745,9 +745,14 @@ def run_desktop(browser, url, state):
         preview.wait_for(timeout=8000)
         assert state["chat_requests"][-1]["taskDestination"]["expand"]
         assert page.get_by_label("自动排程", exact=True).is_checked()
+        page.get_by_role("button",name="撤销修正").click()
+        assert preview.get_by_label("截止日期").input_value() == "2020-01-01"
+        page.get_by_role("button",name="采用建议").click()
+        assert preview.get_by_label("截止日期").input_value() >= state["tomorrow"]
         page.locator(".stage-options input").nth(1).uncheck()
         page.get_by_label("每日结束").fill("09:15")
         assert page.get_by_role("button", name="确认新增 2 项").is_disabled()
+        assert "还差" in page.locator(".stage-review[role=alert]").inner_text()
         page.get_by_label("每日结束").fill("18:00")
         preview.get_by_label("预计工时").fill("3.5")
         assert preview.locator(".stage-slots span").count() > 0

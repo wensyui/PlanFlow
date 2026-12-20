@@ -1,4 +1,4 @@
-import { stageSchedule, type StageOptions } from '../../../lib/ai/actions/stageSchedule'
+import { reviewStage, stageSchedule, type StageRow, type StageOptions } from '../../../lib/ai/actions/stageSchedule'
 import { useState } from 'react'
 import type { Project, Priority } from '../../../types'
 import { formatHours } from '../../../lib/actualHours'
@@ -17,7 +17,14 @@ export function StagePlanPreview({ autoSchedule, plan, projects, today, status, 
   onCancel: () => void
 }) {
   const [options, setOptions] = useState<StageOptions>({ schedule: autoSchedule, reminders: true, weekdays: true, start: '09:00', end: '18:00' })
-  const [rows, setRows] = useState(() => plan.tasks.map(task => ({ task, checked: true })))
+  const [initial] = useState(() => {
+    const original = plan.tasks.map(task => ({ task, checked: true }))
+    return { original, ...reviewStage(projects, plan, original, today, options) }
+  })
+  const [rows, setRows] = useState(initial.rows)
+  const [revision, setRevision] = useState<{ before: StageRow[]; notes: string[] } | null>(() =>
+    initial.notes.length ? { before: initial.original, notes: initial.notes } : null)
+  const review = reviewStage(projects, plan, rows, today, options)
   const tasks = rows.filter(row => row.checked).map(row => row.task)
   const { type, projectId, stageId } = plan
   const project = projects.find(p => p.id === projectId)
@@ -41,9 +48,30 @@ export function StagePlanPreview({ autoSchedule, plan, projects, today, status, 
         <small>从明天起最多安排 14 天，优先安排临近截止的任务，按 15 分钟向上取整，避开已有排程。</small>
       </>}
     </fieldset>
+    {revision && <div className="stage-review" role="status">
+      <b>已修正预览 · 尚未写入</b>
+      {revision.notes.map((note,i) => <span key={i}>{note}</span>)}
+      <button type="button" className="text-btn" disabled={locked} onClick={() => {
+        setRows(revision.before)
+        setRevision(null)
+      }}>撤销修正</button>
+    </div>}
+    {!locked && review.notes.length > 0 && <div className="stage-review">
+      <b>建议修正</b>
+      {review.notes.map((note,i) => <span key={i}>{note}</span>)}
+      <button type="button" className="secondary-btn" onClick={() => {
+        setRevision({ before: rows, notes: review.notes })
+        setRows(review.rows)
+      }}>采用建议</button>
+    </div>}
+    {review.shortage > 0 && <div className="stage-review" role="alert">
+      <b>可用时间还差 {formatHours(review.shortage)}h</b>
+      即使在项目和阶段期限内顺延至可排的最后一天，未来 14 天的空档仍不够。请扩大可用时间窗或减少勾选项。
+    </div>}
     {rows.map(({ task, checked }, i) => {
       const index = tasks.indexOf(task)
       function edit(patch: Partial<typeof task>, include = checked) {
+        setRevision(null)
         setRows(current => current.map((row,j) => j === i ? { checked: include, task: { ...row.task, ...patch } } : row))
       }
       return <div className="ai-batch-row ai-stage-proposal" key={i}>

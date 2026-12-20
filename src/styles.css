@@ -3516,3 +3516,7 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 .stage-slots { grid-column:1/-1; font-size:12px; }
 .stage-slots span { background:var(--night-green,#dcf5ed); color:var(--night-success,#19634f); padding:4px 7px; border-radius:6px; }
 .stage-slots strong { color:var(--night-danger,#aa3838); }
+
+.stage-review { display:grid; gap:6px; padding:12px; border-radius:10px; background:var(--night-violet,#eff1ff); color:var(--ink); font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+.stage-review[role=alert] { background:var(--night-gold,#fff4e4); color:var(--night-amber,#864e0f); }
+.stage-review button { justify-self:start; font-size:12px; }
