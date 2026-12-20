@@ -1,5 +1,5 @@
 import { ListChecks } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Select } from '../../common'
 import type { Project, Priority } from '../../../types'
 import { projectTaskRefs, readProjects } from '../../../lib/ai/commands/selectors'
@@ -11,7 +11,10 @@ function activeTasks(projects: readonly Project[]) {
 }
 
 const priorities = { high: '高', medium: '中', low: '低' }
-export function TaskBatchPreview({ projects, batch, status, error, onConfirm, onCancel }: {
+export function TaskBatchPreview({ drafts, messageId, sending, projects, batch, status, error, onConfirm, onCancel }: {
+  drafts: Map<string, AiActionProposal[]>
+  messageId: string
+  sending: boolean
   projects: readonly Project[]
   batch: TaskBatch & { expiresAt: string }
   status: string
@@ -25,7 +28,11 @@ export function TaskBatchPreview({ projects, batch, status, error, onConfirm, on
       task.id === action.target.taskId && project.id === action.target.projectId && stage.id === action.target.stageId) }))
   })
   const expired = Date.now() > Date.parse(batch.expiresAt)
-  const disabled = status !== 'preview' || expired
+  const disabled = sending || status !== 'preview' || expired
+  useEffect(() => {
+    drafts.set(messageId, rows.filter(row => row.checked).map(row => row.action))
+    return () => { drafts.delete(messageId) }
+  }, [drafts, messageId, rows])
   const selected = rows.filter(row => row.checked)
   const invalid = selected.some(row => !row.ref || !row.action.changes.dueDate)
   return <section className="panel ai-op-preview ai-batch">
@@ -37,7 +44,7 @@ export function TaskBatchPreview({ projects, batch, status, error, onConfirm, on
         {selected.length === rows.length ? '全不选' : '全选'}
       </button>
     </div>
-    <p className="ai-op-note">按原截止日选取前 8 项有日期的待办或进行中任务。逾期从今天起算，可逐项修改或取消勾选。</p>
+    <p className="ai-op-note">最多 8 项，逾期从今天起算。可继续说“改成 5 天”或“再顺延 2 天”，只调整勾选项。</p>
     {rows.map(({ action, checked, ref }, index) => {
       const update = (changes: AiActionProposal['changes'], include = checked) => setRows(current =>
         current.map((row, i) => i !== index ? row : { ...row, checked: include, action: { ...action, changes: { ...action.changes, ...changes } } }))
@@ -59,7 +66,7 @@ export function TaskBatchPreview({ projects, batch, status, error, onConfirm, on
     })}
     <p className="ai-op-note">{error || (expired ? '预览已过期，请重新生成。' : invalid ? '请补全日期或移除无效任务。' : '10 分钟内有效，任一项校验失败则整组不写入。')}</p>
     <div className="ai-op-actions">
-      <button type="button" className="secondary-btn" disabled={status !== 'preview'} onClick={onCancel}>取消</button>
+      <button type="button" className="secondary-btn" disabled={sending || status !== 'preview'} onClick={onCancel}>取消</button>
       <button type="button" className="primary-btn" disabled={disabled || invalid || !selected.length}
         onClick={() => onConfirm(selected.map(row => row.action))}>确认应用 {selected.length} 项</button>
     </div>

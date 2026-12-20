@@ -697,6 +697,14 @@ def run_desktop(browser, url, state):
         page.emulate_media(color_scheme="light")
         assert batch.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(255, 255, 255)"
         assert "低优先级" in batch.locator(".select-trigger").first.inner_text()
+        initial = state["chat_requests"][-1]["suggestedAction"]["actions"]
+        submit_goal("改成 5 天，跳过周末")
+        page.locator(".ai-assistant-message.assistant").last.locator(".ai-batch-row").first.wait_for(timeout=8000)
+        revised = state["chat_requests"][-1]["suggestedAction"]["actions"]
+        assert [a["target"] for a in revised] == [a["target"] for a in initial]
+        assert revised[0]["changes"]["priority"] == "low"
+        assert revised[0]["changes"]["dueDate"] != initial[0]["changes"]["dueDate"]
+        assert page.locator(".ai-batch").count() == 1
         batch.get_by_role("button", name="取消").click()
         assert wait_cloud(lambda projects: task_due_date(TASK_TITLE)(projects) == edited_due)
         submit_goal("帮我调整最危险的项目")

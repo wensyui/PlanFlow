@@ -87,7 +87,7 @@ try {
     console.log('PASS flow lifecycle, stale requests, references and structured constraints')
   }
   {
-    const { nextAction, actionGoal, suggestTaskBatch } = require(path.join(outDir, 'src/lib/ai/agent/nextAction.js'))
+    const { nextAction, actionGoal, suggestTaskBatch, reviseTaskBatch } = require(path.join(outDir, 'src/lib/ai/agent/nextAction.js'))
     const today = '2026-12-31'
     const task = { id: 'task', title: '准备材料', startDate: today, dueDate: '2026-12-28', estimatedHours: 3, actualHours: 1, status: 'todo', priority: 'medium' }
     const project = { id: 'p', title: '求职', status: 'active', stages: [{ id: 's', title: '材料', tasks: [task] }] }
@@ -103,6 +103,12 @@ try {
     const request = '把「求职」的任务顺延 3 天，跳过周末'
     const scoped = suggestTaskBatch([project, { ...projects[1], title: '其他' }], today, request)
     assert.equal(scoped.actions.length, 1)
+    const revise = (q, a = scoped.actions) => reviseTaskBatch([project], today, q, a)
+    assert.equal(revise('改成 5 天，跳过周末').actions[0].changes.dueDate, '2027-01-07')
+    assert.equal(revise('再顺延 2 天').actions[0].changes.dueDate, '2027-01-07')
+    assert.equal(revise('全部改为高优先级').actions[0].changes.priority, 'high')
+    assert.equal(typeof revise('改成 2 天', []), 'string')
+    assert.equal(revise('今天忙吗'), undefined)
     assert.equal(scoped.actions[0].changes.dueDate, '2027-01-05')
     assert.equal(typeof suggestTaskBatch(projects, today, request), 'string')
     assert.equal(suggestTaskBatch([project], today, '批量调整任务').actions[0].changes.dueDate, '2027-01-01')

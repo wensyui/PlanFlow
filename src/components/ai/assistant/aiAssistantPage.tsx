@@ -1,7 +1,7 @@
 import { turnUsage, type AiChatStreamUsage } from '../../../lib/ai/chat/protocol'
 import { actionGoal, nextAction, stageContext, type NextStep } from '../../../lib/ai/agent/nextAction'
 import { rankRisk, riskRows } from '../../../lib/ai/agent/risk'
-import { suggestTaskBatch } from '../../../lib/ai/agent/nextAction'
+import { reviseTaskBatch, suggestTaskBatch } from '../../../lib/ai/agent/nextAction'
 import { TaskBatchPreview } from './taskBatchPreview'
 import { buildTaskBatch } from '../../../lib/ai/actions/candidate'
 import { parseTaskBatch, type TaskBatch, type AiActionProposal } from '../../../lib/ai/actions/protocol'
@@ -226,6 +226,7 @@ function OperationStateNotice({
 }
 
 function AssistantOperation({
+  drafts, sending,
   message,
   projects,
   today,
@@ -236,6 +237,8 @@ function AssistantOperation({
   onPersistState,
   onNotify,
 }: {
+  drafts: Map<string, AiActionProposal[]>
+  sending: boolean
   message: ChatMessage
   projects: Project[]
   today: string
@@ -325,7 +328,7 @@ function AssistantOperation({
   }
 
   if (built.kind === 'action' && built.candidate.kind === 'batch') {
-    return <TaskBatchPreview projects={projects} batch={built.candidate.candidate} status={status} error={error}
+    return <TaskBatchPreview drafts={drafts} messageId={message.id} sending={sending} projects={projects} batch={built.candidate.candidate} status={status} error={error}
       onConfirm={actions => confirm(undefined, undefined, actions)}
       onCancel={() => { setStatus('cancelled'); setError(''); onPersistState(message, 'cancelled') }}/>
   }
@@ -677,6 +680,7 @@ export function AiAssistantPage({
     setMessages(prev => prev.map(message => message.id === id ? { ...message, ...patch } : message))
   }
 
+  const batchDrafts = useRef(new Map<string, AiActionProposal[]>())
   const applyingCheckins = useRef(new Map<string, Promise<void>>())
   function persistOperationState(
     message: ChatMessage,
@@ -818,7 +822,15 @@ export function AiAssistantPage({
     }
     setReferences([])
     const lastReply = messages[messages.length - 1]
-    const batch = canSuggest && !flow.reader && !draft && !selectedStep ? suggestTaskBatch(projects, today, question) : undefined
+    const allowBatch = canSuggest && !flow.reader && !draft && !selectedStep && !nextStep
+    const pendingBatch = allowBatch && lastReply?.role === 'assistant' && lastReply.status === 'complete' &&
+      lastReply.operation?.state === 'pending' && lastReply.operation.proposalId ? parseTaskBatch(lastReply.operation.operation) : null
+    const revision = pendingBatch ? reviseTaskBatch(projects, today, question, batchDrafts.current.get(lastReply.id) ?? pendingBatch.actions) : undefined
+    if (revision && Date.now() - Date.parse(lastReply.createdAt) > 600000) {
+      setSendError('批量预览已过期，请重新指定任务范围。')
+      return
+    }
+    const batch = revision ?? (allowBatch ? suggestTaskBatch(projects, today, question) : undefined)
     if (typeof batch === 'string') { setSendError(batch); return }
     if (batch && !batch.actions.length) { setSendError('没有符合条件的未完成任务。'); return }
     let suggestedAction: AiActionProposal | TaskBatch | undefined = batch
@@ -920,7 +932,7 @@ export function AiAssistantPage({
       setDeferral(null)
     }
     const revise = /^(?:那|还是|请|把)?(?:每天|每日|周末|持续|改为|改成|改学|换成|目标改为|主题改为|从.+开始|周期|调整为|不休息|下周一开始|明天开始|截止到)/.test(question)
-    const prior = switching ? undefined : draft ?? (revise ? flow.priorPlan : undefined)
+    const prior = batch || switching ? undefined : draft ?? (revise ? flow.priorPlan : undefined)
     const reminder = mode === 'auto' && checkinReminderEdit(question)
     const checkin = step || batch ? undefined : selectedProposal && reminder
       ? messages.find(m => m.operation?.proposalId === selectedProposal && m.operation.state === 'pending')
@@ -947,8 +959,8 @@ export function AiAssistantPage({
       setSendError('未找到刚才应用的打卡，请指定打卡名称。')
       return
     }
-    const previousPreview = checkin ?? (prior && flow.previewId ? messages.find(m => m.operation?.proposalId === flow.previewId) : undefined)
-    const plan = mode === 'auto' && !flow.reader ? planInput(question, today, prior) : undefined
+    const previousPreview = revision ? lastReply : checkin ?? (prior && flow.previewId ? messages.find(m => m.operation?.proposalId === flow.previewId) : undefined)
+    const plan = !batch && mode === 'auto' && !flow.reader ? planInput(question, today, prior) : undefined
     if (plan) {
       if (goalSummary(plan).length > MAX_QUESTION_CHARS - 100) { setSendError('补充后内容过长，请精简。'); return }
       if (!clarification(plan)) {
@@ -1073,8 +1085,8 @@ export function AiAssistantPage({
           if (event.event === 'operation') {
             const data = event.data as { proposalId?: string; operation?: { type?: string } }
             turn.proposal = data.proposalId
-            if (data.operation?.type === (checkin ? (checkin.operation?.operation as {type?: string})?.type : 'plan.create') && data.proposalId && previousPreview?.operation?.state === 'pending'
-              && (checkin || flow.previewId === previousPreview.operation.proposalId) && previousPreview.operation.proposalId !== data.proposalId) {
+            if (data.operation?.type === (revision ? 'task.batch' : checkin ? (checkin.operation?.operation as {type?: string})?.type : 'plan.create') && data.proposalId && previousPreview?.operation?.state === 'pending'
+              && (revision || checkin || flow.previewId === previousPreview.operation.proposalId) && previousPreview.operation.proposalId !== data.proposalId) {
               patchAssistant(previousPreview.id, { operation: { ...previousPreview.operation, state: 'cancelled' } })
               persistOperationState(previousPreview, 'cancelled')
             }
@@ -1268,7 +1280,7 @@ export function AiAssistantPage({
                   {message.agent.choices.map(choice => <button key={choice} type="button" onClick={() => void sendQuestion(choice)}>{choice}</button>)}
                   <button type="button" onClick={() => void sendQuestion('结束追问')}>结束追问</button>
                 </div>}
-              {message.role === 'assistant' && message.operation && <AssistantOperation
+              {message.role === 'assistant' && message.operation && <AssistantOperation drafts={batchDrafts.current} sending={sending}
                 message={message}
                 projects={projects}
                 today={today}

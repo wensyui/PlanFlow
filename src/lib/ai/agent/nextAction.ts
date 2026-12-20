@@ -149,13 +149,44 @@ export function suggestTaskBatch(projects: readonly Project[], today: string, qu
     dateToDayNumber(task.dueDate) !== null && (!overdue || task.dueDate < today))
     .sort((a,b) => a.task.dueDate.localeCompare(b.task.dueDate)).slice(0, 8)
   return { type: 'task.batch', actions: tasks.map(({ project, stage, task }) => {
-    let day = dateToDayNumber(task.dueDate < today ? today : task.dueDate)!
-    for (let left = days; left > 0;) {
-      day++
-      const weekday = new Date(day * 86400000).getUTCDay()
-      if (!weekdays || (weekday !== 0 && weekday !== 6)) left--
-    }
+    const dueDate = shiftedDate(task.dueDate < today ? today : task.dueDate, days, weekdays)
     return { type: 'task.update', target: { projectId: project.id, stageId: stage.id, taskId: task.id },
-      changes: { dueDate: dateFromDayNumber(day) } }
+      changes: { dueDate } }
   }) }
+}
+
+function shiftedDate(base: string, days: number, weekdays: boolean) {
+  let day = dateToDayNumber(base)!
+  for (let left = days; left > 0;) {
+    day++
+    const weekday = new Date(day * 86400000).getUTCDay()
+    if (!weekdays || (weekday !== 0 && weekday !== 6)) left--
+  }
+  return dateFromDayNumber(day)
+}
+
+export function reviseTaskBatch(projects: readonly Project[], today: string, question: string, actions: AiActionProposal[]): TaskBatch | string | undefined {
+  const text = question.trim().replace(/^(?:请|帮我)/, '').replace(/[。！!]+$/, '')
+  const shift = text.match(/^(?:全部|都)?(改成|改为|调整为|再顺延|再延后|再推迟|再延期)\s*(\d+)\s*(天|工作日)(?:[，, ]*跳过周末)?$/)
+  const priority = text.match(/^(?:全部|都|统一)?(?:优先级)?(?:改成|改为|调为|设为)(高|中|低)优先级$/)
+  if (!shift && !priority) return
+  if (!actions.length) return '请先在上张卡片中勾选要调整的任务。'
+  const days = Number(shift?.[2])
+  if (shift && (days < 1 || days > 365)) return '请指定 1 到 365 天的顺延时间。'
+  const refs = projectTaskRefs(readProjects({ projects }, false))
+  const revised: AiActionProposal[] = []
+  for (const action of actions) {
+    const { projectId, stageId, taskId } = action.target
+    const ref = refs.find(r => r.project.id === projectId && r.stage.id === stageId && r.task.id === taskId)
+    if (!ref || !['active','todo'].includes(ref.project.status) || !['todo','doing'].includes(ref.task.status) ||
+        !ref.task.dueDate || !action.changes.dueDate) return '任务状态或日期已变化，请重新生成批量预览。'
+    const changes = { ...action.changes }
+    if (priority) changes.priority = priority[1] === '高' ? 'high' : priority[1] === '低' ? 'low' : 'medium'
+    if (shift) {
+      const base = shift[1].startsWith('再') ? action.changes.dueDate : ref.task.dueDate
+      changes.dueDate = shiftedDate(base < today ? today : base, days, shift[3] === '工作日' || text.endsWith('跳过周末'))
+    }
+    revised.push({ ...action, changes })
+  }
+  return { type: 'task.batch', actions: revised }
 }
