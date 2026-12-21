@@ -43,8 +43,10 @@ def test_m2_and_m9(browser, url):
         assert page.locator(".welcome-row h1").inner_text().startswith(greeting)
 
         assert page.locator(".sidebar .nav-item", has_text="今日任务").count() == 0
-        page.locator(".today-panel .text-btn").click()
-        page.wait_for_selector(".page-heading h1:has-text('今日任务')", timeout=5000)
+        assert page.locator(".today-panel .text-btn", has_text="今日任务").count() == 0
+        page.goto(f"{url}/?legacy#today")
+        page.wait_for_selector(".welcome-row h1", timeout=5000)
+
 
         page.locator(".nav-item", has_text="设置与数据").click()
         page.wait_for_selector(".settings-panel", timeout=5000)

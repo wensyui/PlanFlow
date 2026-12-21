@@ -2,7 +2,6 @@ export type AppPage =
   | 'home'
   | 'project-list'
   | 'projects'
-  | 'today'
   | 'calendar'
   | 'schedule'
   | 'checkin'
@@ -16,7 +15,7 @@ export type AppPage =
   | 'more'
 
 export const APP_PAGES: AppPage[] = [
-  'home', 'project-list', 'projects', 'today', 'calendar', 'schedule',
+  'home', 'project-list', 'projects', 'calendar', 'schedule',
   'checkin', 'stats', 'reviews', 'templates', 'settings', 'ai', 'assistant', 'data-management', 'more',
 ]
 
@@ -24,7 +23,6 @@ export const PAGE_TITLES: Record<AppPage, string> = {
   home: '总览',
   'project-list': '项目',
   projects: '项目详情',
-  today: '今日任务',
   calendar: '日历',
   schedule: '每日计划',
   checkin: '常驻打卡',
@@ -43,13 +41,12 @@ export const PRIMARY_PAGES: AppPage[] = ['home', 'project-list', 'calendar', 'ch
 
 /** Pages reached from 「我的」 or a deeper entry. They hide the primary bottom nav on mobile. */
 export const SECONDARY_PAGES: AppPage[] = [
-  'today', 'schedule', 'templates', 'stats', 'reviews', 'settings', 'ai', 'assistant', 'data-management',
+  'schedule', 'templates', 'stats', 'reviews', 'settings', 'ai', 'assistant', 'data-management',
 ]
 
 /** Fallback parent when a secondary page is opened directly (no in-app history entry). */
 export const PAGE_PARENTS: Partial<Record<AppPage, AppPage>> = {
   projects: 'project-list',
-  today: 'more',
   schedule: 'more',
   templates: 'more',
   stats: 'more',
@@ -69,6 +66,7 @@ export function isSecondaryPage(page: AppPage): boolean {
 }
 
 export function normalizePage(value: unknown): AppPage | null {
+  if (value === 'today') return 'home'
   return typeof value === 'string' && (APP_PAGES as string[]).includes(value) ? value as AppPage : null
 }
 

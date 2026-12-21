@@ -1965,7 +1965,8 @@ try {
       assert.equal(PAGE_PARENTS.reviews, 'stats')
       assert.equal(PAGE_PARENTS.projects, 'project-list')
       assert.equal(PAGE_PARENTS['data-management'], 'settings')
-      assert.equal(PAGE_PARENTS.today, 'more')
+      assert.equal(PAGE_TITLES.today, undefined)
+      assert.equal(pageFromHash('#today'), 'home')
       assert.equal(PAGE_TITLES.schedule, '每日计划')
       assert.equal(PAGE_TITLES.projects, '项目详情')
     }],
