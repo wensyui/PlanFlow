@@ -24,7 +24,11 @@ def run(browser, url):
     page.goto(url+"/?legacy#today")
     page.wait_for_selector(".welcome-row h1")
     nav("calendar")
-    assert page.locator(".calendar-event").first.evaluate("e=>e.clientHeight>parseFloat(getComputedStyle(e).lineHeight)*2")
+    assert page.locator(".calendar-event-title").first.evaluate("""e => {
+      const css = getComputedStyle(e)
+      return e.clientHeight === 2 * parseFloat(css.lineHeight) && css.overflow === 'hidden'
+        && css.paddingBottom === '0px' && e.parentElement.clientHeight === e.clientHeight + 2
+    }""")
     page.locator(".calendar-cell.today .calendar-day").click()
     assert page.locator(".calendar-grid").is_visible()
     page.locator(".calendar-more").first.click()

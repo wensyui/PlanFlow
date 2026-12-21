@@ -7,7 +7,8 @@ import { stagePlanIssue } from '../../../lib/ai/actions/candidate'
 import type { StagePlan } from '../../../lib/ai/actions/protocol'
 import { Select } from '../../common'
 
-export function StagePlanPreview({ feedback, onReview, sending, autoSchedule, plan, projects, today, status, error, onConfirm, onCancel }: {
+export function StagePlanPreview({ preferences, feedback, onReview, sending, autoSchedule, plan, projects, today, status, error, onConfirm, onCancel }: {
+  preferences?: import('../../../lib/ai/agent/preferences').PlanningPreferences
   feedback?: StageFeedback
   sending: boolean
   onReview?: (feedback: StageFeedback) => void
@@ -21,7 +22,7 @@ export function StagePlanPreview({ feedback, onReview, sending, autoSchedule, pl
   onCancel: () => void
 }) {
   const [request, setRequest] = useState('')
-  const [options, setOptions] = useState<StageOptions>(feedback?.options ?? { schedule: autoSchedule, reminders: true, weekdays: true, start: '09:00', end: '18:00' })
+  const [options, setOptions] = useState<StageOptions>(feedback?.options ?? { schedule: autoSchedule, reminders: true, weekdays: preferences?.weekdays ?? true, start: preferences?.start ?? '09:00', end: preferences?.end ?? '18:00' })
   const [initial] = useState(() => {
     const original = plan.tasks.map(task => ({ task, checked: true }))
     return { original, ...reviewStage(projects, plan, original, today, options) }

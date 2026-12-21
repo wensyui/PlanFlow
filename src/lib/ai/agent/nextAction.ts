@@ -50,7 +50,7 @@ const clock = (minutes: number) => [Math.floor(minutes / 60), minutes % 60].map(
 const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3))
 const order = { high: 0, medium: 1, low: 2 }
 
-export function nextAction(projects: Project[], today: string, step: NextStep): NextResult {
+export function nextAction(projects: Project[], today: string, step: NextStep, preferences?: import('./preferences').PlanningPreferences): NextResult {
   const { goal, projectId, taskId } = step
   const ask = (title: string, choices: Choice[] = []) => ({ title, choices })
   const choice = (label: string, patch: Partial<NextStep>) => ({ label, step: { ...step, ...patch } })
@@ -78,7 +78,13 @@ export function nextAction(projects: Project[], today: string, step: NextStep): 
     const available = refs.filter(({ task }) => !taskSlots(task).length && (!task.startDate || task.startDate <= tomorrow))
     if (!available.length) return ask(scope + '没有明天可安排的未排期任务。已有排程保持不变。')
     if (!step.window || !/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/.test(step.window)) {
-      return ask(scope + '明天什么时候有空？也可输入 10:00-12:30。', ['09:00-12:00','14:00-18:00','19:00-21:00'].map(window => choice(window, { window })))
+      const windows = new Set(['09:00-12:00','14:00-18:00','19:00-21:00'])
+      const preferred = preferences && preferences.start + '-' + preferences.end
+      if (preferred) windows.delete(preferred)
+      return ask(scope + '明天什么时候有空？也可输入 10:00-12:30。', [
+        ...(preferred ? [choice('常用时段 · ' + preferred, {window:preferred})] : []),
+        ...Array.from(windows, window => choice(window, {window})),
+      ])
     }
     const [start, end] = step.window.split('-')
     if (start >= end) return ask('结束时间需要晚于开始时间，请重新输入。')
@@ -131,7 +137,7 @@ export function nextAction(projects: Project[], today: string, step: NextStep): 
     action: { type: 'task.update', target: { taskId: task.id, stageId: ref.stage.id, projectId: ref.project.id }, changes: { dueDate: step.date } } }
 }
 
-export function stageContext(projects: Project[], step: NextStep): AiChatContextPayload {
+export function stageContext(projects: Project[], step: NextStep, preferences?: import('./preferences').PlanningPreferences): AiChatContextPayload {
   const project = readProjects({ projects }, false).find(p => p.id === step.projectId)
   const stage = project?.stages.find(s => s.id === step.stageId)
   if (!project || !stage) throw new Error('目标阶段已变化，请重新选择')
@@ -139,6 +145,7 @@ export function stageContext(projects: Project[], step: NextStep): AiChatContext
   return {
     version: 1, generatedAt: new Date().toISOString(), truncated: tasks.length > (step.review ? 20 : 40),
     commands: [{ source: 'query_action_targets', data: {
+      ...(preferences ? { planningPreferences: preferences } : {}),
       project: project.title.slice(0,100), projectEnd: project.endDate,
       stage: stage.title.slice(0,100), stageEnd: stage.endDate,
       ...(step.goal === 'expand' ? {

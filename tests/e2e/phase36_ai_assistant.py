@@ -338,7 +338,10 @@ def run_desktop(browser, url, state):
         print(f"PASS assistant first data load completed in {round((time.monotonic() - data_load_started) * 1000)}ms")
         page.get_by_role("button", name="分析选项").click()
         page.locator(".agent-settings .select-control").wait_for()
-        page.locator(".agent-settings button.primary-btn").click()
+        page.locator(".planning-preferences summary").click()
+        page.get_by_label("近期目标").fill("准备实习")
+        page.get_by_label("可用时间从").fill("10:00")
+        page.get_by_role("button", name="保存记忆").click()
         for question, answer in [("感觉最近总在忙，能帮我理理吗", "每天有几小时？"), ("两小时", "已分析项目工作量"), ("那我应该先做哪个？", "优先推进测试项目"), ("今天 09:00 到 18:00 有哪些空档？", "已核对今天的空档")]:
             if question == "两小时":
                 page.locator(".agent-choices").get_by_text("两小时", exact=True).click()
@@ -354,6 +357,9 @@ def run_desktop(browser, url, state):
         page.locator(".agent-clarify").get_by_text("取消", exact=True).click()
         page.reload()
         page.wait_for_selector("text=优先推进测试项目", timeout=15000)
+        page.get_by_role("button", name="分析选项").click()
+        assert page.get_by_label("近期目标").input_value() == "准备实习"
+        page.locator(".agent-settings button.primary-btn").click()
         assert page.locator(".ai-assistant-message").count() == 10
         page.get_by_label("AI 助手输入框").fill("把刚才第二个任务延期三天")
         page.get_by_role("button", name="发送", exact=True).click()
@@ -750,7 +756,9 @@ def run_desktop(browser, url, state):
         page.get_by_role("button",name="采用建议").click()
         assert preview.get_by_label("截止日期").input_value() >= state["tomorrow"]
         page.locator(".stage-options input").nth(1).uncheck()
-        page.get_by_label("每日结束").fill("09:15")
+        assert page.get_by_label("每日开始").input_value() == "10:00"
+        assert state["chat_requests"][-1]["context"]["commands"][0]["data"]["planningPreferences"]["goal"] == "准备实习"
+        page.get_by_label("每日结束").fill("10:15")
         assert page.get_by_role("button", name="确认新增 2 项").is_disabled()
         assert "还差" in page.locator(".stage-review[role=alert]").inner_text()
         page.get_by_label("每日结束").fill("18:00")
@@ -779,6 +787,9 @@ def run_desktop(browser, url, state):
         assert not errors, errors
         relevant_console = [item for item in console_errors if "realtime/v1/websocket" not in item and "[PlanFlow sync]" not in item]
         assert not relevant_console, relevant_console
+        page.get_by_role("button", name="分析选项").click()
+        page.get_by_role("button", name="清除记忆").click()
+        assert not page.evaluate("Object.keys(localStorage).some(k=>k.startsWith('planflow-planning-preferences-v1:'))")
         print("PASS desktop streaming, markdown sanitization, clear and task/check-in candidates")
     finally:
         context.close()

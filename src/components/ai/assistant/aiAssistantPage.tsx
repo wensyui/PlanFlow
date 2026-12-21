@@ -4,6 +4,8 @@ import { rankRisk, riskRows } from '../../../lib/ai/agent/risk'
 import { reviseTaskBatch, suggestTaskBatch } from '../../../lib/ai/agent/nextAction'
 import { TaskBatchPreview } from './taskBatchPreview'
 import type { StageOptions } from '../../../lib/ai/actions/stageSchedule'
+import { loadPreferences, savePreferences, type PlanningPreferences } from '../../../lib/ai/agent/preferences'
+import { PreferenceEditor } from './planningPreferences'
 import { StagePlanPreview } from './stagePlanPreview'
 import { parseStagePlan, type StagePlan } from '../../../lib/ai/actions/protocol'
 import { buildStagePlan, buildTaskBatch } from '../../../lib/ai/actions/candidate'
@@ -233,7 +235,7 @@ function OperationStateNotice({
 }
 
 function AssistantOperation({
-  drafts, sending, onReview,
+  drafts, sending, onReview, preferences,
   message,
   projects,
   today,
@@ -245,6 +247,7 @@ function AssistantOperation({
   onNotify,
 }: {
   onReview?: (step: NextStep) => void
+  preferences?: PlanningPreferences
   drafts: Map<string, AiActionProposal[]>
   sending: boolean
   message: ChatMessage
@@ -338,7 +341,7 @@ function AssistantOperation({
 
   if (built.kind === 'action' && built.candidate.kind === 'expansion') {
     const { projectId, stageId, operationId } = built.candidate.candidate
-    return <StagePlanPreview sending={sending} feedback={message.retryStep?.review?.feedback}
+    return <StagePlanPreview preferences={preferences} sending={sending} feedback={message.retryStep?.review?.feedback}
       onReview={onReview && (feedback => onReview({ goal: 'expand', projectId, stageId,
         schedule: feedback.options.schedule, review: { proposalId: operationId, feedback } }))}
       plan={built.candidate.candidate} projects={projects} today={today} status={status} error={error}
@@ -445,12 +448,13 @@ export function AiAssistantPage({
   const [lastQuestion, setLastQuestion] = useState('')
   const [nearBottom, setNearBottom] = useState(true)
   const [mode, setMode] = useState<'auto' | 'agent' | 'chat'>('auto')
+  const [preferences, setPreferences] = useState(() => loadPreferences(userId))
   const [options, setOptions] = useState(false)
   const [native, setNative] = useState(true)
   const [budget, setBudget] = useState('')
   const generation = useRef<number | null>(null)
   const [nextStep, setNextStep] = useState<NextStep>()
-  const nextMenu = nextStep && nextAction(projects, today, nextStep)
+  const nextMenu = nextStep && nextAction(projects, today, nextStep, preferences)
   const canSuggest = mode === 'auto' && writeEnabled && serverWriteEnabled === true
   const [deferral, setDeferral] = useState<{ days: number; ids: string[] } | null>(null)
   const [references, setReferences] = useState<(ReferenceChoice & { proposalId?: string })[]>([])
@@ -895,7 +899,7 @@ export function AiAssistantPage({
       }
     }
     if (step && canSuggest) {
-      const result = nextAction(projects, today, step)
+      const result = nextAction(projects, today, step, preferences)
       setSendError('')
       if ('choices' in result) {
         resetFlow()
@@ -1067,6 +1071,7 @@ export function AiAssistantPage({
         }
         const run = turn.reader ?? new ReadAgent(createCommandContext(projects, { today, permissions: ['plan:read'] }),
           native, budget ? Number(budget) : undefined, JSON.stringify(switching ? [] : recent), mode === 'auto' && route === 'semantic')
+        run.preferences = preferences
         turn.reader = run
         let usage: AiChatStreamUsage | undefined
         let persisted = false
@@ -1097,7 +1102,7 @@ export function AiAssistantPage({
         await applyingCheckins.current.get(checkin.operation.proposalId)
         controller.signal.throwIfAborted()
       }
-      const context = step?.goal === 'extend' || step?.goal === 'expand' ? stageContext(projects, step) : suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
+      const context = step?.goal === 'extend' || step?.goal === 'expand' ? stageContext(projects, step, preferences) : suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
       let reviewed: { event: string; data: unknown } | undefined
       await streamAiChat(token, question, context, {
         planStep,
@@ -1328,7 +1333,7 @@ export function AiAssistantPage({
                   {message.agent.choices.map(choice => <button key={choice} type="button" onClick={() => void sendQuestion(choice)}>{choice}</button>)}
                   <button type="button" onClick={() => void sendQuestion('结束追问')}>结束追问</button>
                 </div>}
-              {message.role === 'assistant' && message.operation && <AssistantOperation drafts={batchDrafts.current} sending={sending}
+              {message.role === 'assistant' && message.operation && <AssistantOperation preferences={preferences} drafts={batchDrafts.current} sending={sending}
                 onReview={canSuggest && !flow.reader && !draft ? step => void sendQuestion('', undefined, step) : undefined}
                 message={message}
                 projects={projects}
@@ -1439,6 +1444,14 @@ export function AiAssistantPage({
           <option value="native">原生优先</option><option value="json">JSON 兼容</option></Select></label>
         <label>费用提醒（元）<input type="number" min="0.01" step="0.01" placeholder="不限" value={budget} onChange={e => setBudget(e.target.value)}/></label>
         <small>设置对新分析生效。每轮结束后检查，达到额度或价格未知时停止后续调用，单轮可能超额。</small>
+        {userId && <PreferenceEditor current={preferences} onSave={value => {
+          try {
+            savePreferences(userId, value)
+            setPreferences(value)
+            setOptions(false)
+            onNotify(value ? '已保存规划记忆' : '已清除规划记忆')
+          } catch { onNotify('浏览器无法保存偏好，请检查存储权限') }
+        }}/>}
         <button className="primary-btn" onClick={() => setOptions(false)}>完成</button>
       </div></Modal>}
     {confirmClearOpen && <Modal title="新建会话" onClose={() => { if (!clearLoading) setConfirmClearOpen(false) }}>

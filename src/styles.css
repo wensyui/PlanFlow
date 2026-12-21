@@ -3524,7 +3524,8 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
   .calendar-panel .calendar-head .text-btn { margin:0; padding:4px }
   .calendar-panel .calendar-head .icon-btn { width:32px; height:34px; min-width:32px }
   .calendar-panel .calendar-cell { padding:2px 1px; min-height:108px }
-  .calendar-panel .calendar-event { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; white-space:normal; overflow-wrap:anywhere; font-size:11px; line-height:1.28; padding:2px 1px; border-left-width:2px!important; margin-top:2px }
+  .calendar-panel .calendar-event { display:block; white-space:normal; font-size:11px; line-height:14px; padding:1px; border-left-width:2px!important; margin-top:2px }
+  .calendar-event-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; max-height:28px; overflow:hidden; overflow-wrap:anywhere; line-height:14px; pointer-events:none }
   .calendar-panel .calendar-more { padding:1px; font-size:10px }
   .phone-group,.phone-dates button,.phone-task-name { background:none; color:inherit; border:none; padding:0; min-width:0 }
   .phone-date+.phone-date { border-top:1px solid var(--line) }
@@ -3547,3 +3548,10 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
   .phone-dates b { display:block; margin-top:4px; font-size:14px }
   .phone-dates button[aria-pressed=true] { background:var(--accent); color:white }
 }
+
+.planning-preferences { padding:12px; border-radius:12px; background:var(--soft); border:1px solid var(--line); }
+.planning-preferences summary { cursor:pointer; font-weight:600; }
+.planning-preferences small { display:block; margin:8px 0; color:var(--night-hint,#676d81); }
+.planning-preferences label { margin:8px 0; }
+.agent-settings .planning-preferences input { min-width:0; color:var(--ink); background:var(--panel); }
+.agent-settings .planning-preferences input[type=checkbox] { width:18px; height:18px; accent-color:var(--accent); }
