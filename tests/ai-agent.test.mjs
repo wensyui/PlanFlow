@@ -26,6 +26,20 @@ try {
   ], { cwd: root, stdio: 'inherit' })
 
   const require = createRequire(import.meta.url)
+  {
+    const {memoryCommand} = require(path.join(outDir,'src/lib/ai/agent/preferences.js'))
+    const first = memoryCommand('记住我以后晚上七点到十点学习，周末休息')
+    assert.deepEqual(first.value,{start:'19:00',end:'22:00',weekdays:true,goal:''})
+    const update = memoryCommand('记住我的近期目标是准备暑期实习，周末也安排任务',first.value)
+    assert.deepEqual(update.value,{...first.value,goal:'准备暑期实习',weekdays:false})
+    assert.equal(memoryCommand('记住每天19:12到22:00').kind,'help')
+    assert.equal(memoryCommand('记住晚上十点到凌晨一点').kind,'help')
+    assert.equal(memoryCommand('记住我每天上午九点半到十一点学习').value.start,'09:30')
+    assert.equal(memoryCommand('查看我的规划记忆').kind,'view')
+    assert.equal(memoryCommand('清除记忆').kind,'clear')
+    assert.equal(memoryCommand('帮我创建一个学习项目'),undefined)
+    assert.equal(memoryCommand('清除记忆是什么意思'),undefined)
+  }
   const { ReadAgent } = require(path.join(outDir, 'src/lib/ai/agent/runtime.js'))
   {
     const { AgentFlow } = require(path.join(outDir, 'src/lib/ai/agent/flow.js'))

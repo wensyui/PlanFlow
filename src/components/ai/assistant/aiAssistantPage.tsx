@@ -4,8 +4,8 @@ import { rankRisk, riskRows } from '../../../lib/ai/agent/risk'
 import { reviseTaskBatch, suggestTaskBatch } from '../../../lib/ai/agent/nextAction'
 import { TaskBatchPreview } from './taskBatchPreview'
 import type { StageOptions } from '../../../lib/ai/actions/stageSchedule'
-import { loadPreferences, savePreferences, type PlanningPreferences } from '../../../lib/ai/agent/preferences'
-import { PreferenceEditor } from './planningPreferences'
+import { memoryCommand, type MemoryCommand, loadPreferences, savePreferences, type PlanningPreferences } from '../../../lib/ai/agent/preferences'
+import { MemoryPreview, PreferenceEditor } from './planningPreferences'
 import { StagePlanPreview } from './stagePlanPreview'
 import { parseStagePlan, type StagePlan } from '../../../lib/ai/actions/protocol'
 import { buildStagePlan, buildTaskBatch } from '../../../lib/ai/actions/candidate'
@@ -448,6 +448,7 @@ export function AiAssistantPage({
   const [lastQuestion, setLastQuestion] = useState('')
   const [nearBottom, setNearBottom] = useState(true)
   const [mode, setMode] = useState<'auto' | 'agent' | 'chat'>('auto')
+  const [memory, setMemory] = useState<MemoryCommand>()
   const [preferences, setPreferences] = useState(() => loadPreferences(userId))
   const [options, setOptions] = useState(false)
   const [native, setNative] = useState(true)
@@ -821,10 +822,33 @@ export function AiAssistantPage({
     }
   }
 
+  function commitPreferences(value?: PlanningPreferences) {
+    if (!userId) return
+    try {
+      savePreferences(userId, value)
+      setPreferences(value)
+      setOptions(false)
+      setMemory(undefined)
+      onNotify(value ? '已保存规划记忆' : '已清除规划记忆')
+    } catch { onNotify('浏览器无法保存偏好，请检查存储权限') }
+  }
+
   async function sendQuestion(text = input, selectedProposal?: string, selectedStep?: NextStep) {
     let question = text.trim()
     if ((!question && !selectedStep) || flow.busy || sending || conversationLoading || clearLoading) return
     if (!cloudSession || !userId) { onLogin(); return }
+    if (!selectedStep && !selectedProposal) {
+      const current = loadPreferences(userId)
+      const command = memoryCommand(question, current)
+      if (command?.kind === 'help') { setSendError(command.message); return }
+      if (command) {
+        setPreferences(current)
+        setMemory(command)
+        setInput('')
+        setSendError('')
+        return
+      }
+    }
     if (!configId) { setSendError('请先选择 AI 服务。'); return }
     if (serverChatEnabled === false) {
       setSendError('当前环境未启用 AI 聊天，请检查服务端配置。')
@@ -1428,7 +1452,7 @@ export function AiAssistantPage({
           />
           {sending
             ? <button type="button" className="secondary-btn" onClick={stopGeneration} aria-label="停止生成"><Square size={14}/></button>
-            : <button type="submit" className="primary-btn" disabled={conversationLoading || clearLoading || !input.trim() || !configId || serverChatEnabled === false} aria-label="发送"><Send size={15}/></button>}
+            : <button type="submit" className="primary-btn" disabled={conversationLoading || clearLoading || !input.trim() || ((!configId || serverChatEnabled === false) && !memoryCommand(input, preferences))} aria-label="发送"><Send size={15}/></button>}
         </div>
         <div className="ai-assistant-composer-actions">
           <small>{input.length}/{MAX_QUESTION_CHARS} · Enter 发送</small>
@@ -1437,6 +1461,7 @@ export function AiAssistantPage({
       <p className="ai-assistant-hint">对话保存在当前账号。分析按轮计费，修改任务前会请你确认。</p>
     </div>
 
+    {memory && <MemoryPreview command={memory} current={preferences} onClose={() => setMemory(undefined)} onSave={commitPreferences}/>}
     {options && <Modal title="分析设置" onClose={() => setOptions(false)}>
       <div className="agent-settings">
         <p>自动模式会根据问题调用只读工具。深度分析最多 8 轮，按轮计费。普通对话保留任务操作预览。</p>
@@ -1444,14 +1469,7 @@ export function AiAssistantPage({
           <option value="native">原生优先</option><option value="json">JSON 兼容</option></Select></label>
         <label>费用提醒（元）<input type="number" min="0.01" step="0.01" placeholder="不限" value={budget} onChange={e => setBudget(e.target.value)}/></label>
         <small>设置对新分析生效。每轮结束后检查，达到额度或价格未知时停止后续调用，单轮可能超额。</small>
-        {userId && <PreferenceEditor current={preferences} onSave={value => {
-          try {
-            savePreferences(userId, value)
-            setPreferences(value)
-            setOptions(false)
-            onNotify(value ? '已保存规划记忆' : '已清除规划记忆')
-          } catch { onNotify('浏览器无法保存偏好，请检查存储权限') }
-        }}/>}
+        {userId && <PreferenceEditor current={preferences} onSave={commitPreferences}/>}
         <button className="primary-btn" onClick={() => setOptions(false)}>完成</button>
       </div></Modal>}
     {confirmClearOpen && <Modal title="新建会话" onClose={() => { if (!clearLoading) setConfirmClearOpen(false) }}>
