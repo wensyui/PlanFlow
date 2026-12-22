@@ -1045,6 +1045,31 @@ try {
     assert.equal(provider.calls.length, 0)
   })
 
+  test('one-hour stage review preserves total work on successful and truncated model responses', async () => {
+    const row = {title:'验收',reason:'检查',dueDate:'2026-12-20',priority:'high',estimatedHours:2.5}
+    for (const reason of ['stop','length','oversize']) {
+      const tasks = [row,{...row,title:'测试',estimatedHours:reason==='oversize'?25:3}]
+      const parts = Array.from({length:6},(_,i)=>['步骤'+i,'成果'+i])
+      const model = new MockProvider([{type:'text',delta:reason==='length'?'{':JSON.stringify({parts})},{type:'finish',reason}])
+      const events = await collect(userId,{question:'复核阶段方案，拆成不超过一个小时的任务',feature:'auto',
+        context:{version:1,generatedAt:new Date().toISOString(),truncated:false,commands:[
+          {source:'query_action_targets',data:{review:{tasks,request:'拆成不超过一个小时的任务'}}}]},
+        taskDestination:{projectId:'p',stageId:'s',expand:true}},
+        makeDeps(new MockStore(await makeConfig()),model))
+      assert.equal(events.at(-1).event,'done')
+      if (reason==='oversize') {
+        assert.equal(model.calls.length,0)
+        assert.match(events.find(e=>e.event==='answer').data.delta,/分批/)
+        continue
+      }
+      assert.equal(model.calls[0].request.maxOutputTokens,8192)
+      const result = events.find(e=>e.event==='operation').data.operation
+      assert.deepEqual(result.tasks.map(t=>t.estimatedHours),[1,1,0.5,1,1,1])
+      assert.equal(result.tasks[0].title,reason==='stop'?'步骤0':'验收（1/3）')
+      if (reason==='length') assert.match(events.find(e=>e.event==='answer').data.delta,/分段/)
+    }
+  })
+
   test('scoped supplements accept simple task fields and ignore unrelated history', async () => {
     const conversationStore = new MockConversationStore()
     conversationStore.messages.push(historyMessage({ id: 'before', seq: 1, role: 'user', content: '无关历史' }))

@@ -149,7 +149,11 @@ export function stageContext(projects: Project[], step: NextStep, preferences?: 
       project: project.title.slice(0,100), projectEnd: project.endDate,
       stage: stage.title.slice(0,100), stageEnd: stage.endDate,
       ...(step.goal === 'expand' ? {
-        ...(step.review ? { review: step.review.feedback } : {}),
+        ...(step.review ? { review: step.review.feedback.tasks.length <= 5 ? step.review.feedback : {
+          ...step.review.feedback,
+          tasks: step.review.feedback.tasks.map(t => ({ ...t, reason: t.reason.slice(0,60) })),
+          corrections: step.review.feedback.corrections.slice(0,5),
+        } } : {}),
         stageStart: stage.startDate, projectStart: project.startDate,
         remainingHours: tasks.reduce((sum,t) => sum + (t.status === 'done' ? 0 : Math.max(0, (t.estimatedHours || 0) - (t.actualHours || 0))), 0),
         otherTasks: project.stages.filter(s => s.id !== stage.id).flatMap(s => s.tasks.map(t => t.title.slice(0,60))).slice(0,step.review ? 16 : 40),

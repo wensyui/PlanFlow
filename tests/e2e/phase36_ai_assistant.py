@@ -778,7 +778,13 @@ def run_desktop(browser, url, state):
         assert feedback["request"] == "细化验收标准"
         assert not page.locator(".stage-options input").nth(1).is_checked()
         assert page.locator(".stage-reflect").count() == 1
-        page.get_by_role("button", name="确认新增 2 项").click(timeout=5000)
+        page.get_by_label("复核要求").fill("拆成不超过一个小时的任务")
+        state["operation"]["tasks"] = [dict(row, title=name, estimatedHours=hours) for name,hours in [
+            ("发布检查",1),("核验日志",1),("记录异常",0.5),("上线回访",1),("整理反馈",1),("归档结果",0.5)]]
+        page.get_by_role("button", name="AI 复核", exact=True).click()
+        page.get_by_role("button", name="确认新增 6 项").click(timeout=8000)
+        assert wait_cloud(has_task("归档结果"))
+        assert state["chat_requests"][-1]["context"]["commands"][0]["data"]["review"]["request"] == "拆成不超过一个小时的任务"
         assert wait_cloud(has_task("发布检查")) and wait_cloud(has_task("上线回访"))
         assert wait_cloud(lambda projects: any(t["title"] == "发布检查" and t.get("plannedStart") and t.get("reminderEnabled") is False
             for p in projects for s in p.get("stages", []) for t in s["tasks"]))

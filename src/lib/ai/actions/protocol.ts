@@ -524,10 +524,12 @@ export interface StagePlan {
   tasks: { title: string; dueDate: string; priority: Priority; estimatedHours: number; reason: string }[]
 }
 
+export const MAX_STAGE_TASKS = 24
+
 export function parseStagePlan(input: unknown): StagePlan | null {
   if (!isPlainObject(input) || input.type !== 'stage.plan' || Object.keys(input).length !== 4 ||
       typeof input.projectId !== 'string' || !input.projectId || typeof input.stageId !== 'string' || !input.stageId ||
-      !Array.isArray(input.tasks) || !input.tasks.length || input.tasks.length > 5) return null
+      !Array.isArray(input.tasks) || !input.tasks.length || input.tasks.length > MAX_STAGE_TASKS) return null
   const tasks: StagePlan['tasks'] = []
   for (const row of input.tasks) {
     if (!isPlainObject(row) || Object.keys(row).length !== 5 ||
