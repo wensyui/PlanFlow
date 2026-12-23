@@ -3550,6 +3550,8 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 }
 
 .planning-preferences { padding:12px; border-radius:12px; background:var(--soft); border:1px solid var(--line); }
+.planning-break { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; align-items:center; gap:6px; margin:8px 0; }
+.agent-settings .planning-break input { width:100%; box-sizing:border-box; padding:6px 3px; }
 .planning-preferences summary { cursor:pointer; font-weight:600; }
 .planning-preferences small { display:block; margin:8px 0; color:var(--night-hint,#676d81); }
 .planning-preferences label { margin:8px 0; }

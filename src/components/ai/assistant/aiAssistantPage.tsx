@@ -355,7 +355,7 @@ function AssistantOperation({
       onCancel={() => { setStatus('cancelled'); setError(''); onPersistState(message, 'cancelled') }}/>
   }
   if (built.kind === 'action' && built.candidate.kind === 'schedule') {
-    return <AiSchedulePreview
+    return <AiSchedulePreview breaks={preferences?.breaks}
       candidate={built.candidate.candidate}
       status={status}
       error={error}
@@ -1115,6 +1115,14 @@ export function AiAssistantPage({
             return result
           }, guard, () => patchAssistant(assistantId, { analysis: true, agent: agentSnapshot(run) }))
           guard()
+          if (run.partialAnswer && !persisted) {
+            const saved = await aiRequestJson<{ persisted: boolean }>('/chat', token, {}, {
+              method:'POST', signal:controller.signal, headers:{ 'X-PlanFlow-Mode':'agent-read' },
+              body:JSON.stringify({ agentTurn:{ question, generation:generation.current, partialAnswer:answer, previousUsage:usage } }),
+            }).catch(() => null)
+            guard()
+            persisted = saved?.persisted === true
+          }
           outcome = 'complete'
           patchAssistant(assistantId, { status: 'complete', content: answer, usage: usage ?? (run.risk ? turnUsage() : null), ...(run.risk ? { model: '本地计算' } : {}), analysis: !run.direct, agent: run.direct ? undefined : agentSnapshot(run), persisted })
         } finally {
@@ -1126,7 +1134,7 @@ export function AiAssistantPage({
         await applyingCheckins.current.get(checkin.operation.proposalId)
         controller.signal.throwIfAborted()
       }
-      const context = step?.goal === 'extend' || step?.goal === 'expand' ? stageContext(projects, step, preferences) : suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today }).context
+      const context = step?.goal === 'extend' || step?.goal === 'expand' ? stageContext(projects, step, preferences) : suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today, breaks: preferences?.breaks }).context
       let reviewed: { event: string; data: unknown } | undefined
       await streamAiChat(token, question, context, {
         planStep,

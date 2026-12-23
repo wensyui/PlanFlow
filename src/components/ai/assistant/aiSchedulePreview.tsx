@@ -4,6 +4,7 @@ import type { ScheduleActionCandidate } from '../../../lib/ai/actions'
 import type { AiActionPreviewStatus } from './aiActionPreview'
 
 interface AiSchedulePreviewProps {
+  breaks?: import('../../../lib/ai/agent/preferences').DailyBreak[]
   candidate: ScheduleActionCandidate
   status: AiActionPreviewStatus
   error?: string
@@ -19,6 +20,7 @@ function timeOf(value: string): string {
 }
 
 export function AiSchedulePreview({
+  breaks,
   candidate,
   status,
   error,
@@ -28,6 +30,7 @@ export function AiSchedulePreview({
   onCancel,
   onReset,
 }: AiSchedulePreviewProps) {
+  const conflict = candidate.blocks.some(block => breaks?.some(b => timeOf(block.start) < b.end && timeOf(block.end) > b.start))
   const expired = status === 'preview'
     && Date.parse(now ?? new Date().toISOString()) > Date.parse(candidate.expiresAt)
   const taskCount = new Set(candidate.blocks.map(block => block.taskId)).size
@@ -68,6 +71,7 @@ export function AiSchedulePreview({
       确认时会重新检查任务状态、时间冲突、数据指纹和 10 分钟有效期。
     </p>
 
+    {conflict && <div className="ai-list-error" role="alert">排期与每日固定休息冲突，请重新生成。</div>}
     {expired && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>候选已过期，请重新生成。</span></div>}
     {status === 'failed' && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{error || '排期应用失败'}</span></div>}
     {status === 'applied' && <div className="ai-op-result success" role="status">
@@ -81,11 +85,11 @@ export function AiSchedulePreview({
       {(status === 'applied' || status === 'cancelled' || expired) && <button type="button" className="secondary-btn small" onClick={onReset}>关闭候选</button>}
       {status === 'failed' && <>
         <button type="button" className="secondary-btn small" onClick={onCancel}>取消</button>
-        <button type="button" className="primary-btn small" onClick={onConfirm}>重试</button>
+        <button type="button" className="primary-btn small" disabled={conflict} onClick={onConfirm}>重试</button>
       </>}
       {status === 'preview' && !expired && <>
         <button type="button" className="secondary-btn small" onClick={onCancel}>取消</button>
-        <button type="button" className="primary-btn small" onClick={onConfirm}>确认排期</button>
+        <button type="button" className="primary-btn small" disabled={conflict} onClick={onConfirm}>确认排期</button>
       </>}
     </div>
   </section>

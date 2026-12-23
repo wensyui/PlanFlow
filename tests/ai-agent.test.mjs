@@ -36,6 +36,10 @@ try {
     assert.equal(memoryCommand('记住晚上十点到凌晨一点').kind,'help')
     assert.equal(memoryCommand('记住我每天上午九点半到十一点学习').value.start,'09:30')
     assert.equal(memoryCommand('查看我的规划记忆').kind,'view')
+    const rest = memoryCommand('记住每天 12:00 到 13:30 午休，18:00 到 19:00 吃饭',first.value)
+    assert.equal(rest.value.start,first.value.start)
+    assert.deepEqual(rest.value.breaks,[{start:'12:00',end:'13:30'},{start:'18:00',end:'19:00'}])
+    assert.equal(memoryCommand('记住午休14:00到12:00').kind,'help')
     assert.equal(memoryCommand('清除记忆').kind,'clear')
     assert.equal(memoryCommand('帮我创建一个学习项目'),undefined)
     assert.equal(memoryCommand('清除记忆是什么意思'),undefined)
@@ -133,6 +137,8 @@ try {
     assert.equal(nextAction(projects, today, {goal:'relief'}).choices.length, 1)
     const schedule = {goal:'tomorrow', projectId:'p', window:'09:00-12:00'}
     const blocks = nextAction(projects, today, schedule).action.changes.blocks
+    const rest = {breaks:[{start:'10:15',end:'11:00'}]}
+    assert.ok(nextAction(projects,today,schedule,rest).action.changes.blocks.every(b=>b.end.slice(11)<='10:15'||b.start.slice(11)>='11:00'))
     const temporary = { ...projects[1], id:'__planflow_inbox__', isSystem:true }
     assert.deepEqual(nextAction([project, temporary], today, schedule).action.changes.blocks, blocks)
     const pending = { ...temporary, stages:[{id:'capture', tasks:[{...task, id:'temp'}]}] }
@@ -200,6 +206,10 @@ try {
     ...meta.planflowMeta, importantDays:[birthday, {...birthday,id:'old',archived:true}, {...birthday,id:'other',title:'纪念日'}],
   } }] }
   assert.equal(runTool('available_time', { ...dates, start:'09:30', end:'12:00' }, mixed).data.freeMinutes, 15)
+  const gaps = runTool('available_time',{...dates,start:'09:00',end:'15:00'},mixed,
+    [{start:'12:00',end:'13:00'},{start:'12:30',end:'13:30'}]).data
+  assert.deepEqual(gaps.days[0].gaps,['11:15–11:30','13:30–15:00'])
+  assert.equal(gaps.freeMinutes,105)
   const load = runTool('project_load', {}, mixed).data
   assert.equal(load.remainingHours, 2.75)
   assert.equal(load.inbox.remainingHours, 0.75)

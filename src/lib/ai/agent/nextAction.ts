@@ -1,3 +1,4 @@
+import { dailyBreaks } from './preferences'
 import type { AiChatContextPayload } from '../chatContextProtocol'
 import type { Project } from '../../../types'
 import { dateFromDayNumber, dateToDayNumber } from '../../../date'
@@ -92,6 +93,7 @@ export function nextAction(projects: Project[], today: string, step: NextStep, p
     if (start >= end) return ask('结束时间需要晚于开始时间，请重新输入。')
     const stamp = (m: number) => tomorrow + 'T' + clock(m)
     const occupied = projectTaskRefs(taskSources({ projects })).flatMap(({ task }) => taskSlots(task))
+    occupied.push(...dailyBreaks(tomorrow, preferences?.breaks))
     const blocks: AiScheduleBlock[] = []
     const limit = minutes(end)
     let cursor = Math.ceil(minutes(start) / 15) * 15

@@ -66,7 +66,21 @@ export async function handleChat(
     ? { ...dependencies, chatEnabled, writeEnabled }
     : createAiChatDependencies(env, serverChatRequestId(request))
   if (request.headers.get('X-PlanFlow-Mode') === 'agent-read') {
-    const { agentTurn, ...input } = body as AiChatInput & { agentTurn?: { previousUsage?: AiChatStreamUsage; question: string; generation: number; canFinish: boolean; canChat?: boolean; summarize?: boolean; risk?: { today: string; rows: unknown } } }
+    const { agentTurn, ...input } = body as AiChatInput & { agentTurn?: { partialAnswer?: string; previousUsage?: AiChatStreamUsage; question: string; generation: number; canFinish: boolean; canChat?: boolean; summarize?: boolean; risk?: { today: string; rows: unknown } } }
+    if (agentTurn?.partialAnswer !== undefined) {
+      const { partialAnswer, question, generation, previousUsage } = agentTurn
+      if (typeof question !== 'string' || !question.trim() || question.length > 4000 || !Number.isSafeInteger(generation) ||
+          typeof partialAnswer !== 'string' || !partialAnswer.startsWith('未能生成完整分析，以下为已核实的数据。') || partialAnswer.length > 16000) {
+        throw new HttpError(400, 'invalid_request', '无效的本地摘要')
+      }
+      // Only store a plain conversation pair, never a proposal or a billing record.
+      const usage = previousUsage ? turnUsage(undefined, { usage: {totalTokens:previousUsage.totalTokens},
+        costCny:previousUsage.costCny, usageRecorded:previousUsage.usageRecorded === true }) : undefined
+      const persisted = deps.store.saveAgentTurn && !request.signal.aborted
+        ? await deps.store.saveAgentTurn(auth.userId, generation, question.trim(), partialAnswer, '本地摘要', serverChatRequestId(request), usage).catch(() => false)
+        : false
+      return json({ persisted })
+    }
     if (agentTurn?.risk) {
       const answer = riskReport(agentTurn.risk.rows, agentTurn.risk.today)
       if (!answer || typeof agentTurn.question !== 'string' || agentTurn.question.length > 4000 || !wantsRiskRanking(agentTurn.question)) {

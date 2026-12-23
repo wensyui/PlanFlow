@@ -1,3 +1,4 @@
+import { dailyBreaks, type DailyBreak } from './preferences'
 import { dateFromDayNumber, dateToDayNumber, isDateString, localDateTimeString } from '../../../date'
 import { getPlanMeta } from '../../meta'
 import { computePeriodMetrics } from '../../statsMetrics'
@@ -37,7 +38,7 @@ export const nativeTools = agentTools.map(t => ({
   },
 }))
 
-function availability(context: AiCommandContext, first: number, last: number, start: string, end: string) {
+function availability(context: AiCommandContext, first: number, last: number, start: string, end: string, breaks: DailyBreak[]) {
   const intervals = projectTaskRefs(taskSources(context)).filter(r => r.task.status !== 'done')
     .flatMap(r => taskIntervals(r.task)).sort((a, b) => a.start - b.start)
   let freeMinutes = 0
@@ -55,7 +56,8 @@ function availability(context: AiCommandContext, first: number, last: number, st
       longestGapMinutes = Math.max(longestGapMinutes, (to - cursor) / 60000)
       gaps.push([cursor, to].map(t => t === until ? end : localDateTimeString(new Date(t)).slice(11, 16)).join('–'))
     }
-    for (const block of intervals) {
+    const reserved = dailyBreaks(date, breaks).map(b => ({start:Date.parse(b.start), end:Date.parse(b.end)}))
+    for (const block of [...intervals, ...reserved].sort((a,b) => a.start - b.start)) {
       if (block.start >= until) break
       if (block.end <= cursor) continue
       gap(block.start)
@@ -65,10 +67,10 @@ function availability(context: AiCommandContext, first: number, last: number, st
     freeMinutes += minutes
     days.push({ date, minutes, gaps })
   }
-  return { freeMinutes, longestGapMinutes, days }
+  return { freeMinutes, longestGapMinutes, days, excludedDailyBreaks: breaks }
 }
 
-export function runTool(command: string, args: Record<string, unknown>, context: AiCommandContext) {
+export function runTool(command: string, args: Record<string, unknown>, context: AiCommandContext, breaks: DailyBreak[] = []) {
   const tool = agentTools.find(t => t.name === command)
   const fail = (message: string) => ({ ok: false as const, command, error: { message } })
   const ok = (data: unknown) => ({ ok: true as const, command, data })
@@ -108,7 +110,7 @@ export function runTool(command: string, args: Record<string, unknown>, context:
   if (last < first || last - first >= 62) return fail('查询范围应为 1 至 62 天')
   if (command === 'available_time') {
     if (![start, ...(end === '24:00' ? [] : [end])].every(v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v)) || start >= end) return fail('请指定同一天的有效起止时间')
-    return ok(availability(context, first, last, start, end))
+    return ok(availability(context, first, last, start, end, breaks))
   }
   const meta = getPlanMeta([...context.projects])
   const matches = (x: { projectId?: string }) => !args.projectId || x.projectId === args.projectId

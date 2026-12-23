@@ -219,6 +219,7 @@ function commandParams(
 }
 
 export interface BuildChatContextOptions {
+  breaks?: import('./agent/preferences').DailyBreak[]
   intent?: AiChatIntent
   today?: string
   now?: string
@@ -286,7 +287,10 @@ export function buildChatContext(
       truncated = true
       continue
     }
-    const block: AiChatContextBlock = { source, data: result.data }
+    const data = options.breaks?.length && (source === 'query_action_targets' || source === 'query_daily_plan')
+      ? { ...(result.data as object), excludedDailyBreaks: options.breaks }
+      : result.data
+    const block: AiChatContextBlock = { source, data }
     const candidate = JSON.stringify({
       version: AI_CHAT_CONTEXT_VERSION,
       generatedAt,

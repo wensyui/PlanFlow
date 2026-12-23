@@ -660,8 +660,8 @@ export class AiAdminStore {
     const response = await this.request('ai_chat_messages', {
       method: 'POST',
       body: JSON.stringify([
-        { ...common, id: parent, role: 'user', content: question, client_message_id: 'agent-' + parent, reply_to_message_id: null },
-        { ...common, id: crypto.randomUUID(), role: 'assistant', content: answer, usage, client_message_id: null, reply_to_message_id: parent },
+        { ...common, id: parent, role: 'user', content: question, usage: null, client_message_id: 'agent-' + parent, reply_to_message_id: null },
+        { ...common, id: crypto.randomUUID(), role: 'assistant', content: answer, usage: usage ?? null, client_message_id: null, reply_to_message_id: parent },
       ]),
     })
     if (!response.ok) return false

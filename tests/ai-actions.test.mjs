@@ -192,6 +192,8 @@ try {
     const tasks = result.rows.filter(r=>r.checked).map(r=>r.task)
     assert.deepEqual(tasks.map(t=>t.dueDate), ['2026-12-14','2026-12-14'])
     assert.equal(stageSchedule(projects,{...plan,tasks},TODAY,opts).error,'')
+    const blocked = stageSchedule(projects,{...plan,tasks},TODAY,{...opts,breaks:[{start:'09:00',end:'10:00'}]})
+    assert.equal(blocked.slots.flat().length,0)
     assert.equal(reviewStage(projects,plan,result.rows,TODAY,opts).notes.length,0)
     const impossible = reviewStage(projects,plan,rows,TODAY,{...opts,end:'09:30'})
     assert.equal(impossible.shortage,1)

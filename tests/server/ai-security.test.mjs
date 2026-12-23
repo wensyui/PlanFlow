@@ -63,6 +63,27 @@ try {
   const tests = []
   const test = (name, fn) => tests.push([name, fn])
 
+  test('agent pair has matching REST columns and respects cleared conversation generations', async () => {
+    const store = Object.create(AiAdminStore.prototype)
+    store.getOrCreateConversation = async () => ({id:'conversation', generation:4})
+    store.trimChatMessages = async () => {}
+    let writes = 0
+    store.request = async (table, init) => {
+      writes++
+      assert.equal(table,'ai_chat_messages')
+      const [question,answer] = JSON.parse(init.body)
+      assert.deepEqual(Object.keys(question).sort(),Object.keys(answer).sort())
+      assert.equal(answer.reply_to_message_id,question.id)
+      assert.equal(question.usage,null)
+      assert.equal(answer.usage.totalTokens,12)
+      return new Response(null,{status:201})
+    }
+    for (const generation of [3,4]) {
+      assert.equal(await store.saveAgentTurn('owner',generation,'问题','回答','model','request',{totalTokens:12}),generation===4)
+    }
+    assert.equal(writes,1)
+  })
+
   test('AES-256-GCM keyring round-trips and uses independent IVs', async () => {
     const first = await encryptAiApiKey('sk-test-secret-value', { ...config, keyring })
     const second = await encryptAiApiKey('sk-test-secret-value', { ...config, keyring })

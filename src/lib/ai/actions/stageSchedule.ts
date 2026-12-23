@@ -1,3 +1,4 @@
+import { dailyBreaks, type DailyBreak } from '../agent/preferences'
 import type { PlannedSlot, Project } from '../../../types'
 import { dateFromDayNumber, dateToDayNumber } from '../../../date'
 import { taskSlots } from '../../plan'
@@ -5,6 +6,7 @@ import { schedulableProjects } from '../../schedulePlan'
 import type { StagePlan } from './protocol'
 
 export interface StageOptions {
+  breaks?: DailyBreak[]
   reminders: boolean
   schedule: boolean
   weekdays: boolean
@@ -46,6 +48,7 @@ function allocate(projects: readonly Project[], plan: StagePlan, today: string, 
     if ((stage.endDate && date > stage.endDate) || (project.endDate && date > project.endDate)) break
     const stamp = (m: number) => date + 'T' + String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0')
     const occupied = busy.filter(s => s.start < stamp(end) && s.end > stamp(start))
+    occupied.push(...dailyBreaks(date, options.breaks))
     for (let m = start; m < end; m += 15) {
       const next = queue.find(q => q.left > 0 && (flexible || q.task.dueDate >= date))
       if (!next) break

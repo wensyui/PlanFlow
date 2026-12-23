@@ -1,4 +1,11 @@
+export interface DailyBreak { start: string; end: string }
+
+export function dailyBreaks(date: string, breaks: DailyBreak[] = []) {
+  return breaks.map(b => ({ start: date + 'T' + b.start, end: date + 'T' + b.end }))
+}
+
 export interface PlanningPreferences {
+  breaks?: DailyBreak[]
   goal: string
   start: string
   end: string
@@ -9,6 +16,9 @@ export function validPreferences(value: unknown): value is PlanningPreferences {
   const p = value as Partial<PlanningPreferences> | null
   const clock = /^(?:[01]\d|2[0-3]):(?:00|15|30|45)$/
   return !!p && typeof p.goal === 'string' && p.goal.length <= 160 && typeof p.weekdays === 'boolean' &&
+    (p.breaks === undefined || (Array.isArray(p.breaks) && p.breaks.length <= 16 &&
+      p.breaks.every(b => b && typeof b.start === 'string' && typeof b.end === 'string' &&
+        clock.test(b.start) && clock.test(b.end) && b.start < b.end))) &&
     typeof p.start === 'string' && clock.test(p.start) && typeof p.end === 'string' && clock.test(p.end) && p.start < p.end
 }
 
@@ -20,7 +30,7 @@ export function loadPreferences(id: string | null): PlanningPreferences | undefi
     const stored = JSON.parse(localStorage.getItem(key(id)) || 'null')
     if (validPreferences(stored)) {
       const { goal, start, end, weekdays } = stored
-      return { goal, start, end, weekdays }
+      return { goal, start, end, weekdays, breaks: stored.breaks?.map(({ start, end }) => ({ start, end })) }
     }
   } catch { return }
 }
@@ -53,7 +63,7 @@ export function memoryCommand(input: string, current?: PlanningPreferences): Mem
   if (/^(?:清空|清除|忘掉|删除|忘记)(?:我的)?(?:规划)?(?:偏好|记忆)$/.test(text)) return {kind:'clear'}
   const prefix = /^(?:记住|记一下|更新规划记忆|修改规划偏好|设置规划偏好)[：:，, ]*/
   if (!prefix.test(text)) return
-  const value = { ...(current ?? {goal:'',start:'09:00',end:'18:00',weekdays:true}) }
+  const value: PlanningPreferences = { ...(current ?? {goal:'',start:'09:00',end:'18:00',weekdays:true}) }
   const help = (message: string): MemoryCommand => ({kind:'help',message})
   const fields = new Set<string>()
   for (const clause of text.replace(prefix,'').split(/[，,；;。]/)) {
@@ -71,12 +81,26 @@ export function memoryCommand(input: string, current?: PlanningPreferences): Mem
       fields.add('weekdays')
       continue
     }
-    const range = compact.replace(/^(?:每天|每日)?(?:(?:学习|工作|可用|规划)时[间段](?:是|为|改成|改为)?)?(?:从)?/,'')
+    if (/^(?:清空|取消|删除)(?:每日|每天)?(?:禁排|休息)时段$/.test(compact)) {
+      value.breaks = []
+      continue
+    }
+    const rest = /午休|午睡|吃饭|(?:吃)?[早午晚][餐饭]|休息|禁排|不(?:要)?安排任务|不排任务/g
+    const blocked = !!compact.match(rest)
+    const timeText = blocked ? compact.replace(rest,'').replace(/时间|时段|固定|是|为|和|并|要/g,'').replace(/^:|:$/g,'') : compact
+    const range = timeText.replace(/^(?:每天|每日)?(?:(?:学习|工作|可用|规划)时[间段](?:是|为|改成|改为)?)?(?:从)?/,'')
       .replace(/(?:学习|工作|有空|可用)$/,'').split(/到|至|[-~～—]/)
-    if (range.length !== 2 || fields.has('clock')) return help('未保存。支持近期目标、每天一个可用时段和周末安排，例如“记住我晚上七点到十点学习，周末休息”。')
+    if (range.length !== 2 || (!blocked && fields.has('clock'))) return help('未保存。支持近期目标、每日可用时间、休息时段和周末安排，例如“记住我晚上七点到十点学习，周末休息”。')
     const start = parseClock(range[0])
     const end = parseClock(range[1],start?.period)
     if (!start || !end) return help('请写明起止时间，例如“记住每天 19:00 到 22:00 学习”。')
+    if (blocked) {
+      if (!value.breaks?.some(b => b.start === start.time && b.end === end.time)) {
+        if ((value.breaks?.length ?? 0) >= 16) return help('最多可设置 16 个休息时段。')
+        value.breaks = [...(value.breaks ?? []), {start:start.time,end:end.time}]
+      }
+      continue
+    }
     value.start = start.time
     value.end = end.time
     fields.add('clock')

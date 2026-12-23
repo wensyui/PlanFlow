@@ -22,7 +22,8 @@ export function StagePlanPreview({ preferences, feedback, onReview, sending, aut
   onCancel: () => void
 }) {
   const [request, setRequest] = useState('')
-  const [options, setOptions] = useState<StageOptions>(feedback?.options ?? { schedule: autoSchedule, reminders: true, weekdays: preferences?.weekdays ?? true, start: preferences?.start ?? '09:00', end: preferences?.end ?? '18:00' })
+  const [draftOptions, setOptions] = useState<StageOptions>(feedback?.options ?? { schedule: autoSchedule, reminders: true, weekdays: preferences?.weekdays ?? true, start: preferences?.start ?? '09:00', end: preferences?.end ?? '18:00' })
+  const options = { ...draftOptions, breaks: preferences?.breaks }
   const [initial] = useState(() => {
     const original = plan.tasks.map(task => ({ task, checked: true }))
     return { original, ...reviewStage(projects, plan, original, today, options) }
@@ -54,6 +55,7 @@ export function StagePlanPreview({ preferences, feedback, onReview, sending, aut
       <label><input type="checkbox" checked={options.schedule} onChange={e => setOptions({...options, schedule:e.target.checked})}/>自动排程</label>
       <label><input type="checkbox" checked={options.reminders} onChange={e => setOptions({...options, reminders:e.target.checked})}/>到期提醒（按全局设置）</label>
       {options.schedule && <>
+        {!!options.breaks?.length && <small>每日避开 {options.breaks.map(b=>b.start+'–'+b.end).join('、')}</small>}
         <label><input type="checkbox" checked={options.weekdays} onChange={e => setOptions({...options, weekdays:e.target.checked})}/>跳过周末</label>
         <div><input type="time" step={900} aria-label="每日开始" value={options.start} onChange={e => setOptions({...options, start:e.target.value})}/>
           至<input type="time" step={900} aria-label="每日结束" value={options.end} onChange={e => setOptions({...options, end:e.target.value})}/></div>

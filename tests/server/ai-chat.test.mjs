@@ -396,6 +396,12 @@ try {
     assert.equal(body.persisted, true)
     assert.equal(saved[3], JSON.parse(body.reply).text)
     assert.match(saved[3], /测试项目/)
+    const partialAnswer = '未能生成完整分析，以下为已核实的数据。测试'
+    const partial = await callChat(makeRequest(owner, {
+      agentTurn:{question:'分析',generation:3,partialAnswer},
+    }, {headers:{'X-PlanFlow-Mode':'agent-read'}}),makeDeps(store,provider))
+    assert.equal((await partial.json()).persisted,true)
+    assert.equal(saved[3],partialAnswer)
     assert.equal(provider.calls.length, 0)
   })
 
