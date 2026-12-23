@@ -15,6 +15,7 @@ const TYPE_LABEL: Record<string, string> = {
   delete_task: '删除任务',
   'task.create': '创建任务',
   'task.update': '修改任务',
+  'task.transfer':'临时任务转入项目',
   'task.delete': '删除任务',
   'important_day.create':'创建重要日',
   'important_day.update':'修改重要日',
@@ -45,6 +46,11 @@ interface PreviewView {
 }
 
 function viewOf(candidate: FlatActionCandidate): PreviewView {
+  if (candidate.kind === 'transfer') {
+    const {type,title,destination,operationId,expiresAt} = candidate.candidate
+    return {type,target:title,fields:['位置'],before:{位置:'临时任务 · 收集箱'},after:{位置:destination},
+      requiresSecondConfirm:false, operationId, expiresAt}
+  }
   if (candidate.kind === 'task') {
     const item = candidate.candidate
     return {
@@ -132,15 +138,18 @@ interface AiActionPreviewProps {
   onReset: () => void
 }
 
-function draftOf(after: Record<string, unknown> | null): AiActionEditFields {
+function draftOf(after: Record<string, unknown> | null, visible: readonly string[]): AiActionEditFields {
   if (!after) return {}
   const fields: AiActionEditFields = {}
   if (typeof after.reminderEnabled === 'boolean') fields.reminderEnabled = after.reminderEnabled
   if (typeof after.reminderTime === 'string') fields.reminderTime = after.reminderTime
-  for (const key of ['title', 'description', 'category', 'color', 'startDate', 'endDate', 'dueDate', 'priority', 'status'] as const) {
+  for (const key of ['showOnHome','showOnCalendar'] as const) {
+    if (typeof after[key] === 'boolean') fields[key] = after[key]
+  }
+  for (const key of ['date','mode','repeat','title', 'description', 'category', 'color', 'startDate', 'endDate', 'dueDate', 'priority', 'status'] as const) {
     if (typeof after[key] === 'string') fields[key] = after[key] as string
   }
-  return fields
+  return Object.fromEntries(Object.entries(fields).filter(([key]) => visible.includes(key)))
 }
 
 const TASK_STATUSES = [
@@ -163,10 +172,10 @@ function FieldEditor({
   disabled: boolean
   onChange: (value: string) => void
 }) {
-  if (field==='mode') return modes[value as keyof typeof modes]
-  if (field==='repeat') return repeats[value as keyof typeof repeats]
-  if (field==='showOnHome'||field==='showOnCalendar') return value?'开启':'关闭'
-  if (field === 'reminderEnabled') return <Select aria-label="每日提醒" disabled={disabled} value={value} onChange={event => onChange(event.target.value)}>
+  if (field === 'mode' || field === 'repeat') return <Select aria-label={FIELD_LABEL[field]} value={value} disabled={disabled} onChange={event=>onChange(event.target.value)}>
+    {Object.entries(field === 'mode' ? modes : repeats).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+  </Select>
+  if (field === 'showOnHome' || field === 'showOnCalendar' || field === 'reminderEnabled') return <Select aria-label={FIELD_LABEL[field]} disabled={disabled} value={value} onChange={event => onChange(event.target.value)}>
     <option value="关闭">关闭</option><option value="开启">开启</option>
   </Select>
   if (field === 'reminderTime') return <input type="time" aria-label="提醒时间" value={value} disabled={disabled} onChange={event => onChange(event.target.value)}/>
@@ -188,7 +197,7 @@ function FieldEditor({
   if (field === 'color') {
     return <input type="color" value={value || '#6d75df'} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}/>
   }
-  if (field === 'startDate' || field === 'endDate' || field === 'dueDate') {
+  if (field === 'date' || field === 'startDate' || field === 'endDate' || field === 'dueDate') {
     return <input type="date" value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}/>
   }
   return <input type="text" value={value} disabled={disabled} onChange={event => onChange(event.target.value)} aria-label={FIELD_LABEL[field]}/>
@@ -206,20 +215,20 @@ export function AiActionPreview({
 }: AiActionPreviewProps) {
   const view = viewOf(candidate)
   const [deleteConfirmed, setDeleteConfirmed] = useState(false)
-  const [draft, setDraft] = useState<AiActionEditFields>(() => draftOf(view.after))
+  const [draft, setDraft] = useState<AiActionEditFields>(() => draftOf(view.after,view.fields))
   useEffect(() => {
     setDeleteConfirmed(false)
-    setDraft(draftOf(view.after))
+    setDraft(draftOf(view.after,view.fields))
   }, [view.operationId])
 
   const expired = status === 'preview' && Date.parse(now ?? new Date().toISOString()) > Date.parse(view.expiresAt)
   const isDanger = view.type.endsWith('.delete') || view.type === 'delete_task'
   const project = view.type.startsWith('project.')
-  const editable = candidate.kind!=='important_day' && status === 'preview' && !expired && Boolean(view.after) && !isDanger
+  const editable = candidate.kind!=='transfer' && (status === 'preview' || status === 'failed') && !expired && Boolean(view.after) && !isDanger
   const confirmDisabled = status !== 'preview' || expired || (view.requiresSecondConfirm && !deleteConfirmed)
 
   function setField(field: string, value: string) {
-    setDraft(current => ({ ...current, [field]: field === "reminderEnabled" ? value === "开启" : value, ...(field === "reminderTime" ? { reminderEnabled: true } : {}) }))
+    setDraft(current => ({ ...current, [field]: ["reminderEnabled","showOnHome","showOnCalendar"].includes(field) ? value === "开启" : value, ...(field === "reminderTime" ? { reminderEnabled: true } : {}) }))
   }
 
   return <section className="panel ai-op-preview" data-ai-action-preview>
@@ -245,13 +254,13 @@ export function AiActionPreview({
         const after = view.after
           ? (editable ? current : displayValue(field, view.after[field]))
           : '—（删除）'
-        const changed = Boolean(view.after) && Boolean(view.before) && before !== (editable ? current || '未设置' : after)
+        const changed = Boolean(view.after) && Boolean(view.before) && before !== (editable ? displayValue(field,rawCurrent) : after)
         return <div key={field} className={`ai-op-row ${changed ? 'changed' : ''}`} role="row">
           <span role="cell">{FIELD_LABEL[field] ?? field}</span>
           <span role="cell">{before}</span>
           <span role="cell" className={editable ? 'ai-op-edit-cell' : ''}>
             {editable
-              ? <FieldEditor field={field} value={current} project={project} disabled={status !== 'preview'} onChange={value => setField(field, value)}/>
+              ? <FieldEditor field={field} value={current} project={project} disabled={!editable} onChange={value => setField(field, value)}/>
               : after}
           </span>
         </div>
@@ -286,7 +295,7 @@ export function AiActionPreview({
       {(status === 'applied' || status === 'cancelled' || expired) && <button type="button" className="secondary-btn small" onClick={onReset}>关闭候选</button>}
       {status === 'failed' && <>
         <button type="button" className="secondary-btn small" onClick={onCancel}>取消</button>
-        <button type="button" className="primary-btn small" onClick={() => onConfirm()}>重试</button>
+        <button type="button" className="primary-btn small" onClick={() => onConfirm(editable ? draft : undefined)}>重试</button>
       </>}
       {status === 'preview' && !expired && <>
         <button type="button" className="secondary-btn small" onClick={onCancel}>取消</button>

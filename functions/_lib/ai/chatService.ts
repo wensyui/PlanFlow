@@ -63,7 +63,7 @@ export function buildAiChatSystemPrompt(boundary?: ChatContextBoundary): string 
   ].join('\n')
 }
 
-const INBOX_INSTRUCTION = '用户明确要求录入临时任务或收集箱事项时，用 task.create，target 固定为 {"projectId":"__planflow_inbox__","stageId":"__planflow_capture__"}，无需追问项目或阶段。未指定截止日期时不填 dueDate。用户要求安排临时任务时，用 schedule.plan，仅从上下文中此收集箱的未排期任务选择，保留已有安排。不得修改收集箱项目或阶段。'
+const INBOX_INSTRUCTION = '把临时任务转入项目时只用 task.transfer，target 包含收集箱的 taskId、目标 projectId 和 stageId，changes={}，不要复制或删除，项目或阶段不明确时先追问。修改或删除临时任务用 task.update 或 task.delete，指定收集箱的 projectId、stageId 和 taskId。用户明确要求录入临时任务或收集箱事项时，用 task.create，target 固定为 {"projectId":"__planflow_inbox__","stageId":"__planflow_capture__"}，无需追问项目或阶段。未指定截止日期时不填 dueDate。用户要求安排临时任务时，用 schedule.plan，仅从上下文中此收集箱的未排期任务选择，保留已有安排。不得修改收集箱项目或阶段。'
 const AI_WRITE_SYSTEM_PROMPT = [
   '本次任务是生成一个写操作候选，不是执行写操作。你不能执行任何修改，也不能声称已经执行。',
   '只输出一个 JSON 对象，不要 Markdown、代码块或解释。',
@@ -76,7 +76,7 @@ const AI_AUTO_OPERATION_PROMPT = [
   '本次请求已由服务端判定为业务操作。你不执行操作，只输出一个待用户确认的候选；不得声称已经创建、修改或删除成功。',
   '只输出一个 JSON 对象，不要 Markdown、代码块或解释，结构必须是：',
   '{"action":{"type":"操作类型","target":{...},"changes":{...}},"clarification":""}',
-  '可用操作类型：task.create / task.update / task.delete / important_day.create / important_day.update / important_day.delete / checkin_task.create / checkin_task.update / checkin_task.delete / project.create / project.update / plan.create / schedule.plan。',
+  '可用操作类型：task.create / task.update / task.transfer / task.delete / important_day.create / important_day.update / important_day.delete / checkin_task.create / checkin_task.update / checkin_task.delete / project.create / project.update / plan.create / schedule.plan。',
   'target 可用字段：dayTitle、taskId、taskTitle、projectId、projectTitle、stageId、stageTitle、checkinTaskId、checkinTaskTitle；优先使用上下文中的 ID，没有 ID 时可用唯一标题。',
   'changes 可用字段：title、description、category、color、startDate、endDate、dueDate、priority、status。仅 checkin_task.create/update 也允许 reminderEnabled（布尔值）、reminderTime（24小时 HH:mm）。设置打卡提醒必须修改指定打卡，开启提醒并填写时间，如每天8点用 08:00。关闭用 reminderEnabled=false。不可更换目标，目标不明确时追问。日期必须输出 YYYY-MM-DD，并根据上方“用户本地日期”换算“今天/明天/后天/本周/12月15日”等相对日期。',
   '排程必须避开 excludedDailyBreaks 中的每日固定休息时段，必要时拆分时间块。schedule.plan 的 target 必须是 {}；changes 必须是 {"date":"YYYY-MM-DD","windows":[{"start":"HH:mm","end":"HH:mm"}],"blocks":[{"projectId":"...","stageId":"...","taskId":"...","start":"YYYY-MM-DDTHH:mm","end":"YYYY-MM-DDTHH:mm"}]}；windows 可以是多个不连续时段，blocks 可以安排多个任务，也可以把同一任务拆成多个不重叠时间块；只能使用上下文中未完成、尚未排期任务的 ID；用户未指定任务时，可从这些任务中选择，但不得编造；一次最多 20 个时间块；日期或可用时间窗口不明确时必须追问，不得猜测，不得要求用户把多个时段改成连续窗口。',

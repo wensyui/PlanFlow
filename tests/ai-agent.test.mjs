@@ -12,6 +12,7 @@ try {
   const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc')
   execFileSync(process.execPath, [
     tsc,
+    path.join(root, 'src/lib/ai/agent/reviseItem.ts'),
     path.join(root, 'src/lib/ai/agent/nextAction.ts'),
     path.join(root, 'src/lib/ai/agent/runtime.ts'),
     path.join(root, 'src/lib/ai/agent/flow.ts'),
@@ -183,6 +184,14 @@ try {
   assert.equal(late.trace.length, 0)
   const { runTool } = require(path.join(outDir, 'src/lib/ai/agent/tools.js'))
   const day = '2026-12-17'
+  const {reviseItem, transferSuggestion} = require(path.join(outDir,'src/lib/ai/agent/reviseItem.js'))
+  const pendingDay = {state:'pending',operation:{type:'important_day.create',target:{},changes:{title:'生日',date:day}}}
+  assert.deepEqual(reviseItem([],day,'每年重复，在首页显示',pendingDay).changes,
+    {title:'生日',date:day,repeat:'yearly',showOnHome:true})
+  const pendingTemp = {state:'pending',operation:{type:'task.create',target:{projectId:'__planflow_inbox__',stageId:'__planflow_capture__'},changes:{title:'取件'}}}
+  assert.deepEqual(reviseItem([],day,'改到明天，设为高优先级',pendingTemp).changes,
+    {title:'取件',dueDate:'2026-12-18',priority:'high'})
+  assert.equal(reviseItem([],day,'明天有哪些任务？',pendingTemp),undefined)
   const task = { id: 't', title: 'test', status: 'doing', estimatedHours: 3, actualHours: 1,
     dueDate: '2026-12-16', steps: ['step'], cautions: [], plannedSlots: [
       { start: day+'T09:00', end: day+'T10:30' }, { start: day+'T10:00', end: day+'T11:00' },
@@ -199,7 +208,7 @@ try {
   const snapshot = JSON.stringify(context.projects)
   const temp = { ...task, id:'temp', title:'取件', estimatedHours:1, actualHours:0.25,
     plannedSlots:[{ start:day+'T10:45', end:day+'T11:15' }] }
-  const inbox = { id:'__planflow_inbox__', isSystem:true, status:'active', stages:[{ tasks:[temp] }] }
+  const inbox = { id:'__planflow_inbox__', isSystem:true, status:'active', stages:[{ id:"__planflow_capture__", tasks:[temp] }] }
   const birthday = { id:'birthday', title:'生日', date:'2020-12-18', mode:'auto', repeat:'yearly', reminderDays:[], milestones:[] }
   const meta = context.projects[1]
   const mixed = { ...context, projects:[context.projects[0], inbox, { ...meta, planflowMeta:{
@@ -210,6 +219,13 @@ try {
     [{start:'12:00',end:'13:00'},{start:'12:30',end:'13:30'}]).data
   assert.deepEqual(gaps.days[0].gaps,['11:15–11:30','13:30–15:00'])
   assert.equal(gaps.freeMinutes,105)
+  assert.equal(reviseItem(mixed.projects,day,'改到后天',{...pendingTemp,state:'applied',resultId:'temp'}).target.taskId,'temp')
+  assert.equal(reviseItem(mixed.projects,day,'每年重复',{...pendingDay,state:'applied',resultId:'birthday'}).type,'important_day.update')
+  const destination = {id:'p1',title:'求职',status:'active',stages:[{id:'s1',title:'准备',tasks:[]}]}
+  const move = transferSuggestion([inbox,destination],'把临时任务「取件」转入项目「求职」的阶段「准备」')
+  assert.deepEqual(move.target,{taskId:'temp',projectId:'p1',stageId:'s1'})
+  assert.deepEqual(transferSuggestion([inbox,destination],'再转到「求职」的「准备」阶段',{...pendingTemp,state:'applied',resultId:'temp'}),move)
+  assert.equal(typeof transferSuggestion([inbox,destination,destination],'把临时任务「取件」转入项目「求职」的阶段「准备」'),'string')
   const load = runTool('project_load', {}, mixed).data
   assert.equal(load.remainingHours, 2.75)
   assert.equal(load.inbox.remainingHours, 0.75)

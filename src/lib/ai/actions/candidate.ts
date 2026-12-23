@@ -1,3 +1,5 @@
+import { parseAiActionProposal } from './protocol'
+import { transferInboxTask } from '../../inboxTransfer'
 import type { PlanMeta, Project } from '../../../types'
 import { getPlanMeta, updatePlanMeta } from '../../meta'
 import { normalizeDays, type ImportantDay } from '../../importantDays'
@@ -113,6 +115,9 @@ type DayCandidate = Omit<CheckinActionCandidate,'kind'|'target'|'before'|'after'
 }
 
 export type SingleActionCandidate =
+  | {kind:'transfer'; candidate:{type:'task.transfer'; operationId:string; createdAt:string; expiresAt:string;
+      expectedDocumentFingerprint:string; target:{taskId:string; projectId:string; stageId:string};
+      title:string; destination:string; requiresSecondConfirm:false}}
   | {kind:'important_day'; candidate:DayCandidate}
   | { kind: 'task'; candidate: AiWriteCandidate }
   | { kind: 'checkin_task'; candidate: CheckinActionCandidate }
@@ -313,6 +318,16 @@ export function buildAiActionCandidate(
   const expiresAt = new Date(Date.parse(now) + ttlOf(options.ttlMs)).toISOString()
   const documentFingerprint = fingerprintProjects(projects)
 
+  if (action.type === 'task.transfer') {
+    const { taskId, projectId, stageId } = resolved.value.target
+    if (!taskId || !projectId || !stageId) return fail('转入目标不完整')
+    const check = transferInboxTask([...projects], taskId, projectId, stageId)
+    if (!check.projects) return fail(check.error)
+    const {taskTitle, projectTitle, stageTitle} = resolved.value.labels
+    return {ok:true,value:{kind:'transfer',candidate:{type:action.type,operationId,createdAt:now,expiresAt,
+      expectedDocumentFingerprint:documentFingerprint,target:{taskId,projectId,stageId},title:taskTitle!,
+      destination:projectTitle+' · '+stageTitle, requiresSecondConfirm:false}}}
+  }
   if (action.type.startsWith('task.')) {
     const built = buildWriteCandidate(projects, taskProposal(action, resolved.value.target), {
       permissions: new Set(['plan:write']),
@@ -439,6 +454,11 @@ export function buildAiActionCandidate(
 }
 
 export interface AiActionEditFields {
+  date?: string
+  mode?: string
+  repeat?: string
+  showOnHome?: boolean
+  showOnCalendar?: boolean
   title?: string
   description?: string
   category?: string
@@ -459,7 +479,13 @@ function candidateOperationId(candidate: SingleActionCandidate): string {
 
 /** Current values shown by the editable candidate card. */
 export function aiActionCandidateFields(candidate: SingleActionCandidate): AiActionEditFields {
-  if (candidate.kind === 'important_day') return {}
+  if (candidate.kind === 'transfer') return {}
+  if (candidate.kind === 'important_day') {
+    const day = candidate.candidate.after
+    if (!day) return {}
+    const {title,date,mode,repeat,showOnHome,showOnCalendar} = day
+    return {title,date,mode,repeat,showOnHome,showOnCalendar}
+  }
   if (candidate.kind === 'schedule') return {}
   if (candidate.kind === 'plan') return { plan: candidate.candidate.plan }
   if (candidate.kind === 'task') {
@@ -497,6 +523,7 @@ export function aiActionCandidateFields(candidate: SingleActionCandidate): AiAct
 }
 
 function actionTypeOf(candidate: SingleActionCandidate): AiActionType {
+  if (candidate.kind === 'transfer') return 'task.transfer'
   if (candidate.kind === 'schedule') return 'schedule.plan'
   if (candidate.kind === 'plan') return 'plan.create'
   if (candidate.kind === 'important_day' || candidate.kind === 'checkin_task' || candidate.kind === 'project') return candidate.candidate.type
@@ -505,7 +532,8 @@ function actionTypeOf(candidate: SingleActionCandidate): AiActionType {
 }
 
 function actionTargetOf(candidate: SingleActionCandidate): AiActionProposal['target'] {
-  if (candidate.kind === 'important_day') return {dayTitle:candidate.candidate.before?.title}
+  if (candidate.kind === 'transfer') return candidate.candidate.target
+  if (candidate.kind === 'important_day') return candidate.candidate.before ? {dayTitle:candidate.candidate.before.title} : {}
   if (candidate.kind === 'schedule' || candidate.kind === 'plan') return {}
   if (candidate.kind === 'task') {
     const target = candidate.candidate.target
@@ -576,7 +604,14 @@ export function editAiActionCandidate(
   projects: readonly Project[],
   options: BuildActionOptions,
 ): AiWriteResult<SingleActionCandidate> {
-  if (candidate.kind==='important_day') return fail('请重新生成重要日预览')
+  if (candidate.kind==='transfer') return fail('请重新选择转入位置')
+  if (candidate.kind === 'important_day') {
+    if (!candidate.candidate.after) return fail('删除预览不可编辑')
+    const parsed = parseAiActionProposal({type:candidate.candidate.type,target:actionTargetOf(candidate),
+      changes:{...aiActionCandidateFields(candidate),...fields}})
+    if ('error' in parsed) return fail(parsed.error)
+    return buildAiActionCandidate(projects,parsed.value,{...options,operationId:candidate.candidate.operationId})
+  }
   const merged = { ...aiActionCandidateFields(candidate), ...fields }
   const type = actionTypeOf(candidate)
   return buildAiActionCandidate(projects, {
@@ -738,6 +773,12 @@ export function executeAiActionCandidate(
       : { ok: true, value: { projects: executed.value.projects, resultId: executed.value.taskId } }
   }
 
+  if (candidate.kind === 'transfer') {
+    const {taskId,projectId,stageId} = candidate.candidate.target
+    const moved = transferInboxTask([...projects], taskId, projectId, stageId)
+    if (!moved.projects) return fail(moved.error)
+    return {ok:true,value:{projects:moved.projects,resultId:taskId}}
+  }
   if (candidate.kind==='important_day') {
     const {before,after,operationId}=candidate.candidate
     const id=before?.id??options.newTaskId??('day-'+operationId)

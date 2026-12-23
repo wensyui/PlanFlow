@@ -1033,6 +1033,15 @@ try {
     const body = { question: '调整截止日期', feature: 'auto', clientMessageId: 'next-task', suggestedAction }
     const events = await collect(userId, body, deps)
     assert.deepEqual(events.find(e => e.event === 'operation').data.operation, suggestedAction)
+    for (const suggestion of [
+      {type:'task.transfer',target:{projectId:'p',stageId:'s',taskId:'t'},changes:{}},
+      {type:'important_day.create',target:{},changes:{title:'生日',date:'2026-12-20',repeat:'yearly'}},
+      {type:'task.update',target:{projectId:'__planflow_inbox__',stageId:'__planflow_capture__',taskId:'t'},changes:{priority:'high'}},
+    ]) {
+      const revised = await collect(userId,{...body,clientMessageId:'revise-'+suggestion.type,suggestedAction:suggestion},deps)
+      assert.deepEqual(revised.find(e=>e.event==='operation').data.operation,suggestion)
+      assert.equal(revised.at(-1).data.persisted,true)
+    }
     const batch = { type: 'task.batch', actions: [suggestedAction, { ...suggestedAction, target: { ...suggestedAction.target, taskId: 't2' } }] }
     const bulk = await collect(userId, { ...body, clientMessageId: 'batch-test', suggestedAction: batch }, deps)
     assert.deepEqual(bulk.find(e => e.event === 'operation').data.operation, batch)

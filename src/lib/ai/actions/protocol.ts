@@ -5,6 +5,7 @@ export const AI_ACTION_TYPES = [
   'task.create',
   'task.update',
   'task.delete',
+  'task.transfer',
   'important_day.create', 'important_day.update', 'important_day.delete',
   'checkin_task.create',
   'checkin_task.update',
@@ -441,6 +442,7 @@ export function parseAiActionProposal(
     const targetAllowed: Record<AiActionType, readonly string[]> = {
       'task.create': ['projectId', 'projectTitle', 'stageId', 'stageTitle'],
       'task.update': ['taskId', 'taskTitle', 'projectId', 'projectTitle', 'stageId', 'stageTitle'],
+      'task.transfer': ['taskId','taskTitle','projectId','projectTitle','stageId','stageTitle'],
       'task.delete': ['taskId', 'taskTitle', 'projectId', 'projectTitle', 'stageId', 'stageTitle'],
       'important_day.create': [],
       'important_day.update': ['dayTitle'],
@@ -457,6 +459,7 @@ export function parseAiActionProposal(
       'task.create': ['title', 'startDate', 'dueDate', 'priority', 'status'],
       'task.update': ['title', 'startDate', 'dueDate', 'priority', 'status'],
       'task.delete': [],
+      'task.transfer': [],
       'checkin_task.create': ['title', 'description', 'startDate', 'endDate', 'reminderEnabled', 'reminderTime'],
       'checkin_task.update': ['title', 'description', 'startDate', 'endDate', 'reminderEnabled', 'reminderTime'],
       'important_day.create': ['title','date','mode','repeat','showOnHome','showOnCalendar'],
@@ -469,7 +472,10 @@ export function parseAiActionProposal(
       'schedule.plan': ['date', 'windows', 'availableStart', 'availableEnd', 'blocks'],
     }
     const target = readTarget(value.target, targetAllowed[type])
-    if (['task.update', 'task.delete'].includes(type) && !target.taskId && !target.taskTitle) {
+    if (type === 'task.transfer' && (!(target.projectId || target.projectTitle) || !(target.stageId || target.stageTitle))) {
+      return fail('请指定转入的项目和阶段')
+    }
+    if (['task.update', 'task.delete', 'task.transfer'].includes(type) && !target.taskId && !target.taskTitle) {
       return fail('请指定要操作的任务')
     }
     if (['checkin_task.update', 'checkin_task.delete'].includes(type)

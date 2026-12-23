@@ -43,6 +43,7 @@ export function classifyAiIntent(question: unknown): AiChatIntent {
   const text = normalize(question)
   if (!text) return 'chat'
   if (isExplanationQuestion(text)) return 'chat'
+  if (/临时任务|收集箱/.test(text) && /转入|移入|转到|移到|归入|放入|修改|改成|改为|改到|删除|移除|标记|设为/.test(text)) return 'operation'
   if (/重要日|倒计时|正计时|纪念日|生日/.test(text)&&/添加|增加|新建|创建|新增|删除|移除|修改|更新|改为|改到|改成|隐藏|显示|展示/.test(text)) return 'operation'
   if (/打卡|常驻/.test(text) && /提醒/.test(text) && /增加|添加|开启|取消|关闭|设置|改成|改为|修改|每天.{0,6}点提醒/.test(text)) return 'operation'
   const planExplicit = /(项目计划|学习计划|复习计划|备考计划|训练计划|考研计划|拆解[\s\S]{0,20}(目标|计划|项目|阶段|任务|子任务)|制定[\s\S]{0,20}(计划|方案)|设计[\s\S]{0,20}(计划|方案|路线)|规划[\s\S]{0,20}(计划|方案|路线图)|(规划|制定|拆解|设计)[\s\S]{0,30}(考研|复习|备考|学习|论文|课程|训练|习惯))/

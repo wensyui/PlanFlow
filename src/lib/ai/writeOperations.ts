@@ -186,7 +186,7 @@ export function buildWriteCandidate(
   const capturing = proposal.type==='create_task' && proposal.projectId===inboxId && proposal.stageId===inboxStage
   const project = projects.find(item => item.id === proposal.projectId) ?? (capturing?emptyInbox():undefined)
   if (!project) return fail('not_found', '项目不存在')
-  if (lockedProject(project) && !(capturing && project.isSystem && !project.isTemplate && project.status!=='archived')) return fail('project_locked', '归档、模板或系统项目不可修改')
+  if (lockedProject(project) && !(proposal.projectId===inboxId && proposal.stageId===inboxStage && project.isSystem && !project.isTemplate && project.status!=='archived')) return fail('project_locked', '归档、模板或系统项目不可修改')
   const stage = project.stages.find(item => item.id === proposal.stageId)
   if (!stage) return fail('not_found', '阶段不存在')
 
@@ -290,7 +290,7 @@ export function validateWriteCandidate(
   const capturing = candidate.type==='create_task' && candidate.target.projectId===inboxId && candidate.target.stageId===inboxStage
   const project = projects.find(item => item.id === candidate.target.projectId) ?? (capturing?emptyInbox():undefined)
   if (!project) return fail('not_found', '项目不存在')
-  if (lockedProject(project) && !(capturing && project.isSystem && !project.isTemplate && project.status!=='archived')) return fail('project_locked', '归档、模板或系统项目不可修改')
+  if (lockedProject(project) && !(candidate.target.projectId===inboxId && candidate.target.stageId===inboxStage && project.isSystem && !project.isTemplate && project.status!=='archived')) return fail('project_locked', '归档、模板或系统项目不可修改')
   const stage = project.stages.find(item => item.id === candidate.target.stageId)
   if (!stage) return fail('not_found', '阶段不存在')
 

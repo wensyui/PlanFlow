@@ -140,6 +140,20 @@ try {
   const tests = []
   const test = (name, fn) => tests.push([name, fn])
 
+  test('important day cards revalidate date, recurrence and visibility before applying',()=>{
+    const projects = projectsWithMeta()
+    const day = buildAiActionCandidate(projects,{type:'important_day.create',target:{},changes:{title:'生日',date:TODAY}},options())
+    assert.equal(day.ok,true)
+    assert.equal(editAiActionCandidate(day.value,{date:'2026-02-30'},projects,options()).ok,false)
+    const edited = editAiActionCandidate(day.value,{repeat:'yearly',showOnHome:true,showOnCalendar:false},projects,options())
+    assert.equal(edited.ok,true,JSON.stringify(edited))
+    const saved = executeAiActionCandidate(edited.value,projects,options())
+    const item = getPlanMeta(saved.value.projects).importantDays[0]
+    assert.equal(item.repeat,'yearly')
+    assert.equal(item.showOnHome,true)
+    assert.equal(item.showOnCalendar,false)
+  })
+
   test('inbox capture creates only after confirmation and supports a schedule preview',()=>{
     const target={projectId:'__planflow_inbox__',stageId:'__planflow_capture__'}
     const projects=projectsWithMeta()
@@ -153,6 +167,18 @@ try {
     const next=result.value.projects
     const task=next.find(p=>p.id===target.projectId).stages[0].tasks[0]
     assert.equal(task.capturedOn,TODAY)
+    const edit = buildAiActionCandidate(next,{type:'task.update',target:{...target,taskId:task.id},changes:{priority:'high'}},options())
+    assert.equal(edit.ok,true,JSON.stringify(edit))
+    assert.equal(executeAiActionCandidate(edit.value,next,options()).ok,true)
+    const transfer = parseAiActionProposal({type:'task.transfer',target:{taskId:task.id,projectId:'p1',stageId:'s1'},changes:{}})
+    assert.equal(transfer.ok,true)
+    const preview = buildAiActionCandidate(next,transfer.value,options())
+    assert.equal(preview.ok,true,JSON.stringify(preview))
+    const moved = executeAiActionCandidate(preview.value,next,options())
+    assert.equal(moved.ok,true,JSON.stringify(moved))
+    assert.equal(moved.value.projects.find(p=>p.id===target.projectId).stages[0].tasks.length,0)
+    assert.deepEqual(moved.value.projects.find(p=>p.id==='p1').stages[0].tasks.at(-1),task)
+    assert.equal(executeAiActionCandidate(preview.value,moved.value.projects,options()).ok,false)
     const action=parseAiActionProposal({type:'schedule.plan',target:{},changes:{date:TODAY,windows:[{start:'14:00',end:'17:00'}],
       blocks:[{...target,taskId:task.id,start:TODAY+'T14:00',end:TODAY+'T14:30'}]}},{today:TODAY})
     assert.equal(action.ok,true)

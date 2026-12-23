@@ -175,7 +175,21 @@ export function resolveAiAction(
     }
   }
 
-  const found = findTask(workProjects, target)
+  const inbox = projects.filter(p => p.id === inboxId && p.isSystem && !p.isTemplate && p.status !== 'archived')
+  if (action.type === 'task.transfer') {
+    const source = findTask(inbox, target)
+    const project = findProject(workProjects, target)
+    const stage = project && findStage(project, target)
+    if (!source || source.stage.id !== inboxStage || (target.taskTitle && !sameTitle(source.task.title,target.taskTitle)))
+      return {ok:false,error:'临时任务不存在或名称不唯一，请指定收集箱中的任务'}
+    if (!project || !stage || (target.projectTitle && !sameTitle(project.title,target.projectTitle)) ||
+        (target.stageTitle && !sameTitle(stage.title,target.stageTitle))) return {ok:false,error:'转入项目或阶段不存在或名称不唯一'}
+    return {ok:true,value:{action,target:{taskId:source.task.id,projectId:project.id,stageId:stage.id},
+      labels:{taskTitle:source.task.title,projectTitle:project.title,stageTitle:stage.title}}}
+  }
+  const sources = target.projectId === inboxId || target.stageId === inboxStage ? inbox
+    : target.projectId ? workProjects : [...workProjects,...inbox]
+  const found = findTask(sources, target)
   if (!found) {
     const title = clean(target.taskTitle)
     const candidates = workProjects.flatMap(project => project.stages.flatMap(stage => stage.tasks

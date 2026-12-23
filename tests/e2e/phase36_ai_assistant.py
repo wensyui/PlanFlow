@@ -793,6 +793,32 @@ def run_desktop(browser, url, state):
         assert not errors, errors
         relevant_console = [item for item in console_errors if "realtime/v1/websocket" not in item and "[PlanFlow sync]" not in item]
         assert not relevant_console, relevant_console
+        state["operation"] = {"type":"task.create","target":{"projectId":"__planflow_inbox__","stageId":"__planflow_capture__"},"changes":{"title":"临时取件"}}
+        submit_goal("新增临时任务「临时取件」")
+        latest = page.locator(".ai-assistant-message.assistant").last
+        latest.get_by_role("button",name="优先级",exact=True).wait_for(timeout=10000)
+        state["operation"] = None
+        submit_goal("再设为高优先级")
+        latest.get_by_role("button",name="优先级",exact=True).wait_for(timeout=10000)
+        assert state["chat_requests"][-1]["suggestedAction"]["changes"]["priority"] == "high"
+        latest.get_by_role("button",name="确认应用").click()
+        assert wait_cloud(has_task("临时取件"))
+        submit_goal("再转入项目「测试项目」的阶段「阶段一」")
+        latest.get_by_text("临时任务转入项目",exact=True).wait_for(timeout=10000)
+        latest.get_by_role("button",name="确认应用").click()
+        assert wait_cloud(lambda projects: [p["id"] for p in projects if has_task("临时取件")([p])] == ["lab-p1"])
+        state["operation"] = {"type":"important_day.create","target":{},"changes":{"title":"纪念日","date":"2027-01-01"}}
+        submit_goal("新增重要日「纪念日」")
+        latest.get_by_label("日期",exact=True).wait_for(timeout=10000)
+        state["operation"] = None
+        submit_goal("每年重复，在首页显示")
+        latest.get_by_label("日期",exact=True).wait_for(timeout=10000)
+        assert state["chat_requests"][-1]["suggestedAction"]["changes"]["repeat"] == "yearly"
+        latest.get_by_label("日期",exact=True).fill("2027-02-01")
+        latest.get_by_role("button",name="确认应用").click()
+        assert wait_cloud(lambda projects:any(d.get("date")=="2027-02-01" and d.get("showOnHome") and d.get("repeat")=="yearly"
+            for p in projects for d in p.get("planflowMeta",{}).get("importantDays",[]))), (latest.inner_text(), [p.get("planflowMeta",{}).get("importantDays") for p in STATE["data"]["ai-user"]])
+        print("PASS inbox revision, transfer and important day editor")
         page.get_by_role("button", name="分析选项").click()
         page.get_by_role("button", name="清除记忆").click()
         assert not page.evaluate("Object.keys(localStorage).some(k=>k.startsWith('planflow-planning-preferences-v1:'))")

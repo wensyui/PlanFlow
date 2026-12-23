@@ -313,7 +313,11 @@ function parseStreamInput(input: AiChatStreamInput): ParsedStreamInput {
     const batch = parseTaskBatch(input.suggestedAction)
     const parsed = batch ? { ok: true as const, value: batch } : parseAiActionProposal(input.suggestedAction)
     if (!parsed.ok || input.feature !== 'auto' || planQuestion || input.reviseCheckin || input.appliedCheckinId ||
-      !(parsed.value.type === 'task.batch' || parsed.value.type === 'schedule.plan' || (parsed.value.type === 'task.update' && parsed.value.target.taskId &&
+      !(parsed.value.type === 'task.batch' || parsed.value.type === 'schedule.plan' ||
+        (parsed.value.type === 'task.transfer' && parsed.value.target.taskId && parsed.value.target.projectId && parsed.value.target.stageId) ||
+        parsed.value.type === 'important_day.create' || parsed.value.type === 'important_day.update' ||
+        ((parsed.value.type === 'task.create' || parsed.value.type === 'task.update') &&
+          parsed.value.target.projectId === '__planflow_inbox__' && parsed.value.target.stageId === '__planflow_capture__') || (parsed.value.type === 'task.update' && parsed.value.target.taskId &&
         parsed.value.target.projectId && parsed.value.target.stageId && parsed.value.changes.dueDate && Object.keys(parsed.value.changes).length === 1))) {
       throw invalidRequest('不支持该分析建议')
     }

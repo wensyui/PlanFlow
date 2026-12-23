@@ -1,3 +1,4 @@
+import { reviseItem, transferSuggestion } from '../../../lib/ai/agent/reviseItem'
 import { turnUsage, type AiChatStreamUsage } from '../../../lib/ai/chat/protocol'
 import { actionGoal, nextAction, stageContext, type NextStep } from '../../../lib/ai/agent/nextAction'
 import { rankRisk, riskRows } from '../../../lib/ai/agent/risk'
@@ -717,7 +718,7 @@ export function AiAssistantPage({
     const appliedAt = state === 'applied' ? new Date().toISOString() : message.operation?.appliedAt ?? null
     if (!proposalId || !message.serverId) return
     const appliedCheckin = state === 'applied' && resultId && (message.operation?.operation as {type?: string})?.type?.startsWith('checkin_task.')
-    if (appliedCheckin) patchAssistant(message.id, { operation: { ...message.operation, state, appliedAt, resultId } })
+    if (state === 'applied' && resultId) patchAssistant(message.id, { operation: { ...message.operation, state, appliedAt, resultId } })
     const saving = (async () => {
       try {
         const token = await getAccessToken()
@@ -880,9 +881,18 @@ export function AiAssistantPage({
     const batch = revision ?? (allowBatch ? suggestTaskBatch(projects, today, question) : undefined)
     if (typeof batch === 'string') { setSendError(batch); return }
     if (batch && !batch.actions.length) { setSendError('没有符合条件的未完成任务。'); return }
-    let suggestedAction: AiActionProposal | TaskBatch | undefined = batch
+    const transfer = allowBatch && !batch ? transferSuggestion(projects,question,lastReply?.operation ?? undefined) : undefined
+    if (typeof transfer === 'string') { setSendError(transfer); return }
+    const item = !transfer && allowBatch && !batch && lastReply?.role === 'assistant' && lastReply.status === 'complete' && lastReply.operation?.proposalId
+      ? reviseItem(projects, today, question, lastReply.operation) : undefined
+    if (typeof item === 'string') { setSendError(item); return }
+    if (item && lastReply.operation?.state === 'pending' && Date.now()-Date.parse(lastReply.createdAt)>600000) {
+      setSendError('原预览已过期，请重新指定任务或重要日。')
+      return
+    }
+    let suggestedAction: AiActionProposal | TaskBatch | undefined = transfer ?? item ?? batch
     const priorAnalysis = lastReply?.role === 'assistant' && !lastReply.operation && lastReply.status === 'complete' ? lastReply.content : ''
-    const goal = !batch && !selectedStep && canSuggest && !flow.reader && !draft ? actionGoal(question, priorAnalysis) : undefined
+    const goal = !suggestedAction && !selectedStep && canSuggest && !flow.reader && !draft ? actionGoal(question, priorAnalysis) : undefined
     let step = selectedStep
     if (goal) {
       const active = readProjects({ projects }, false)
@@ -935,7 +945,7 @@ export function AiAssistantPage({
       question = result.question
     }
     setNextStep(undefined)
-    if (!batch && !step && mode === 'auto' && lastReply?.role === 'assistant' && lastReply.status === 'complete' && !flow.reader) {
+    if (!suggestedAction && !step && mode === 'auto' && lastReply?.role === 'assistant' && lastReply.status === 'complete' && !flow.reader) {
       const choices = resolveReference(question, lastReply.content, readProjects({ projects }, false))
       if (choices.length > 1) {
         resetFlow()
@@ -988,9 +998,9 @@ export function AiAssistantPage({
       setDeferral(null)
     }
     const revise = /^(?:那|还是|请|把)?(?:每天|每日|周末|持续|改为|改成|改学|换成|目标改为|主题改为|从.+开始|周期|调整为|不休息|下周一开始|明天开始|截止到)/.test(question)
-    const prior = step || batch || switching ? undefined : draft ?? (revise ? flow.priorPlan : undefined)
+    const prior = step || suggestedAction || switching ? undefined : draft ?? (revise ? flow.priorPlan : undefined)
     const reminder = mode === 'auto' && checkinReminderEdit(question)
-    const checkin = step || batch ? undefined : selectedProposal && reminder
+    const checkin = step || suggestedAction ? undefined : selectedProposal && reminder
       ? messages.find(m => m.operation?.proposalId === selectedProposal && m.operation.state === 'pending')
       : checkinDraft(question)
     if (reminder && !checkin && !draft && (!flow.reader || selectedProposal)) {
@@ -1015,8 +1025,8 @@ export function AiAssistantPage({
       setSendError('未找到刚才应用的打卡，请指定打卡名称。')
       return
     }
-    const previousPreview = revision ? lastReply : checkin ?? (prior && flow.previewId ? messages.find(m => m.operation?.proposalId === flow.previewId) : undefined)
-    const plan = !step && !batch && mode === 'auto' && !flow.reader ? planInput(question, today, prior) : undefined
+    const previousPreview = revision || item ? lastReply : checkin ?? (prior && flow.previewId ? messages.find(m => m.operation?.proposalId === flow.previewId) : undefined)
+    const plan = !suggestedAction && !step && mode === 'auto' && !flow.reader ? planInput(question, today, prior) : undefined
     if (plan) {
       if (goalSummary(plan).length > MAX_QUESTION_CHARS - 100) { setSendError('补充后内容过长，请精简。'); return }
       if (!clarification(plan)) {
@@ -1029,7 +1039,7 @@ export function AiAssistantPage({
       : undefined
     if (question.length > MAX_QUESTION_CHARS) { setSendError('补充后内容过长，请精简。'); return }
     const epoch = getAiCacheEpoch(userId)
-    const route = mode === 'agent' || flow.reader ? 'analysis' : mode === 'chat' || plan || checkin || step || batch ? 'stream'
+    const route = mode === 'agent' || flow.reader ? 'analysis' : mode === 'chat' || plan || checkin || step || suggestedAction ? 'stream'
       : autoRoute(question, !switching && !!messages[messages.length - 1]?.analysis)
     const useAgent = route !== 'stream'
     if (!prior && flow.previewId) flow.reset()
@@ -1160,8 +1170,8 @@ export function AiAssistantPage({
               return
             }
             turn.proposal = data.proposalId
-            if (data.operation?.type === (revision ? 'task.batch' : checkin ? (checkin.operation?.operation as {type?: string})?.type : 'plan.create') && data.proposalId && previousPreview?.operation?.state === 'pending'
-              && (revision || checkin || flow.previewId === previousPreview.operation.proposalId) && previousPreview.operation.proposalId !== data.proposalId) {
+            if (data.operation?.type === (item ? item.type : revision ? 'task.batch' : checkin ? (checkin.operation?.operation as {type?: string})?.type : 'plan.create') && data.proposalId && previousPreview?.operation?.state === 'pending'
+              && (item || revision || checkin || flow.previewId === previousPreview.operation.proposalId) && previousPreview.operation.proposalId !== data.proposalId) {
               patchAssistant(previousPreview.id, { operation: { ...previousPreview.operation, state: 'cancelled' } })
               persistOperationState(previousPreview, 'cancelled')
             }
