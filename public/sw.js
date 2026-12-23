@@ -33,7 +33,7 @@ self.addEventListener('message', event => {
 
 function pushTargetFromData(data) {
   if (!data || typeof data !== 'object') return null
-  if (data.page === 'schedule' || data.page === 'today' || data.page === 'checkin') return { page: data.page }
+  if (data.page === 'schedule' || data.page === 'today' || data.page === 'checkin' || data.page === 'important-days') return { page: data.page }
   if (typeof data.projectId !== 'string' || typeof data.stageId !== 'string' || typeof data.taskId !== 'string') return null
   return { projectId: data.projectId, stageId: data.stageId, taskId: data.taskId }
 }

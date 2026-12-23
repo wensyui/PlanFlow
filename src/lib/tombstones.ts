@@ -51,6 +51,7 @@ export function isTombstoned(item: { id: string; copiedFrom?: string }, ids: Set
 }
 
 export function filterTombstonedMeta(meta: PlanMeta): PlanMeta {
+  const dayIds = tombstoneIdSet(meta, 'importantDay')
   const timeIds = tombstoneIdSet(meta, 'timeEntry')
   const focusIds = tombstoneIdSet(meta, 'focusSession')
   const checkinRecordIds = tombstoneIdSet(meta, 'checkinRecord')
@@ -58,6 +59,7 @@ export function filterTombstonedMeta(meta: PlanMeta): PlanMeta {
   const reviewIds = tombstoneIdSet(meta, 'review')
   return {
     ...meta,
+    importantDays: meta.importantDays?.filter(item => !isTombstoned(item, dayIds)),
     timeEntries: meta.timeEntries.filter(item => !isTombstoned(item, timeIds)),
     focusSessions: meta.focusSessions.filter(item => !isTombstoned(item, focusIds)),
     checkinRecords: meta.checkinRecords.filter(item => !isTombstoned(item, checkinRecordIds)),
@@ -77,12 +79,13 @@ export function withoutTombstonedProjects(projects: ProjectLike[], meta: PlanMet
 interface ProjectLike { id: string }
 
 /** Remove tombstones for objects explicitly restored by the user. */
-export function releaseTombstonesForRestore(meta: PlanMeta, projectIds: Set<string>, timeIds: Set<string>, focusIds: Set<string>, checkinRecordIds: Set<string>, checkinTaskIds: Set<string>, reviewIds: Set<string>): PlanMeta {
+export function releaseTombstonesForRestore(meta: PlanMeta, projectIds: Set<string>, timeIds: Set<string>, focusIds: Set<string>, checkinRecordIds: Set<string>, checkinTaskIds: Set<string>, reviewIds: Set<string>, dayIds = new Set<string>()): PlanMeta {
   const kept = (meta.tombstones ?? []).filter(item => {
     if (item.kind === 'project') return !projectIds.has(item.id)
     if (item.kind === 'timeEntry') return !timeIds.has(item.id)
     if (item.kind === 'focusSession') return !focusIds.has(item.id)
     if (item.kind === 'checkinRecord') return !checkinRecordIds.has(item.id)
+    if (item.kind === 'importantDay') return !dayIds.has(item.id)
     if (item.kind === 'checkinTask') return !checkinTaskIds.has(item.id)
     return !reviewIds.has(item.id)
   })

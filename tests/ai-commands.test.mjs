@@ -180,10 +180,10 @@ try {
   const tests = []
   const test = (name, fn) => tests.push([name, fn])
 
-  test('registry exposes exactly eight read-only commands with schemas', () => {
+  test('registry exposes exactly nine read-only commands with schemas', () => {
     const names = listCommands().map(command => command.name).sort()
     assert.deepEqual(names, [
-      'query_action_targets', 'query_calendar', 'query_checkin', 'query_daily_plan',
+      'query_action_targets', 'query_calendar', 'query_checkin', 'query_daily_plan', 'query_important_days',
       'query_projects', 'query_reminders', 'query_stats', 'query_tasks',
     ])
     for (const command of listCommands()) {

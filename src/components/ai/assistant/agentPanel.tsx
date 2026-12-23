@@ -5,7 +5,7 @@ import { asksAvailability, type ReadAgent } from '../../../lib/ai/agent/runtime'
 
 const names: Record<string, string> = {
   project_risk: '项目风险对比', query_projects: '项目进度', query_tasks: '任务清单', query_calendar: '日历', query_daily_plan: '每日计划',
-  query_stats: '周期统计', query_reminders: '到期提醒', query_checkin: '打卡记录', task_detail: '任务详情',
+  query_stats: '周期统计', query_reminders: '到期提醒', query_important_days: '重要日', query_checkin: '打卡记录', task_detail: '任务详情',
   project_load: '项目工作量', history_hours: '历史工时', review_history: '周复盘', available_time: '空闲时间',
 }
 

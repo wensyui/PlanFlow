@@ -149,7 +149,53 @@ try {
     ...overrides,
   })
 
+  const {normalizeDays,homeDays,occurrence,timing}=require(path.join(outDir,'lib','importantDays.js'))
+  const [event]=normalizeDays([{id:'event',title:'考试',date:'2024-01-31',repeat:'monthly',showOnHome:'true',pinned:true}])
   const tests = [
+    ['important day push requires opt-in, scheduled time and matching day',()=>{
+      const doc=upsertPlanMeta([],{...defaultPlanMeta(),importantDays:[event,{...event,id:'push',pushEnabled:true,reminderDays:[3]}]})
+      const collect=(time,day='2024-01-28')=>collectPushReminders(doc,day,{localTime:time})
+      assert.equal(collect('08:59').length,0)
+      assert.equal(collect('09:00','2024-01-29').length,0)
+      const notices=collect('09:00')
+      assert.equal(notices.length,1)
+      assert.equal(buildPushMessage(notices[0]).data.page,'important-days')
+      assert.equal(collectPushReminders(doc,'2024-01-28',{pagesOnly:true}).length,0)
+    }],
+    ['important days require explicit home opt-in and exclude archived items',()=>{
+      const visible={...event,showOnHome:true}
+      assert.deepEqual(homeDays([event,visible,{...visible,archived:true}],'2024-02-01'),[visible])
+    }],
+    ['lunar recurrence preserves month/day and falls back when leap month is absent',()=>{
+      const d={...event,repeat:'lunar',date:'2024-02-10'}
+      assert.equal(occurrence(d,'2025-01-01'),'2025-01-29')
+      assert.equal(occurrence(d,'2025-01-30'),'2026-02-17')
+      assert.equal(occurrence({...d,date:'2025-07-25'},'2026-01-01'),occurrence({...d,date:'2025-06-25'},'2026-01-01'))
+    }],
+    ['weekday display excludes weekends and keeps calendar reminder offsets',()=>{
+      const d={...event,repeat:'none',date:'2026-12-28',weekdaysOnly:true,reminderDays:[3]}
+      assert.equal(timing(d,'2026-12-25').label,'还有 1 个工作日')
+      assert.equal(timing(d,'2026-12-25').reminder,'还有 3 天')
+      assert.equal(timing(d,'2026-12-21').label,'还有 5 个工作日')
+      assert.equal(timing(d,d.date).label,'就是今天')
+    }],
+    ['important days preserve recurring anchors across month ends and leap years',()=>{
+      assert.equal(occurrence(event,'2024-02-01'),'2024-02-29')
+      assert.equal(occurrence(event,'2024-03-01'),'2024-03-31')
+      assert.equal(occurrence({...event,date:'2024-02-29',repeat:'yearly'},'2025-02-01'),'2025-02-28')
+      assert.equal(occurrence({...event,repeat:'weekly'},'2024-02-01'),'2024-02-07')
+      assert.equal(timing(event,'2024-02-29').label,'就是今天')
+      assert.equal(timing({...event,mode:'countup',includeStartDay:true,milestones:[2]},'2024-02-01').reminder,'第 2 天')
+      assert.equal(timing({...event,repeat:'none'},'2024-02-01').label,'已过 1 天')
+    }],
+    ['important days merge independent edits and suppress deleted copies',()=>{
+      const doc=(importantDays,tombstones=[])=>upsertPlanMeta([],{...defaultPlanMeta(),importantDays,tombstones})
+      const base=doc([event])
+      const local=doc([],[{kind:'importantDay',id:event.id,deletedAt:new Date().toISOString()}])
+      const remote=doc([{...event,title:'modified'},{...event,id:'second'}])
+      const result=mergeProjectDocuments(base,local,remote,()=> 'copy')
+      assert.deepEqual(getPlanMeta(result.merged).importantDays.map(d=>d.id),['second'])
+    }],
     ['valid demo data round-trips without changes', () => {
       const result = normalizeProjects(demo())
       assert.deepEqual(result.projects, demo())

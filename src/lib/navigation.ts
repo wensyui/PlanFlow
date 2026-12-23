@@ -3,6 +3,7 @@ export type AppPage =
   | 'project-list'
   | 'projects'
   | 'calendar'
+  | 'important-days'
   | 'schedule'
   | 'checkin'
   | 'stats'
@@ -15,7 +16,7 @@ export type AppPage =
   | 'more'
 
 export const APP_PAGES: AppPage[] = [
-  'home', 'project-list', 'projects', 'calendar', 'schedule',
+  'home', 'project-list', 'projects', 'calendar', 'important-days', 'schedule',
   'checkin', 'stats', 'reviews', 'templates', 'settings', 'ai', 'assistant', 'data-management', 'more',
 ]
 
@@ -24,6 +25,7 @@ export const PAGE_TITLES: Record<AppPage, string> = {
   'project-list': '项目',
   projects: '项目详情',
   calendar: '日历',
+  'important-days': '重要日',
   schedule: '每日计划',
   checkin: '常驻打卡',
   stats: '复盘统计',
@@ -41,12 +43,13 @@ export const PRIMARY_PAGES: AppPage[] = ['home', 'project-list', 'calendar', 'ch
 
 /** Pages reached from 「我的」 or a deeper entry. They hide the primary bottom nav on mobile. */
 export const SECONDARY_PAGES: AppPage[] = [
-  'schedule', 'templates', 'stats', 'reviews', 'settings', 'ai', 'assistant', 'data-management',
+  'important-days', 'schedule', 'templates', 'stats', 'reviews', 'settings', 'ai', 'assistant', 'data-management',
 ]
 
 /** Fallback parent when a secondary page is opened directly (no in-app history entry). */
 export const PAGE_PARENTS: Partial<Record<AppPage, AppPage>> = {
   projects: 'project-list',
+  'important-days': 'more',
   schedule: 'more',
   templates: 'more',
   stats: 'more',

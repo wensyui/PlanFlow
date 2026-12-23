@@ -6,6 +6,7 @@ export interface ResolvedActionTarget {
   projectId?: string
   stageId?: string
   taskId?: string
+  dayId?: string
   checkinTaskId?: string
 }
 
@@ -98,6 +99,12 @@ export function resolveAiAction(
   const workProjects = liveProjects(projects)
   const target = action.target
 
+  if (action.type.startsWith('important_day.')) {
+    if (action.type==='important_day.create') return {ok:true,value:{action,target:{},labels:{}}}
+    const matches=(getPlanMeta([...projects]).importantDays??[]).filter(d=>!d.archived&&d.title===target.dayTitle)
+    if (matches.length!==1) return {ok:false,error:matches.length?'有重名重要日，请先在重要日页面区分名称':'找不到该重要日'}
+    return {ok:true,value:{action,target:{dayId:matches[0].id},labels:{}}}
+  }
   if (action.type === 'checkin_task.create') {
     return { ok: true, value: { action, target: {}, labels: {} } }
   }

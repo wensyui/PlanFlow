@@ -1,3 +1,4 @@
+import { rank, timing } from '../../importantDays'
 import type { Priority, ProjectStatus, Status } from '../../../types'
 import { dateToDayNumber, isDateString } from '../../../date'
 import { allTasks, doneCount, taskSlots } from '../../plan'
@@ -559,6 +560,16 @@ function runReminderQuery(context: AiCommandContext, params: ReminderQueryParams
 }
 
 // ---------------------------------------------------------------------------
+// Important days expose only the date and display fields needed for a read-only answer.
+function runDayQuery(context: AiCommandContext, params: {limit:number}) {
+  const days = (getPlanMeta([...context.projects]).importantDays ?? []).filter(d=>!d.archived)
+  const items = days.sort((a,b)=>rank(a,context.today)-rank(b,context.today)).slice(0,params.limit).map(d=>{
+    const t = timing(d,context.today)
+    return { title:clipText(d.title), date:d.date, repeat:d.repeat, occurrence:t.date, label:t.label }
+  })
+  return { today:context.today, items, total:days.length, truncated:items.length<days.length }
+}
+
 // query_checkin
 // ---------------------------------------------------------------------------
 
@@ -751,6 +762,18 @@ register(defineCommand({
   parameters: reminderQueryParameters,
   parse: parseReminderQuery,
   execute: runReminderQuery,
+}))
+
+register(defineCommand({
+  name: 'query_important_days',
+  description: '查询未归档的重要日、倒计时、正计时与下次纪念日期。',
+  parameters: [{name:'limit', type:'integer', required:false, description:'返回条数', minimum:1, maximum:AI_COMMAND_MAX_ITEMS}],
+  parse(input:unknown) {
+    const record=asObject(input)
+    assertKeys(record,['limit'])
+    return {limit:optionalInteger(record,'limit','limit',AI_COMMAND_DEFAULT_LIMIT,1,AI_COMMAND_MAX_ITEMS)}
+  },
+  execute: runDayQuery,
 }))
 
 register(defineCommand({

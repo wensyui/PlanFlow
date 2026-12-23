@@ -111,6 +111,8 @@ function mergeMetaValue(base: PlanMeta | undefined, local: PlanMeta | undefined,
   const reviews = mergeById(baseMeta.reviews, localMeta.reviews, remoteMeta.reviews, makeId, preserveOneSided)
   const timeEntries = mergeById(baseMeta.timeEntries, localMeta.timeEntries, remoteMeta.timeEntries, makeId, preserveOneSided)
   const focusSessions = mergeById(baseMeta.focusSessions, localMeta.focusSessions, remoteMeta.focusSessions, makeId, preserveOneSided)
+  const importantDays = mergeById(baseMeta.importantDays, localMeta.importantDays, remoteMeta.importantDays, makeId, preserveOneSided)
+  copies += importantDays.copies
   const checkinTasks = mergeById(baseMeta.checkinTasks, localMeta.checkinTasks, remoteMeta.checkinTasks, makeId, preserveOneSided)
   const checkinRecords = mergeById(baseMeta.checkinRecords, localMeta.checkinRecords, remoteMeta.checkinRecords, makeId, preserveOneSided)
   copies += reviews.copies + timeEntries.copies + focusSessions.copies + checkinTasks.copies + checkinRecords.copies
@@ -188,6 +190,7 @@ function mergeMetaValue(base: PlanMeta | undefined, local: PlanMeta | undefined,
     tombstones: pruneTombstones(tombstones),
     hourlySummaries: mergeHourlySummaryLists(baseMeta.hourlySummaries, localMeta.hourlySummaries, remoteMeta.hourlySummaries),
     checkinSummaries: mergeCheckinSummaryLists(baseMeta.checkinSummaries, localMeta.checkinSummaries, remoteMeta.checkinSummaries),
+    importantDays: importantDays.items,
     overdueMarks,
     ...(baseMeta.legacyReviewsMigrated || localMeta.legacyReviewsMigrated || remoteMeta.legacyReviewsMigrated ? { legacyReviewsMigrated: true } : {}),
   }

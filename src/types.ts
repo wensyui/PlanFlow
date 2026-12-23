@@ -82,7 +82,7 @@ export interface PomodoroSettings {
   longBreakEvery: number
 }
 
-export type TombstoneKind = 'project' | 'timeEntry' | 'focusSession' | 'checkinRecord' | 'checkinTask' | 'review'
+export type TombstoneKind = 'importantDay' | 'project' | 'timeEntry' | 'focusSession' | 'checkinRecord' | 'checkinTask' | 'review'
 
 export interface Tombstone {
   id: string
@@ -154,6 +154,7 @@ export interface PlanMeta {
   activeTimer: ActiveTimer | null
   activePomodoro: ActivePomodoro | null
   pomodoroSettings: PomodoroSettings
+  importantDays?: import('./lib/importantDays').ImportantDay[]
   checkinTasks: CheckinTask[]
   checkinRecords: CheckinRecord[]
   tombstones?: Tombstone[]

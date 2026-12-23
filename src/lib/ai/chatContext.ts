@@ -52,6 +52,13 @@ const RULES: readonly SelectionRule[] = [
     combinations: [['逾期', '任务'], ['到期', '任务'], ['今天', '截止']],
   },
   {
+    command: 'query_important_days',
+    priority: 1,
+    strong: ['重要日','倒计时','正计时','纪念日','生日还有','距离生日'],
+    weak: [],
+    combinations: [['距离','还有几天'],['距离','还有多少天']],
+  },
+  {
     command: 'query_checkin',
     priority: 3,
     strong: ['打卡', '签到', '常驻任务', '打卡记录', '哪些打卡', '今天打卡'],
@@ -192,6 +199,7 @@ function commandParams(
         compare: true,
         trendCount: 2,
       }
+    case 'query_important_days': return {limit:20}
     case 'query_checkin':
       return {
         date: relativeDate(text, today),
@@ -244,6 +252,7 @@ export function buildChatContext(
   const scored = selectContextCommands(text)
   const forced: AiChatContextSource[] = [
     'query_action_targets',
+    ...(/重要日|倒计时|正计时|纪念日|生日/.test(text)?['query_important_days' as const]:[]),
     ...(/(打卡|签到|常驻)/.test(text) ? ['query_checkin' as const] : []),
   ]
   const selected: AiChatContextSource[] = intent === 'operation'

@@ -355,6 +355,7 @@ try {
 
   test('commands are selected by combined intent scoring', () => {
     const expectations = [
+      ['最近有哪些重要日', 'query_important_days'],
       ['今天有什么安排', 'query_daily_plan'],
       ['提醒我一下有哪些逾期任务', 'query_reminders'],
       ['帮我看看今天的任务', 'query_tasks'],
@@ -371,7 +372,7 @@ try {
       assert.ok(built.context.commands.some(block => block.source === expected))
     }
     assert.deepEqual([...AI_CHAT_CONTEXT_SOURCES].sort(), [
-      'query_action_targets', 'query_calendar', 'query_checkin', 'query_daily_plan',
+      'query_action_targets', 'query_calendar', 'query_checkin', 'query_daily_plan', 'query_important_days',
       'query_projects', 'query_reminders', 'query_stats', 'query_tasks',
     ])
   })

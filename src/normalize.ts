@@ -1,3 +1,4 @@
+import { normalizeDays } from './lib/importantDays'
 import { normalizeReminders, validTime } from './lib/reminders'
 import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinSummary, CheckinTask, FocusSession, HourlySummary, OverdueMark, PlanMeta, PomodoroSettings, Priority, Project, QuadrantLevel, Stage, Status, Subtask, Task, TimeEntry, Review, Tombstone } from './types'
 import { isDateString, isDateTimeLocal, localDateString } from './date'
@@ -288,7 +289,7 @@ function normalizeCheckinRecord(raw: unknown, index: number, ctx: Ctx): CheckinR
 
 function normalizeTombstone(raw: unknown, index: number, ctx: Ctx): Tombstone | null {
   if (!isPlainObject(raw)) { repair(ctx, `删除标记 ${index + 1} 不是对象，已忽略`); return null }
-  const kinds = ['project', 'timeEntry', 'focusSession', 'checkinRecord', 'checkinTask', 'review'] as const
+  const kinds = ['importantDay', 'project', 'timeEntry', 'focusSession', 'checkinRecord', 'checkinTask', 'review'] as const
   const kind = typeof raw.kind === 'string' && (kinds as readonly string[]).includes(raw.kind) ? raw.kind as Tombstone['kind'] : null
   const id = typeof raw.id === 'string' && raw.id ? raw.id : ''
   const deletedAt = asIsoText(raw.deletedAt, '')
@@ -450,6 +451,7 @@ function normalizePlanMeta(raw: unknown, ctx: Ctx): PlanMeta | null {
     activePomodoro: normalizeActivePomodoro(raw.activePomodoro),
     ...(isPlainObject(raw.reminderSettings) ? { reminderSettings: normalizeReminders(raw.reminderSettings) } : {}),
     pomodoroSettings: normalizePomodoroSettings(raw.pomodoroSettings),
+    importantDays: normalizeDays(raw.importantDays),
     checkinTasks,
     checkinRecords,
     tombstones,

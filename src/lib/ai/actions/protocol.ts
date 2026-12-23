@@ -5,6 +5,7 @@ export const AI_ACTION_TYPES = [
   'task.create',
   'task.update',
   'task.delete',
+  'important_day.create', 'important_day.update', 'important_day.delete',
   'checkin_task.create',
   'checkin_task.update',
   'checkin_task.delete',
@@ -23,6 +24,7 @@ export interface AiActionTarget {
   projectTitle?: string
   stageId?: string
   stageTitle?: string
+  dayTitle?: string
   checkinTaskId?: string
   checkinTaskTitle?: string
 }
@@ -80,6 +82,10 @@ export interface AiActionChanges {
   category?: string
   color?: string
   startDate?: string
+  mode?: 'auto'|'countdown'|'countup'
+  repeat?: 'none'|'weekly'|'monthly'|'yearly'|'lunar'
+  showOnHome?: boolean
+  showOnCalendar?: boolean
   reminderEnabled?: boolean
   reminderTime?: string
   endDate?: string
@@ -105,7 +111,7 @@ export type AiActionResult<T> = { ok: true; value: T } | AiActionFailure
 
 const TARGET_KEYS = new Set([
   'taskId', 'taskTitle', 'projectId', 'projectTitle', 'stageId', 'stageTitle',
-  'checkinTaskId', 'checkinTaskTitle',
+  'dayTitle', 'checkinTaskId', 'checkinTaskTitle',
 ])
 const CHANGE_KEYS = new Set([
   'reminderTime', 'reminderEnabled',
@@ -436,6 +442,9 @@ export function parseAiActionProposal(
       'task.create': ['projectId', 'projectTitle', 'stageId', 'stageTitle'],
       'task.update': ['taskId', 'taskTitle', 'projectId', 'projectTitle', 'stageId', 'stageTitle'],
       'task.delete': ['taskId', 'taskTitle', 'projectId', 'projectTitle', 'stageId', 'stageTitle'],
+      'important_day.create': [],
+      'important_day.update': ['dayTitle'],
+      'important_day.delete': ['dayTitle'],
       'checkin_task.create': [],
       'checkin_task.update': ['checkinTaskId', 'checkinTaskTitle'],
       'checkin_task.delete': ['checkinTaskId', 'checkinTaskTitle'],
@@ -450,6 +459,9 @@ export function parseAiActionProposal(
       'task.delete': [],
       'checkin_task.create': ['title', 'description', 'startDate', 'endDate', 'reminderEnabled', 'reminderTime'],
       'checkin_task.update': ['title', 'description', 'startDate', 'endDate', 'reminderEnabled', 'reminderTime'],
+      'important_day.create': ['title','date','mode','repeat','showOnHome','showOnCalendar'],
+      'important_day.update': ['title','date','mode','repeat','showOnHome','showOnCalendar'],
+      'important_day.delete': [],
       'checkin_task.delete': [],
       'project.create': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
       'project.update': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
@@ -474,6 +486,37 @@ export function parseAiActionProposal(
     if (type === 'plan.create') {
       const changes = readPlanChanges(value.changes ?? {}, today)
       return { ok: true, value: { type, target, changes } }
+    }
+    if (type.startsWith('important_day.')) {
+      const raw=value.changes??{}
+      if (!isPlainObject(raw)||Object.keys(raw).some(k=>!changeAllowed[type].includes(k))) return fail('重要日字段无效')
+      if (type!=='important_day.create'&&!target.dayTitle) return fail('请指定重要日名称')
+      const changes:AiActionChanges={}
+      if (raw.title!==undefined) {
+        const title=readText(raw,'title',100)
+        if (!title) return fail('重要日名称不能为空')
+        changes.title=title
+      }
+      if (raw.date!==undefined) {
+        if (!isDateString(raw.date)) return fail('重要日日期无效')
+        changes.date=raw.date
+      }
+      if (raw.mode!==undefined) {
+        if (raw.mode!=='auto'&&raw.mode!=='countup'&&raw.mode!=='countdown') return fail('计时方式无效')
+        changes.mode=raw.mode
+      }
+      if (raw.repeat!==undefined) {
+        if (raw.repeat!=='none'&&raw.repeat!=='weekly'&&raw.repeat!=='monthly'&&raw.repeat!=='yearly'&&raw.repeat!=='lunar') return fail('重复方式无效')
+        changes.repeat=raw.repeat
+      }
+      for (const k of ['showOnHome','showOnCalendar'] as const) {
+        if (raw[k]===undefined) continue
+        if (typeof raw[k]!=='boolean') return fail('展示开关必须为布尔值')
+        changes[k]=raw[k]
+      }
+      if (type==='important_day.create'&&(!changes.title||!changes.date)) return fail('新建重要日需要名称和日期')
+      if (type==='important_day.update'&&!Object.keys(changes).length) return fail('请指定修改内容')
+      return {ok:true,value:{type,target,changes}}
     }
     const changes = readChanges(value.changes ?? {}, type, today)
     for (const key of Object.keys(changes)) {

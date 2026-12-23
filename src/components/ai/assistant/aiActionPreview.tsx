@@ -7,6 +7,8 @@ type FlatActionCandidate = Exclude<AiActionCandidate, { kind: 'schedule' | 'plan
 
 export type AiActionPreviewStatus = 'preview' | 'applying' | 'applied' | 'failed' | 'cancelled' | 'expired'
 
+import { modes, repeats } from '../../../lib/importantDays'
+
 const TYPE_LABEL: Record<string, string> = {
   create_task: '创建任务',
   update_task: '修改任务',
@@ -14,6 +16,9 @@ const TYPE_LABEL: Record<string, string> = {
   'task.create': '创建任务',
   'task.update': '修改任务',
   'task.delete': '删除任务',
+  'important_day.create':'创建重要日',
+  'important_day.update':'修改重要日',
+  'important_day.delete':'删除重要日',
   'checkin_task.create': '创建常驻打卡',
   'checkin_task.update': '修改常驻打卡',
   'checkin_task.delete': '删除常驻打卡',
@@ -53,6 +58,15 @@ function viewOf(candidate: FlatActionCandidate): PreviewView {
       expiresAt: item.expiresAt,
     }
   }
+  if (candidate.kind==='important_day') {
+    const item=candidate.candidate
+    return {
+      type:item.type,target:item.before?.title??item.after?.title??'重要日',
+      fields:['title','date','mode','repeat','showOnHome','showOnCalendar'],
+      before:item.before?{...item.before}:null,after:item.after?{...item.after}:null,
+      requiresSecondConfirm:item.requiresSecondConfirm,operationId:item.operationId,expiresAt:item.expiresAt,
+    }
+  }
   if (candidate.kind === 'checkin_task') {
     const item = candidate.candidate
     return {
@@ -81,6 +95,7 @@ function viewOf(candidate: FlatActionCandidate): PreviewView {
 }
 
 const FIELD_LABEL: Record<string, string> = {
+  date:'日期',mode:'计时方式',repeat:'重复',showOnHome:'首页展示',showOnCalendar:'日历展示',
   title: '标题',
   description: '说明',
   category: '分类',
@@ -96,6 +111,9 @@ const FIELD_LABEL: Record<string, string> = {
 
 function displayValue(field: string, value: unknown): string {
   if (value === undefined || value === null || value === '') return '未设置'
+  if (field==='mode') return modes[value as keyof typeof modes]
+  if (field==='repeat') return repeats[value as keyof typeof repeats]
+  if (field==='showOnHome'||field==='showOnCalendar') return value?'开启':'关闭'
   if (field === 'reminderEnabled') return value ? '开启' : '关闭'
   if (field === 'priority') return PRIORITY_LABEL[String(value)] ?? String(value)
   if (field === 'status') return STATUS_LABEL[String(value)] ?? String(value)
@@ -145,6 +163,9 @@ function FieldEditor({
   disabled: boolean
   onChange: (value: string) => void
 }) {
+  if (field==='mode') return modes[value as keyof typeof modes]
+  if (field==='repeat') return repeats[value as keyof typeof repeats]
+  if (field==='showOnHome'||field==='showOnCalendar') return value?'开启':'关闭'
   if (field === 'reminderEnabled') return <Select aria-label="每日提醒" disabled={disabled} value={value} onChange={event => onChange(event.target.value)}>
     <option value="关闭">关闭</option><option value="开启">开启</option>
   </Select>
@@ -194,7 +215,7 @@ export function AiActionPreview({
   const expired = status === 'preview' && Date.parse(now ?? new Date().toISOString()) > Date.parse(view.expiresAt)
   const isDanger = view.type.endsWith('.delete') || view.type === 'delete_task'
   const project = view.type.startsWith('project.')
-  const editable = status === 'preview' && !expired && Boolean(view.after) && !isDanger
+  const editable = candidate.kind!=='important_day' && status === 'preview' && !expired && Boolean(view.after) && !isDanger
   const confirmDisabled = status !== 'preview' || expired || (view.requiresSecondConfirm && !deleteConfirmed)
 
   function setField(field: string, value: string) {
@@ -247,7 +268,7 @@ export function AiActionPreview({
 
     {view.requiresSecondConfirm && status === 'preview' && !expired && <label className="ai-op-danger-check">
       <input type="checkbox" checked={deleteConfirmed} onChange={event => setDeleteConfirmed(event.target.checked)}/>
-      <span>{view.type.startsWith('checkin_task.')
+      <span>{view.type.startsWith('important_day.')?'我确认删除该重要日及其提醒':view.type.startsWith('checkin_task.')
         ? '我确认删除该常驻打卡及其全部关联打卡记录'
         : '我确认删除该任务，并接受现有删除清理（活动计时/番茄钟、专注关联、历史标签）'}</span>
     </label>}

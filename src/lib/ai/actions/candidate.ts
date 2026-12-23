@@ -1,5 +1,7 @@
 import type { PlanMeta, Project } from '../../../types'
-import { getPlanMeta } from '../../meta'
+import { getPlanMeta, updatePlanMeta } from '../../meta'
+import { normalizeDays, type ImportantDay } from '../../importantDays'
+import { addTombstones } from '../../tombstones'
 import {
   buildWriteCandidate,
   executeWriteCandidate,
@@ -102,7 +104,16 @@ export type AiActionCandidate = SingleActionCandidate | {
   candidate: TaskBatch & { operationId: string; expectedDocumentFingerprint: string; createdAt: string; expiresAt: string }
 }
 
+type DayCandidate = Omit<CheckinActionCandidate,'kind'|'target'|'before'|'after'|'labels'> & {
+  kind:'important_day'
+  target:{dayId?:string}
+  before:ImportantDay|null
+  after:ImportantDay|null
+  labels:{dayTitle?:string}
+}
+
 export type SingleActionCandidate =
+  | {kind:'important_day'; candidate:DayCandidate}
   | { kind: 'task'; candidate: AiWriteCandidate }
   | { kind: 'checkin_task'; candidate: CheckinActionCandidate }
   | { kind: 'project'; candidate: ProjectActionCandidate }
@@ -315,6 +326,21 @@ export function buildAiActionCandidate(
   }
 
   const meta = getPlanMeta([...projects])
+  if (action.type.startsWith('important_day.')) {
+    const dayId=resolved.value.target.dayId
+    const before=meta.importantDays?.find(d=>d.id===dayId)??null
+    if (!before&&action.type!=='important_day.create') return fail('重要日已不存在')
+    if (before?.startDate&&action.changes.date&&before.startDate>=action.changes.date) return fail('目标日期必须晚于开始日期')
+    const deleting=action.type==='important_day.delete'
+    const after=deleting?null:normalizeDays([{id:operationId,createdAt:now,...before,...action.changes,updatedAt:now}])[0]
+    if (!deleting&&!after) return fail('请检查重要日名称和日期')
+    return {ok:true,value:{kind:'important_day',candidate:{
+      kind:'important_day',type:action.type,operationId,createdAt:now,expiresAt,
+      before,after,target:{dayId},labels:{dayTitle:before?.title},
+      expectedDocumentFingerprint:documentFingerprint,expectedTargetFingerprint:before?fingerprintValue(before):null,
+      requiresSecondConfirm:deleting,
+    }}}
+  }
   if (action.type.startsWith('checkin_task.')) {
     const checkinTaskId = resolved.value.target.checkinTaskId
     const existing = checkinTaskId ? meta.checkinTasks.find(task => task.id === checkinTaskId) : null
@@ -433,6 +459,7 @@ function candidateOperationId(candidate: SingleActionCandidate): string {
 
 /** Current values shown by the editable candidate card. */
 export function aiActionCandidateFields(candidate: SingleActionCandidate): AiActionEditFields {
+  if (candidate.kind === 'important_day') return {}
   if (candidate.kind === 'schedule') return {}
   if (candidate.kind === 'plan') return { plan: candidate.candidate.plan }
   if (candidate.kind === 'task') {
@@ -472,12 +499,13 @@ export function aiActionCandidateFields(candidate: SingleActionCandidate): AiAct
 function actionTypeOf(candidate: SingleActionCandidate): AiActionType {
   if (candidate.kind === 'schedule') return 'schedule.plan'
   if (candidate.kind === 'plan') return 'plan.create'
-  if (candidate.kind === 'checkin_task' || candidate.kind === 'project') return candidate.candidate.type
+  if (candidate.kind === 'important_day' || candidate.kind === 'checkin_task' || candidate.kind === 'project') return candidate.candidate.type
   const type = candidate.candidate.type
   return type === 'create_task' ? 'task.create' : type === 'update_task' ? 'task.update' : 'task.delete'
 }
 
 function actionTargetOf(candidate: SingleActionCandidate): AiActionProposal['target'] {
+  if (candidate.kind === 'important_day') return {dayTitle:candidate.candidate.before?.title}
   if (candidate.kind === 'schedule' || candidate.kind === 'plan') return {}
   if (candidate.kind === 'task') {
     const target = candidate.candidate.target
@@ -548,6 +576,7 @@ export function editAiActionCandidate(
   projects: readonly Project[],
   options: BuildActionOptions,
 ): AiWriteResult<SingleActionCandidate> {
+  if (candidate.kind==='important_day') return fail('请重新生成重要日预览')
   const merged = { ...aiActionCandidateFields(candidate), ...fields }
   const type = actionTypeOf(candidate)
   return buildAiActionCandidate(projects, {
@@ -707,6 +736,20 @@ export function executeAiActionCandidate(
     return isAiWriteFailure(executed)
       ? executed
       : { ok: true, value: { projects: executed.value.projects, resultId: executed.value.taskId } }
+  }
+
+  if (candidate.kind==='important_day') {
+    const {before,after,operationId}=candidate.candidate
+    const id=before?.id??options.newTaskId??('day-'+operationId)
+    const meta=getPlanMeta([...projects])
+    const current=meta.importantDays??[]
+    const found=current.find(d=>d.id===id)
+    if (before?(!found||fingerprintValue(found)!==candidate.candidate.expectedTargetFingerprint):!!found) return fail('重要日已变化，请重新生成预览')
+    if (!after&&!before) return fail('缺少重要日目标')
+    const item=after?{...after,id,updatedAt:now}:null
+    const importantDays=item?(before?current.map(d=>d.id===id?item:d):[...current,item]):current.filter(d=>d.id!==id)
+    const next=updatePlanMeta([...projects],m=>item?{...m,importantDays}:addTombstones({...m,importantDays},[{id,kind:'importantDay'}],now))
+    return {ok:true,value:{projects:next,resultId:id}}
   }
 
   if (candidate.kind === 'checkin_task') {

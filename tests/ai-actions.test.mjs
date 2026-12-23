@@ -320,6 +320,37 @@ try {
     assert.equal(executed.value.projects[0].stages[0].tasks.length, 1)
   })
 
+  test('important day preview, opt-in update, stale guard and confirmed deletion',()=>{
+    const original=projectsWithMeta()
+    const build=(projects,action)=>{
+      const parsed=parseAiActionProposal(action,{today:TODAY})
+      assert.equal(parsed.ok,true)
+      return buildAiActionCandidate(projects,parsed.value,options())
+    }
+    const create={type:'important_day.create',changes:{title:'生日',date:TODAY,repeat:'yearly'}}
+    assert.equal(parseAiActionProposal({...create,changes:{title:'生日',date:'2026-02-30'}}).ok,false)
+    assert.equal(parseAiActionProposal({...create,changes:{...create.changes,pushEnabled:true}}).ok,false)
+    const preview=build(original,create)
+    assert.equal(preview.ok,true)
+    assert.equal(preview.value.candidate.after.showOnHome,false)
+    assert.equal(getPlanMeta(original).importantDays?.length??0,0)
+    const created=executeAiActionCandidate(preview.value,original,options()).value.projects
+    const target={dayTitle:'生日'}
+    const update=build(created,{type:'important_day.update',target,changes:{showOnHome:true}})
+    assert.equal(executeAiActionCandidate(update.value,original,options()).ok,false)
+    const changed=executeAiActionCandidate(update.value,created,options()).value.projects
+    assert.equal(getPlanMeta(changed).importantDays[0].showOnHome,true)
+    const remove={type:'important_day.delete',target}
+    const duplicate=structuredClone(changed)
+    getPlanMeta(duplicate).importantDays.push({...getPlanMeta(changed).importantDays[0],id:'duplicate'})
+    assert.equal(build(duplicate,remove).ok,false)
+    const deletion=build(changed,remove)
+    assert.equal(deletion.value.candidate.requiresSecondConfirm,true)
+    const result=getPlanMeta(executeAiActionCandidate(deletion.value,changed,options()).value.projects)
+    assert.equal(result.importantDays.length,0)
+    assert.ok(result.tombstones.some(t=>t.kind==='importantDay'))
+  })
+
   test('deleting a check-in removes every linked record, summary and tombstone in one update', () => {
     const projects = projectsWithMeta()
     const action = parseAiActionProposal({

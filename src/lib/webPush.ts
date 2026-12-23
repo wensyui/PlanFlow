@@ -1,5 +1,6 @@
 import type { Project, Priority } from '../types'
 import { firstScheduledTime, scheduledTime, taskReminderKind } from './reminders'
+import { timing } from './importantDays'
 import { isCheckinActive } from './checkin'
 import { getPlanMeta } from './meta'
 import { dateToDayNumber } from '../date'
@@ -19,11 +20,11 @@ export interface PushSubscriptionPayload {
 export type PushReminderKind = 'overdue' | 'due-today' | 'important' | 'due-soon'
 
 export interface PageReminder {
-  kind: 'daily-plan' | 'checkin'
+  kind: 'daily-plan' | 'checkin' | 'important-day'
   taskId: string
   dedupeKey: string
   body: string
-  target: { page: 'schedule' | 'checkin' }
+  target: { page: 'schedule' | 'checkin' | 'important-days' }
   slot?: string
 }
 
@@ -450,6 +451,16 @@ export function collectPushReminders(
   }
   const rank: Record<PushReminderKind, number> = { overdue: 0, 'due-today': 1, important: 2, 'due-soon': 3 }
   const pages: PageReminder[] = []
+  // In-app day alerts already open the specific detail dialog.
+  if (tasksReady) for (const day of meta.importantDays ?? []) {
+    if (day.archived || !day.pushEnabled) continue
+    const { reminder } = timing(day, today)
+    if (reminder) pages.push({
+      kind: 'important-day', taskId: day.id, target: { page: 'important-days' },
+      dedupeKey: `${ownerKey}:important-day:${day.id}:${today}`,
+      body: `${day.title.slice(0,80)} · ${reminder}`,
+    })
+  }
   if (settings?.dailyPlanEnabled && scheduled.size && ready(settings.dailyPlanTime)) {
     const entries = [...scheduled.values()].sort((a,b) => a.time.localeCompare(b.time))
     const preview = entries.slice(0,3).map(item => `${item.time} ${item.title.slice(0,28)}`).join('、')
@@ -469,7 +480,7 @@ export function collectPushReminders(
 
 export function buildPushMessage(reminder: PushReminder): PushNotificationPayload {
   if ('body' in reminder) return {
-    type: 'task-reminder', title: reminder.kind === 'checkin' ? '打卡提醒' : '今日计划',
+    type: 'task-reminder', title: reminder.kind === 'important-day' ? '重要日提醒' : reminder.kind === 'checkin' ? '打卡提醒' : '今日计划',
     body: reminder.body, tag: `planflow-${reminder.kind}-${reminder.taskId}`,
     reminderKey: reminder.dedupeKey, data: reminder.target,
   }

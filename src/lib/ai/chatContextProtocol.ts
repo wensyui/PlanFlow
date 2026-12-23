@@ -13,6 +13,7 @@ export const AI_CHAT_CONTEXT_SOURCES = [
   'query_calendar',
   'query_projects',
   'query_stats',
+  'query_important_days',
   'query_checkin',
   'query_action_targets',
 ] as const
