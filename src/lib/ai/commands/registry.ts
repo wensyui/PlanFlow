@@ -39,6 +39,7 @@ import {
   projectListView,
   projectTaskRefs,
   readProjects,
+  taskSources,
   taskDate,
   taskView,
   taskIntervals,
@@ -166,7 +167,9 @@ function defineCommand<P, R>(definition: {
 // query_tasks
 // ---------------------------------------------------------------------------
 
+const TASK_SCOPES = ['all','inbox','projects'] as const
 interface TaskQueryParams {
+  scope?: typeof TASK_SCOPES[number]
   projectId?: string
   stageId?: string
   status?: Status
@@ -179,12 +182,13 @@ interface TaskQueryParams {
   limit: number
 }
 
-const TASK_QUERY_KEYS = [
+const TASK_QUERY_KEYS = ['scope',
   'projectId', 'stageId', 'status', 'priority', 'dueFrom', 'dueTo',
   'keyword', 'includeDone', 'includeArchived', 'limit',
 ] as const
 
 const taskQueryParameters: readonly AiCommandParameterSchema[] = [
+  { name:'scope', type:'enum', required:false, values:TASK_SCOPES, description:'all 全部（默认），inbox 仅临时任务，projects 仅项目任务' },
   { name: 'projectId', type: 'string', required: false, description: '限定项目 ID' },
   { name: 'stageId', type: 'string', required: false, description: '限定阶段 ID' },
   { name: 'status', type: 'enum', required: false, description: '任务状态', values: STATUS_VALUES },
@@ -206,6 +210,7 @@ function parseTaskQuery(input: unknown): TaskQueryParams {
     throw new AiCommandValidationError('截止日期上限必须不早于下限')
   }
   return {
+    scope: optionalEnum(record, 'scope', '任务范围', TASK_SCOPES),
     projectId: optionalString(record, 'projectId', '项目 ID', 80),
     stageId: optionalString(record, 'stageId', '阶段 ID', 80),
     status: optionalEnum(record, 'status', '任务状态', STATUS_VALUES),
@@ -220,9 +225,11 @@ function parseTaskQuery(input: unknown): TaskQueryParams {
 }
 
 function runTaskQuery(context: AiCommandContext, params: TaskQueryParams): Page<TaskView> {
-  let refs: ProjectTaskRef[] = projectTaskRefs([...readProjects(context, params.includeArchived),...context.projects.filter(p=>p.id===inboxId&&p.isSystem)])
+  let refs: ProjectTaskRef[] = projectTaskRefs(taskSources(context, params.includeArchived))
   const keyword = params.keyword?.toLowerCase()
   refs = refs.filter(({ project, stage, task }) => {
+    if (params.scope === 'inbox' && project.id !== inboxId) return false
+    if (params.scope === 'projects' && project.id === inboxId) return false
     if (params.projectId && project.id !== params.projectId) return false
     if (params.stageId && stage.id !== params.stageId) return false
     if (params.status && task.status !== params.status) return false
@@ -331,7 +338,7 @@ function parseCalendarQuery(input: unknown): CalendarQueryParams {
 }
 
 function runCalendarQuery(context: AiCommandContext, params: CalendarQueryParams) {
-  const refs = projectTaskRefs([...readProjects(context, params.includeArchived),...context.projects.filter(p=>p.id===inboxId&&p.isSystem)]).filter(({ task }) => {
+  const refs = projectTaskRefs(taskSources(context, params.includeArchived)).filter(({ task }) => {
     if (!params.includeDone && task.status === 'done') return false
     const due = taskDate(task.dueDate)
     return Boolean(due) && due >= params.dateFrom && due <= params.dateTo
@@ -372,7 +379,7 @@ function runDailyPlanQuery(context: AiCommandContext, params: DailyPlanQueryPara
   const date = params.date ?? context.today
   const bounds = localDayBounds(date)
   // Same scope and rules as SchedulePage: live projects, unfinished tasks only.
-  const refs = projectTaskRefs([...readProjects(context, false),...context.projects.filter(p=>p.id===inboxId&&p.isSystem)]).filter(({ task }) => task.status !== 'done')
+  const refs = projectTaskRefs(taskSources(context, false)).filter(({ task }) => task.status !== 'done')
   const scheduled: DailyPlanEntry[] = []
   const unscheduled: TaskView[] = []
   for (const ref of refs) {
@@ -462,7 +469,7 @@ function runStatsQuery(context: AiCommandContext, params: StatsQueryParams) {
   const previous = previousPeriod(period, today)
   const meta = getPlanMeta([...context.projects])
   // Trend/history keeps archived project contributions, matching StatsPage.
-  const trendProjects = readProjects(context, true)
+  const trendProjects = taskSources(context, true)
   const metrics = computePeriodMetrics(trendProjects, meta.timeEntries, meta.focusSessions, period)
   const previousMetrics = computePeriodMetrics(trendProjects, meta.timeEntries, meta.focusSessions, previous)
   const comparison = params.compare ? comparePeriods(metrics, previousMetrics, period, previous) : null
@@ -473,7 +480,7 @@ function runStatsQuery(context: AiCommandContext, params: StatsQueryParams) {
       }))
     : []
   // Current progress and current overdue exclude archived projects, like StatsPage.
-  const liveProjects = readProjects(context, false)
+  const liveProjects = taskSources(context)
   const totalTasks = liveProjects.reduce((sum, project) => sum + allTasks(project).length, 0)
   const doneTasks = liveProjects.reduce((sum, project) => sum + doneCount(project), 0)
   const currentOverdue = projectTaskRefs(liveProjects)
@@ -487,7 +494,7 @@ function runStatsQuery(context: AiCommandContext, params: StatsQueryParams) {
     comparison,
     trend,
     totals: {
-      projects: liveProjects.length,
+      projects: liveProjects.filter(p => p.id !== inboxId).length,
       tasks: totalTasks,
       done: doneTasks,
       completionRatePct: totalTasks ? Math.round(doneTasks / totalTasks * 100) : 0,
@@ -562,11 +569,16 @@ function runReminderQuery(context: AiCommandContext, params: ReminderQueryParams
 
 // ---------------------------------------------------------------------------
 // Important days expose only the date and display fields needed for a read-only answer.
-function runDayQuery(context: AiCommandContext, params: {limit:number}) {
-  const days = (getPlanMeta([...context.projects]).importantDays ?? []).filter(d=>!d.archived)
+function runDayQuery(context: AiCommandContext, params: {limit:number; keyword?:string; withinDays?:number}) {
+  const days = (getPlanMeta([...context.projects]).importantDays ?? []).filter(d=>{
+    if (d.archived || (params.keyword && !d.title.toLowerCase().includes(params.keyword.toLowerCase()))) return false
+    if (params.withinDays === undefined) return true
+    const {left} = timing(d,context.today)
+    return left >= 0 && left < params.withinDays
+  })
   const items = days.sort((a,b)=>rank(a,context.today)-rank(b,context.today)).slice(0,params.limit).map(d=>{
     const t = timing(d,context.today)
-    return { title:clipText(d.title), date:d.date, repeat:d.repeat, occurrence:t.date, label:t.label }
+    return { title:clipText(d.title), date:d.date, repeat:d.repeat, occurrence:t.date, daysUntil:t.left, label:t.label }
   })
   return { today:context.today, items, total:days.length, truncated:items.length<days.length }
 }
@@ -721,7 +733,7 @@ function register(definition: AiCommandDefinition): void {
 
 register(defineCommand({
   name: 'query_tasks',
-  description: '按状态、优先级、日期、项目或关键词查询当前用户的任务。',
+  description: '查询项目及临时任务，临时任务、收集箱请用 scope=inbox，不要把它们当关键词。',
   parameters: taskQueryParameters,
   parse: parseTaskQuery,
   execute: runTaskQuery,
@@ -769,12 +781,17 @@ register(defineCommand({
 
 register(defineCommand({
   name: 'query_important_days',
-  description: '查询未归档的重要日、倒计时、正计时与下次纪念日期。',
-  parameters: [{name:'limit', type:'integer', required:false, description:'返回条数', minimum:1, maximum:AI_COMMAND_MAX_ITEMS}],
+  description: '查询未归档重要日、考试、生日、倒计时与下次纪念日期。重要日本身不占用时间。',
+  parameters: [
+    {name:'keyword', type:'string', required:false,description:'名称关键词'},
+    {name:'withinDays', type:'integer', required:false,description:'含今天的未来天数，按下次发生日期筛选',minimum:1,maximum:366},
+    {name:'limit', type:'integer', required:false, description:'返回条数', minimum:1, maximum:AI_COMMAND_MAX_ITEMS}],
   parse(input:unknown) {
     const record=asObject(input)
-    assertKeys(record,['limit'])
-    return {limit:optionalInteger(record,'limit','limit',AI_COMMAND_DEFAULT_LIMIT,1,AI_COMMAND_MAX_ITEMS)}
+    assertKeys(record,['limit','keyword','withinDays'])
+    return {keyword:optionalString(record,'keyword','名称',100),
+      withinDays:record.withinDays===undefined ? undefined : optionalInteger(record,'withinDays','天数',30,1,366),
+      limit:optionalInteger(record,'limit','limit',AI_COMMAND_DEFAULT_LIMIT,1,AI_COMMAND_MAX_ITEMS)}
   },
   execute: runDayQuery,
 }))

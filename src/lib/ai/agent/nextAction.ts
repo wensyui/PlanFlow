@@ -4,7 +4,7 @@ import { dateFromDayNumber, dateToDayNumber } from '../../../date'
 import { taskSlots } from '../../plan'
 import { formatHours } from '../../actualHours'
 import { buildSchedulePlan } from '../../schedulePlan'
-import { projectTaskRefs, readProjects } from '../commands/selectors'
+import { projectTaskRefs, readProjects, taskSources } from '../commands/selectors'
 import type { AiActionProposal, AiScheduleBlock, TaskBatch } from '../actions/protocol'
 
 export type ActionGoal = 'risk' | 'overdue' | 'relief' | 'tomorrow' | 'extend' | 'expand'
@@ -60,7 +60,9 @@ export function nextAction(projects: Project[], today: string, step: NextStep, p
   if (!project && (goal === 'risk' || goal === 'extend' || goal === 'expand')) {
     return ask('选择要调整的项目', active.map(p => choice(p.title, { projectId: p.id })))
   }
-  const all = projectTaskRefs(active)
+  const all = projectTaskRefs(goal === 'tomorrow'
+    ? taskSources({projects}).filter(p => p.status === 'active' || p.status === 'todo')
+    : active)
   const refs = all.filter(r => (!project || r.project.id === project.id) && ['doing', 'todo'].includes(r.task.status))
     .sort((a,b) => (a.task.dueDate || '9999').localeCompare(b.task.dueDate || '9999') || order[a.task.priority] - order[b.task.priority])
   const tomorrow = dateFromDayNumber(dateToDayNumber(today)! + 1)
@@ -89,7 +91,7 @@ export function nextAction(projects: Project[], today: string, step: NextStep, p
     const [start, end] = step.window.split('-')
     if (start >= end) return ask('结束时间需要晚于开始时间，请重新输入。')
     const stamp = (m: number) => tomorrow + 'T' + clock(m)
-    const occupied = projectTaskRefs(readProjects({ projects }, false)).flatMap(({ task }) => task.status === 'done' ? [] : taskSlots(task))
+    const occupied = projectTaskRefs(taskSources({ projects })).flatMap(({ task }) => taskSlots(task))
     const blocks: AiScheduleBlock[] = []
     const limit = minutes(end)
     let cursor = Math.ceil(minutes(start) / 15) * 15

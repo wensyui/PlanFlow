@@ -1,3 +1,4 @@
+import { inboxId } from '../../inbox'
 import type { Priority, Project, Stage, Status, Task } from '../../../types'
 import { isDateString } from '../../../date'
 import { allTasks, doneCount, progress, stageProgress, taskSlots } from '../../plan'
@@ -69,6 +70,12 @@ export function readProjects(context: { projects: readonly Project[] }, includeA
     && !project.isSystem
     && !project.isTemplate
     && (includeArchived || project.status !== 'archived'))
+}
+
+// The inbox contributes work and busy intervals but is never a project in rankings.
+export function taskSources(context: { projects: readonly Project[] }, includeArchived = false) {
+  return [...readProjects(context, includeArchived), ...context.projects.filter(p =>
+    p.id === inboxId && p.isSystem && !p.isTemplate && (includeArchived || p.status !== 'archived'))]
 }
 
 export function projectTaskRefs(projects: readonly Project[]): ProjectTaskRef[] {

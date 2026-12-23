@@ -68,7 +68,7 @@ const RULES: readonly SelectionRule[] = [
   {
     command: 'query_tasks',
     priority: 3,
-    strong: ['任务列表', '待办任务', '任务状态', '未完成任务', '完成了哪些', '高优先级', '待办事项'],
+    strong: ['临时任务','收集箱','任务列表', '待办任务', '任务状态', '未完成任务', '完成了哪些', '高优先级', '待办事项'],
     weak: ['任务', '待办', 'todo', '状态', '优先级', '标签', '进行中', '待开始', '已完成', '未完成'],
     combinations: [['任务', '今天'], ['任务', '明天'], ['任务', '逾期'], ['任务', '项目'], ['任务', '本周'], ['完成', '任务']],
   },
@@ -166,6 +166,7 @@ function commandParams(
         includeDone: /(已完成|完成了|完成情况|done)/.test(text),
         limit: 20,
       }
+      if (/临时任务|收集箱/.test(text) && !/项目|算上|包含|加上|包括|所有任务/.test(text)) params.scope = 'inbox'
       if (text.includes('进行中')) params.status = 'doing'
       if (text.includes('高优先级')) params.priority = 'high'
       if (text.includes('明天')) {
@@ -199,7 +200,11 @@ function commandParams(
         compare: true,
         trendCount: 2,
       }
-    case 'query_important_days': return {limit:20}
+    case 'query_important_days': {
+      const days = Number(text.match(/(?:最近|未来|接下来|近)\s*(\d+)\s*天/)?.[1])
+      const keyword = text.match(/距离[「“]?([^「」“”，。？?]{1,50}?)[」”]?(?:还剩|还有|有几|有多)/)?.[1]
+      return {limit:20, ...(days >= 1 && days <= 366 ? {withinDays:days} : {}), ...(keyword ? {keyword} : {})}
+    }
     case 'query_checkin':
       return {
         date: relativeDate(text, today),

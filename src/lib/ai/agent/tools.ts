@@ -2,7 +2,8 @@ import { dateFromDayNumber, dateToDayNumber, isDateString, localDateTimeString }
 import { getPlanMeta } from '../../meta'
 import { computePeriodMetrics } from '../../statsMetrics'
 import { executeCommand, listCommands, type AiCommandContext, type AiCommandMetadata, type AiCommandParameterSchema } from '../commands'
-import { clipText, projectTaskRefs, readProjects, taskIntervals, taskView } from '../commands/selectors'
+import { inboxId } from '../../inbox'
+import { clipText, projectTaskRefs, taskSources, taskIntervals, taskView } from '../commands/selectors'
 
 const dates: AiCommandParameterSchema[] = ['dateFrom', 'dateTo'].map((name, i) => ({
   name, required: true, type: 'date', description: (i ? '结束' : '开始') + '日期（含），最长 62 天',
@@ -11,10 +12,10 @@ const project: AiCommandParameterSchema = { name: 'projectId', type: 'string', r
 const extra: AiCommandMetadata[] = [
   { name: 'task_detail', description: '读取任务工时、步骤、注意事项及验收标准', permission: 'plan:read',
     parameters: [{ name: 'taskId', type: 'string', required: true, description: '任务 ID' }] },
-  { name: 'project_load', description: '未完成任务的总估时、已用工时、缺少估时及逾期数，不代表剩余工时', permission: 'plan:read', parameters: [project] },
+  { name: 'project_load', description: '汇总未完成任务、剩余估时和逾期数，按项目任务与临时任务分别统计；不指定项目时包含收集箱', permission: 'plan:read', parameters: [project] },
   { name: 'history_hours', description: '周期内已结束计时、专注和实际工时，包含归档历史', permission: 'plan:read', parameters: [...dates, project] },
   { name: 'review_history', description: '按周起始日查询复盘摘要，最近五条', permission: 'plan:read', parameters: [...dates, project] },
-  { name: 'available_time', description: '每日指定连续时间窗内扣除未完成任务排程，计算空闲分钟和区间，含周末，结束时间允许24:00，不知道时间窗时先追问',
+  { name: 'available_time', description: '每日指定连续时间窗内扣除未完成项目任务和临时任务排程，重要日本身不占时间，计算空闲分钟和区间，含周末，结束时间允许24:00，不知道时间窗时先追问',
     permission: 'plan:read', parameters: [...dates, ...['start', 'end'].map((name, i) => ({
       name, type: 'string' as const, required: true, description: (i ? '结束' : '开始') + '时间 HH:mm',
     }))] },
@@ -37,7 +38,7 @@ export const nativeTools = agentTools.map(t => ({
 }))
 
 function availability(context: AiCommandContext, first: number, last: number, start: string, end: string) {
-  const intervals = projectTaskRefs(readProjects(context, false)).filter(r => r.task.status !== 'done')
+  const intervals = projectTaskRefs(taskSources(context)).filter(r => r.task.status !== 'done')
     .flatMap(r => taskIntervals(r.task)).sort((a, b) => a.start - b.start)
   let freeMinutes = 0
   let longestGapMinutes = 0
@@ -80,7 +81,7 @@ export function runTool(command: string, args: Record<string, unknown>, context:
     if (typeof v !== 'string' || !v.trim() || v.length > 128 || (p.type === 'date' && !isDateString(v))) return fail('参数错误：' + p.name)
   }
   const historical = command === 'history_hours' || command === 'review_history'
-  const projects = readProjects(context, historical).filter(p => !args.projectId || p.id === args.projectId)
+  const projects = taskSources(context, historical).filter(p => !args.projectId || p.id === args.projectId)
   if (args.projectId && !projects.length) return fail('未找到项目')
   if (command === 'task_detail') {
     const ref = projectTaskRefs(projects).find(r => r.task.id === args.taskId)
@@ -91,9 +92,15 @@ export function runTool(command: string, args: Record<string, unknown>, context:
   }
   if (command === 'project_load') {
     const tasks = projectTaskRefs(projects).filter(r => r.task.status !== 'done').map(taskView)
-    return ok({ unfinished: tasks.length, overdue: tasks.filter(t => t.dueDate && t.dueDate < context.today).length,
-      missingEstimate: tasks.filter(t => !t.estimatedHours).length,
-      estimatedHours: tasks.reduce((n, t) => n + t.estimatedHours, 0), actualHours: tasks.reduce((n, t) => n + t.actualHours, 0) })
+    const summarize = (rows: typeof tasks) => ({
+      unfinished: rows.length, overdue: rows.filter(t => t.dueDate && t.dueDate < context.today).length,
+      missingEstimate: rows.filter(t => !t.estimatedHours).length,
+      exhaustedEstimate: rows.filter(t => t.estimatedHours > 0 && t.actualHours >= t.estimatedHours).length,
+      remainingHours: rows.reduce((n,t) => n + Math.max(0,t.estimatedHours - t.actualHours),0),
+      estimatedHours: rows.reduce((n,t) => n + t.estimatedHours,0), actualHours: rows.reduce((n,t) => n + t.actualHours,0),
+    })
+    return ok({ ...summarize(tasks), inbox: summarize(tasks.filter(t => t.projectId === inboxId)),
+      projectTasks: summarize(tasks.filter(t => t.projectId !== inboxId)) })
   }
   const { dateFrom, dateTo, start, end } = args as Record<string, string>
   const first = dateToDayNumber(dateFrom)!

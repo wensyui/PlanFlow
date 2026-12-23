@@ -133,6 +133,10 @@ try {
     assert.equal(nextAction(projects, today, {goal:'relief'}).choices.length, 1)
     const schedule = {goal:'tomorrow', projectId:'p', window:'09:00-12:00'}
     const blocks = nextAction(projects, today, schedule).action.changes.blocks
+    const temporary = { ...projects[1], id:'__planflow_inbox__', isSystem:true }
+    assert.deepEqual(nextAction([project, temporary], today, schedule).action.changes.blocks, blocks)
+    const pending = { ...temporary, stages:[{id:'capture', tasks:[{...task, id:'temp'}]}] }
+    assert.equal(nextAction([pending], today, {...schedule, projectId:undefined}).action.changes.blocks[0].taskId, 'temp')
     assert.deepEqual(blocks.map(b => [b.start.slice(11),b.end.slice(11)]), [['09:00','09:30'],['10:15','11:45']])
     assert.ok(blocks.every(b => b.taskId === 'task'))
     assert.equal(nextAction(projects, today, {...schedule, window:'09:30-10:15'}).action, undefined)
@@ -187,6 +191,22 @@ try {
   ] }
   const dates = { dateFrom: day, dateTo: day }
   const snapshot = JSON.stringify(context.projects)
+  const temp = { ...task, id:'temp', title:'取件', estimatedHours:1, actualHours:0.25,
+    plannedSlots:[{ start:day+'T10:45', end:day+'T11:15' }] }
+  const inbox = { id:'__planflow_inbox__', isSystem:true, status:'active', stages:[{ tasks:[temp] }] }
+  const birthday = { id:'birthday', title:'生日', date:'2020-12-18', mode:'auto', repeat:'yearly', reminderDays:[], milestones:[] }
+  const meta = context.projects[1]
+  const mixed = { ...context, projects:[context.projects[0], inbox, { ...meta, planflowMeta:{
+    ...meta.planflowMeta, importantDays:[birthday, {...birthday,id:'old',archived:true}, {...birthday,id:'other',title:'纪念日'}],
+  } }] }
+  assert.equal(runTool('available_time', { ...dates, start:'09:30', end:'12:00' }, mixed).data.freeMinutes, 15)
+  const load = runTool('project_load', {}, mixed).data
+  assert.equal(load.remainingHours, 2.75)
+  assert.equal(load.inbox.remainingHours, 0.75)
+  assert.equal(runTool('query_tasks', {scope:'inbox'}, mixed).data.items[0].title, '取件')
+  assert.equal(runTool('query_tasks', {scope:'projects'}, mixed).data.items.length, 1)
+  assert.equal(runTool('query_important_days', {keyword:'生日',withinDays:1}, mixed).data.total, 0)
+  assert.deepEqual(runTool('query_important_days', {keyword:'生日',withinDays:2}, mixed).data.items.map(d=>d.daysUntil), [1])
   assert.equal(runTool('available_time', { ...dates, start: '09:30', end: '12:00' }, context).data.freeMinutes, 30)
   assert.equal(runTool('available_time', { ...dates, start: '24:00', end: '12:00' }, context).ok, false)
   assert.equal(runTool('project_load', {}, context).data.overdue, 1)

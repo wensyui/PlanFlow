@@ -113,7 +113,7 @@ export class ReadAgent {
       const { call, result, data } = item
       if (result.ok && call.name === 'project_load') {
         const value = result.data as { unfinished: number; overdue: number }
-        const title = call.args.projectId ? this.context.projects.find(p => p.id === call.args.projectId)?.title : '全部项目'
+        const title = call.args.projectId ? this.context.projects.find(p => p.id === call.args.projectId)?.title : '全部项目及临时任务'
         this.fallbackFacts.push('「' + title + '」未完成 ' + value.unfinished + ' 项，其中逾期 ' + value.overdue + ' 项。')
       }
       if (result.ok && call.name === 'available_time') {
