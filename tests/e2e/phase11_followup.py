@@ -165,7 +165,7 @@ def test_mobile_followup_layout(browser, url):
         page.wait_for_timeout(250)
         page.wait_for_selector(".schedule-block", timeout=5000)
         assert not page.locator(".unscheduled-panel").is_visible()
-        page.locator(".phone-plan-summary button").click()
+        page.locator(".plan-rail button").click()
         geometry = page.evaluate("""() => {
           const label = document.querySelector('.schedule-hour-label').getBoundingClientRect();
           const blocks = document.querySelector('.schedule-blocks').getBoundingClientRect();
@@ -232,8 +232,8 @@ def test_mobile_widths_and_ace_viewport(browser, url):
             # Clicking a mobile pending task opens exact scheduling directly.
             page.goto(f"{url}/#schedule", wait_until="domcontentloaded")
             wait_app(page)
-            if page.locator(".phone-plan-summary button").is_visible():
-                page.locator(".phone-plan-summary button").click()
+            if page.locator(".plan-rail button").is_visible():
+                page.locator(".plan-rail button").click()
             first_task = page.locator(".unscheduled-task").first
             assert first_task.locator(".schedule-task-menu-btn").count() == 0
             first_task.click()

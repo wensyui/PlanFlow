@@ -1,3 +1,4 @@
+import { captureTask, emptyInbox, inboxId, inboxStage } from '../inbox'
 import type { Priority, Project, Status, Task } from '../../types'
 import { isDateString, localDateString } from '../../date'
 import { emptyTask, taskTimeError } from '../plan'
@@ -182,9 +183,10 @@ export function buildWriteCandidate(
   const parsed = parseAiWriteProposal(proposalInput)
   if (isAiWriteFailure(parsed)) return fail(parsed.code, parsed.error)
   const proposal = parsed.value
-  const project = projects.find(item => item.id === proposal.projectId)
+  const capturing = proposal.type==='create_task' && proposal.projectId===inboxId && proposal.stageId===inboxStage
+  const project = projects.find(item => item.id === proposal.projectId) ?? (capturing?emptyInbox():undefined)
   if (!project) return fail('not_found', '项目不存在')
-  if (lockedProject(project)) return fail('project_locked', '归档、模板或系统项目不可修改')
+  if (lockedProject(project) && !(capturing && project.isSystem && !project.isTemplate && project.status!=='archived')) return fail('project_locked', '归档、模板或系统项目不可修改')
   const stage = project.stages.find(item => item.id === proposal.stageId)
   if (!stage) return fail('not_found', '阶段不存在')
 
@@ -285,9 +287,10 @@ export function validateWriteCandidate(
   if (fingerprintProjects(projects) !== candidate.expectedDocumentFingerprint) {
     return fail('stale', '数据已变化，请重新生成候选操作')
   }
-  const project = projects.find(item => item.id === candidate.target.projectId)
+  const capturing = candidate.type==='create_task' && candidate.target.projectId===inboxId && candidate.target.stageId===inboxStage
+  const project = projects.find(item => item.id === candidate.target.projectId) ?? (capturing?emptyInbox():undefined)
   if (!project) return fail('not_found', '项目不存在')
-  if (lockedProject(project)) return fail('project_locked', '归档、模板或系统项目不可修改')
+  if (lockedProject(project) && !(capturing && project.isSystem && !project.isTemplate && project.status!=='archived')) return fail('project_locked', '归档、模板或系统项目不可修改')
   const stage = project.stages.find(item => item.id === candidate.target.stageId)
   if (!stage) return fail('not_found', '阶段不存在')
 
@@ -342,7 +345,9 @@ export function executeWriteCandidate(
     return {
       ok: true,
       value: {
-        projects: createTaskInDocument([...projects], candidate.target.projectId, candidate.target.stageId, nextTask),
+        projects: candidate.target.projectId===inboxId
+          ? captureTask([...projects],{...nextTask,capturedOn:parsedToday(options.today),estimatedHours:0.5})
+          : createTaskInDocument([...projects], candidate.target.projectId, candidate.target.stageId, nextTask),
         taskId: nextTask.id,
       },
     }

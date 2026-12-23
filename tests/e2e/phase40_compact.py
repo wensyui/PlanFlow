@@ -34,7 +34,7 @@ def run(browser, url):
     assert date.input_value() == original
     visit("schedule")
     assert not page.locator(".unscheduled-panel").is_visible()
-    page.locator(".phone-plan-summary button").click()
+    page.locator(".plan-rail button").click()
     assert page.locator(".unscheduled-panel").is_visible()
     widths = [320, 360, 375, 390, 414, 430]
     visit("stats")

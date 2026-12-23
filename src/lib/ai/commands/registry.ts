@@ -1,4 +1,5 @@
 import { rank, timing } from '../../importantDays'
+import { inboxId } from '../../inbox'
 import type { Priority, ProjectStatus, Status } from '../../../types'
 import { dateToDayNumber, isDateString } from '../../../date'
 import { allTasks, doneCount, taskSlots } from '../../plan'
@@ -219,7 +220,7 @@ function parseTaskQuery(input: unknown): TaskQueryParams {
 }
 
 function runTaskQuery(context: AiCommandContext, params: TaskQueryParams): Page<TaskView> {
-  let refs: ProjectTaskRef[] = projectTaskRefs(readProjects(context, params.includeArchived))
+  let refs: ProjectTaskRef[] = projectTaskRefs([...readProjects(context, params.includeArchived),...context.projects.filter(p=>p.id===inboxId&&p.isSystem)])
   const keyword = params.keyword?.toLowerCase()
   refs = refs.filter(({ project, stage, task }) => {
     if (params.projectId && project.id !== params.projectId) return false
@@ -330,7 +331,7 @@ function parseCalendarQuery(input: unknown): CalendarQueryParams {
 }
 
 function runCalendarQuery(context: AiCommandContext, params: CalendarQueryParams) {
-  const refs = projectTaskRefs(readProjects(context, params.includeArchived)).filter(({ task }) => {
+  const refs = projectTaskRefs([...readProjects(context, params.includeArchived),...context.projects.filter(p=>p.id===inboxId&&p.isSystem)]).filter(({ task }) => {
     if (!params.includeDone && task.status === 'done') return false
     const due = taskDate(task.dueDate)
     return Boolean(due) && due >= params.dateFrom && due <= params.dateTo
@@ -371,7 +372,7 @@ function runDailyPlanQuery(context: AiCommandContext, params: DailyPlanQueryPara
   const date = params.date ?? context.today
   const bounds = localDayBounds(date)
   // Same scope and rules as SchedulePage: live projects, unfinished tasks only.
-  const refs = projectTaskRefs(readProjects(context, false)).filter(({ task }) => task.status !== 'done')
+  const refs = projectTaskRefs([...readProjects(context, false),...context.projects.filter(p=>p.id===inboxId&&p.isSystem)]).filter(({ task }) => task.status !== 'done')
   const scheduled: DailyPlanEntry[] = []
   const unscheduled: TaskView[] = []
   for (const ref of refs) {
@@ -653,8 +654,9 @@ function parseActionTargets(input: unknown): ActionTargetsParams {
 
 function runActionTargets(context: AiCommandContext, params: ActionTargetsParams) {
   const projects = readProjects(context, false)
-  const refs = projectTaskRefs(projects)
   const text = (params.query ?? '').toLowerCase()
+  const inbox = /临时任务|收集箱/.test(text) ? context.projects.filter(p=>p.id===inboxId&&p.isSystem) : []
+  const refs = projectTaskRefs([...inbox,...projects])
   const focused: ProjectTaskRef[] = []
   const others: ProjectTaskRef[] = []
   for (const ref of refs) {
@@ -690,6 +692,7 @@ function runActionTargets(context: AiCommandContext, params: ActionTargetsParams
       stageId: clipText(ref.stage.id, 80),
       stageTitle: clipText(ref.stage.title),
       status: ref.task.status,
+      ...(inbox.length?{planned:taskSlots(ref.task).length>0,estimatedHours:ref.task.estimatedHours}:{}),
       priority: ref.task.priority,
       dueDate: taskDate(ref.task.dueDate),
     })),

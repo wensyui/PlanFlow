@@ -1,3 +1,6 @@
+import { transferInboxTask } from './lib/inboxTransfer'
+import { FloatingCapture } from './components/floatingCapture'
+import { agendaKey, applyShifts, type Shift } from './lib/interrupt'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js'
 import {
@@ -42,6 +45,8 @@ import { FocusCenter } from './components/focus'
 import { DayDialog, DayPage, DayStrip, type DayPanel } from './components/importantDays'
 import { timing, occurrence, rank, type ImportantDay } from './lib/importantDays'
 import { CheckinPage, type CheckinForm } from './components/checkin'
+import { CaptureModal, InboxPage } from './components/inbox'
+import { captureTask, inboxId, inboxStage } from './lib/inbox'
 import { SchedulePage } from './components/schedule'
 import { CalendarPage, MobileMorePage, ReviewHistoryPage, SettingsPage, StatsPage, TemplateEditorPage, TemplatesPage, builtInTemplates } from './components/pages'
 import { DataManagementPage } from './components/dataManagement'
@@ -243,7 +248,7 @@ function loadInitialProjects(): InitialLoad {
 function isMeaningfulProjects(list: Project[]): boolean {
   if (list.length === 0) return false
   if (isDemoOnlyOverdueHistory(list)) return false
-  if (list.some(project => !project.isDemo && !project.isSystem && !project.isTemplate)) return true
+  if (list.some(project => !project.isDemo && (!project.isSystem || project.id===inboxId) && !project.isTemplate)) return true
   return stableStringify(list) !== stableStringify(cloneDemo())
 }
 
@@ -924,6 +929,21 @@ function App() {
 
   const planMeta = useMemo(() => getPlanMeta(projects), [projects])
   const reviews = planMeta.reviews
+  const [lastInsert,setLastInsert]=useState<{key:string;changes:Shift[];id:string}|null>(null)
+  function undoInsert(){
+    if(!lastInsert) return
+    if(lastInsert.key!==agendaKey(projectsRef.current)){
+      setLastInsert(null)
+      return notify('排程已变化，无法安全撤销')
+    }
+    updateProjects(list=>applyShifts(list,lastInsert.changes,true).map(p=>p.id!==inboxId?p:{...p,stages:p.stages.map(s=>({...s,tasks:s.tasks.map(t=>t.id===lastInsert.id?withTaskSlots({...t,status:'todo',interruptedOn:undefined,shiftedTasks:undefined},[]):t)}))}))
+    setLastInsert(null)
+    notify('已恢复原排程，临时任务保留在今天')
+  }
+  const [captureOpen,setCaptureOpen] = useState(false)
+  const inboxTasks = projects.find(p=>p.id===inboxId)?.stages.find(s=>s.id===inboxStage)?.tasks ?? []
+  const openInboxTask = (task:Task) => setSelectedTask({projectId:inboxId,stageId:inboxStage,taskId:task.id})
+  const taskProjects = useMemo(()=>projects.filter(p=>!p.isTemplate && (!p.isSystem || p.id===inboxId)),[projects])
   const workProjects = useMemo(() => projects.filter(p => !p.isTemplate && !p.isSystem), [projects])
   const templates = useMemo(() => projects.filter(p => p.isTemplate && !p.isSystem), [projects])
   const editingTemplate = editingTemplateId ? templates.find(template => template.id === editingTemplateId) ?? null : null
@@ -941,8 +961,8 @@ function App() {
     return links
   }, [projects])
   const templateEditorProject = templateDraft?.draft ?? editingTemplate
-  const liveProjects = useMemo(() => workProjects.filter(p => p.status !== 'archived'), [workProjects])
-  const sortedLiveProjects = useMemo(() => [...liveProjects].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))), [liveProjects])
+  const liveProjects = useMemo(() => taskProjects.filter(p => p.status !== 'archived'), [taskProjects])
+  const sortedLiveProjects = useMemo(() => liveProjects.filter(p=>!p.isSystem).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))), [liveProjects])
   const activeProject = workProjects.find(p => p.id === activeProjectId) || workProjects[0]
   const selected = selectedTask ? (() => {
     const p = projects.find(x => x.id === selectedTask.projectId)
@@ -1266,6 +1286,7 @@ function App() {
       setLocalTabConflict(null)
       allowLocalConflictRef.current = interactive
       if (!id || (previousId !== null && previousId !== id)) revRef.current = 0
+      if(userRef.current.id!==id){setLastInsert(null);setCaptureOpen(false)}
       userRef.current = { id, email }
       setUserEmail(email)
       setCloudUserId(id)
@@ -3727,7 +3748,7 @@ function App() {
     return { ok: true }
   }
 
-  function scheduleTask(ref: { p: Project; s: Stage; t: Task }, start: string, end: string, slot?: PlannedSlot): { ok: boolean; error?: string } {
+  function scheduleTask(ref: { p: Project; s: Stage; t: Task }, start: string, end: string, slot?: PlannedSlot, locked?:boolean): { ok: boolean; error?: string } {
     if (!start && !end) {
       patchTask(ref.p.id, ref.s.id, ref.t.id, task => slot ? removeTaskSlot(task, slot) : withTaskSlots(task, []))
       notify(slot ? '已取消该时间段' : '已清除任务计划时间')
@@ -3739,7 +3760,11 @@ function App() {
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return { ok: false, error: '结束时间必须晚于开始时间' }
     const conflict = findScheduleConflict(liveProjects, ref.t, start, end, slot)
     if (conflict) return { ok: false, error: conflict }
-    patchTask(ref.p.id, ref.s.id, ref.t.id, task => slot ? replaceTaskSlot(task, slot, start, end) : addTaskSlot(task, start, end))
+    patchTask(ref.p.id, ref.s.id, ref.t.id, task => {
+      const next=slot ? replaceTaskSlot(task, slot, start, end) : addTaskSlot(task, start, end)
+      if(locked!==undefined) next.timeLocked=locked
+      return next
+    })
     notify(slot ? '任务时间段已更新' : '任务已加入每日计划')
     return { ok: true }
   }
@@ -3878,10 +3903,10 @@ function App() {
   const searchTasks = useMemo(() => {
     const keyword = search.trim().toLowerCase()
     if (!keyword) return []
-    return workProjects.flatMap(p => p.stages.flatMap(s => s.tasks.map(t => ({ p, s, t }))))
+    return taskProjects.flatMap(p => p.stages.flatMap(s => s.tasks.map(t => ({ p, s, t }))))
       .filter(x => `${x.s.title} ${x.s.description} ${x.t.title} ${x.t.description} ${(x.t.tags ?? []).join(' ')} ${subtaskSearchText(x.t.subtasks)}`.toLowerCase().includes(keyword))
       .slice(0, 10)
-  }, [workProjects, search])
+  }, [taskProjects, search])
   const reminders = useMemo(() => liveProjects.flatMap(p => p.stages.flatMap(s => s.tasks.map(t => ({ p, s, t }))))
     .filter(x => taskReminderKind(x.t, today, planMeta.reminderSettings))
     .sort((a, b) => {
@@ -4335,6 +4360,7 @@ function App() {
         <NavButton icon={<FolderKanban size={18}/>} label="项目" active={page === 'project-list' || page === 'projects'} collapsed={collapsed} onClick={() => {setPage('project-list')}} count={workProjects.length}/>
         <NavButton icon={<Layers size={18}/>} label="项目模板" active={page === 'templates'} collapsed={collapsed} onClick={() => {setPage('templates')}} count={templates.length}/>
         <NavButton icon={<CalendarDays size={18}/>} label="日历" active={page === 'calendar'} collapsed={collapsed} onClick={() => {setPage('calendar')}}/>
+        <NavButton icon={<Plus size={18}/>} label="临时任务" active={page==='inbox'} collapsed={collapsed} onClick={()=>setPage('inbox')} count={inboxTasks.filter(t=>t.status!=='done').length}/>
         <NavButton icon={<Clock3 size={18}/>} label="每日计划" active={page === 'schedule'} collapsed={collapsed} onClick={() => {setPage('schedule')}}/>
         <NavButton icon={<CalendarDays size={18}/>} label="重要日" active={page==='important-days'} collapsed={collapsed} onClick={()=>setPage('important-days')}/>
         <NavButton icon={<CalendarCheck size={18}/>} label="常驻打卡" active={page === 'checkin'} collapsed={collapsed} onClick={() => {setPage('checkin')}} count={planMeta.checkinTasks.length}/>
@@ -4359,11 +4385,17 @@ function App() {
         {page === 'project-list' && <ProjectListPage projects={workProjects} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onEditProject={setEditingProject} onDuplicate={duplicateDemo} onPin={togglePinned} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)}/>}
         {page === 'projects' && <ProjectPage dayLinks={linkedDays.length>0&&<div>{dayLink(linkedDays[0],timing(linkedDays[0],today).label)}{linkedDays.length>1&&<details><summary>另有 {linkedDays.length-1} 个重要日</summary>{linkedDays.slice(1).map(d=>dayLink(d,timing(d,today).label))}</details>}</div>} activeProject={activeProject} workProjects={workProjects} displayStages={displayStages} filteredActiveTasks={filteredActiveTasks} projectView={projectView} taskFilter={taskFilter} expandedStages={expandedStages} today={today} onNewProject={()=>setShowProjectModal(true)} onBack={()=>setPage('project-list')} onEditProject={setEditingProject} onAddStage={()=>{if(activeProject)setShowStageModal({projectId:activeProject.id})}} onPin={togglePinned} onStatusChange={status=>{if(!activeProject)return;if(status==='archived')archiveProject(activeProject,true);else setProjectStatus(activeProject.id,status)}} onSaveTemplate={saveAsTemplate} onDuplicate={duplicateDemo} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onViewChange={setProjectView} onFilterChange={setTaskFilter} onToggleStage={toggleStage} onEditStage={stage=>{if(activeProject)setShowStageModal({projectId:activeProject.id,stage})}} onDeleteStage={stageId=>{if(activeProject)removeStage(activeProject.id,stageId)}} onMoveStage={(stageId,direction)=>{if(activeProject)reorderStage(activeProject.id,stageId,direction)}} onReorderStage={(draggedId,targetId,after)=>{if(activeProject)reorderStageTo(activeProject.id,draggedId,targetId,after)}} onReorderTask={(stageId,draggedId,targetId,after)=>{if(activeProject)reorderTaskTo(activeProject.id,stageId,draggedId,targetId,after)}} onMoveTask={(stageId,taskId,direction)=>{if(activeProject)moveTask(activeProject.id,stageId,taskId,direction)}} onToggleStageDone={stage=>{const original=activeProject?.stages.find(item=>item.id===stage.id);if(original&&activeProject)toggleStageDone(activeProject.id,original)}} onAddTask={stageId=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId})}} onOpenTask={(stageId,taskId)=>{if(activeProject)setSelectedTask({projectId:activeProject.id,stageId,taskId})}} onEditTask={(stage,task)=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId:stage.id,task})}} onDeleteTask={(stage,task)=>{if(activeProject)deleteTask(activeProject.id,stage.id,task.id)}} onTaskStatus={(stage,task,status)=>{if(activeProject)patchTask(activeProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))}} onToggleTaskStatus={(_,task)=>toggleLiveTask(task)} onSelectProject={setActiveProjectId}/>}
         {page === 'calendar' && <CalendarPage renderDays={calendarDays} projects={liveProjects} today={today} view={calendarView} cursor={calendarCursor} selected={calendarSelected} onViewChange={setCalendarView} onCursorChange={setCalendarCursor} onSelectedChange={setCalendarSelected} onReschedule={(p,s,t,date)=>rescheduleTaskDueDate({p,s,t},date)} onOpen={(p,s,t)=>{setActiveProjectId(p.id);setSelectedTask({projectId:p.id,stageId:s.id,taskId:t.id})}}/>}
-        {page === 'schedule' && <SchedulePage projects={liveProjects} today={today} date={scheduleDate} onDateChange={setScheduleDate} onSchedule={scheduleTask} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} checkinTasks={planMeta.checkinTasks} checkinRecords={planMeta.checkinRecords} onCheckIn={checkIn}/>}
+        {page==='inbox' && <InboxPage projects={workProjects} assistant={AI_ASSISTANT_UI_ENABLED&&AI_WRITE_UI_ENABLED?()=>setPage('assistant'):undefined} move={(id,p,s)=>{
+          const result=transferInboxTask(projectsRef.current,id,p,s)
+          if(!result.projects)return result.error
+          updateProjects(()=>result.projects)
+          notify('已转入项目')
+        }} tasks={inboxTasks} today={today} add={()=>setCaptureOpen(true)} open={openInboxTask} plan={()=>{setScheduleDate(today);setPage('schedule')}}/>}
+        {page === 'schedule' && <SchedulePage undo={lastInsert?undoInsert:undefined} projects={liveProjects} today={today} date={scheduleDate} onDateChange={setScheduleDate} onSchedule={scheduleTask} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} checkinTasks={planMeta.checkinTasks} checkinRecords={planMeta.checkinRecords} onCheckIn={checkIn}/>}
         {page === 'checkin' && <CheckinPage tasks={planMeta.checkinTasks} records={planMeta.checkinRecords} today={today} onSave={saveCheckinTask} onDeleteTask={deleteCheckinTask} onCheckIn={checkIn} onDeleteRecord={deleteCheckinRecord}/>}
         {page === 'more' && <MobileMorePage userEmail={userEmail} onNavigate={setPage} onLogin={()=>setAuthOpen(true)} onLogout={signOut} aiAssistantEnabled={AI_ASSISTANT_UI_ENABLED}/>}
         {page === 'templates' && (templateEditorProject ? <TemplateEditorPage template={templateEditorProject} draftMode={Boolean(templateDraft)} expandedStages={expandedStages} onBack={discardTemplateDraft} onSaveDraft={saveTemplateDraft} onEditInfo={()=>setEditingProject(templateEditorProject)} onApply={()=>instantiateTemplate(templateEditorProject)} onAddStage={()=>setShowStageModal({projectId:templateEditorProject.id})} onToggleStage={toggleStage} onEditStage={stage=>setShowStageModal({projectId:templateEditorProject.id,stage})} onDeleteStage={stageId=>removeStage(templateEditorProject.id,stageId)} onMoveStage={(stageId,direction)=>reorderStage(templateEditorProject.id,stageId,direction)} onReorderStage={(draggedId,targetId,after)=>reorderStageTo(templateEditorProject.id,draggedId,targetId,after)} onReorderTask={(stageId,draggedId,targetId,after)=>reorderTaskTo(templateEditorProject.id,stageId,draggedId,targetId,after)} onMoveTask={(stageId,taskId,direction)=>moveTask(templateEditorProject.id,stageId,taskId,direction)} onToggleStageDone={stage=>toggleStageDone(templateEditorProject.id,stage)} onAddTask={stageId=>setShowTaskModal({projectId:templateEditorProject.id,stageId})} onOpenTask={(stageId,taskId)=>{const stage=templateEditorProject.stages.find(item=>item.id===stageId);const task=stage?.tasks.find(item=>item.id===taskId);if(stage&&task)setShowTaskModal({projectId:templateEditorProject.id,stageId,task})}} onEditTask={(stage,task)=>setShowTaskModal({projectId:templateEditorProject.id,stageId:stage.id,task})} onDeleteTask={(stage,task)=>deleteTask(templateEditorProject.id,stage.id,task.id)} onTaskStatus={(stage,task,status)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))} onToggleTaskStatus={(stage,task)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,x.status==='done'?'doing':'done'))}/> : <TemplatesPage templates={templates} builtIns={builtInTemplates} onNewTemplate={createBlankTemplate} onApply={instantiateTemplate} onEditTemplate={template=>setEditingTemplateId(template.id)} onEditCopy={startTemplateDraft} onDelete={removeTemplate} onBack={()=>setPage('projects')}/>)}
-        {page === 'stats' && <StatsPage projects={liveProjects} trendProjects={workProjects} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} overdueMarks={planMeta.overdueMarks ?? []} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
+        {page === 'stats' && <StatsPage projects={liveProjects} trendProjects={taskProjects} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} overdueMarks={planMeta.overdueMarks ?? []} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
         {page === 'ai' && <AiManagementPage key={`ai-management-${cloudUserId || 'guest'}`} userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>}
         {page === 'assistant' && (AI_ASSISTANT_UI_ENABLED
@@ -4375,6 +4407,20 @@ function App() {
       <footer className="footer"><span>PlanFlow · 把计划变成进度</span><span>{supabase ? (userEmail ? '云端数据空间' : '尚未登录') : '本地体验版'} · v1.0</span></footer>
     </main></TaskToggleContext.Provider>
 
+    <FloatingCapture open={()=>setCaptureOpen(true)}/>
+    {captureOpen && <CaptureModal projects={liveProjects} close={()=>setCaptureOpen(false)} save={(task,changes)=>{
+      updateProjects(list=>captureTask(changes?applyShifts(list,changes):list,{
+        ...task,capturedOn:today,...(changes?{interruptedOn:today,shiftedTasks:changes.length}:{})
+      }))
+      if(changes){
+        setLastInsert({key:agendaKey(projectsRef.current),changes,id:task.id})
+        pauseTimer()
+        pausePomodoro()
+      }
+      setCaptureOpen(false)
+      if(task.status==='doing') openInboxTask(task)
+      else notify(task.dueDate?'已加入今天的临时任务':'已加入临时任务收集箱')
+    }}/>}
     {dayPanel&&<DayDialog canManage={page==='important-days'} key={dayPanel.id+dayPanel.view} panel={dayPanel} days={days} today={today} open={openDay} save={saveDay} projects={workProjects} newId={uid}/>}
     {selected && <TaskDrawer project={selected.project} stage={selected.stage} task={selected.task} onClose={()=>setSelectedTask(null)} onToggleSubtask={(id,done)=>toggleSubtask(selected.project.id,selected.stage.id,selected.task.id,id,done)} onStatus={status=>patchTask(selected.project.id,selected.stage.id,selected.task.id,t=>applyTaskStatus(t,status))} onAddNote={addNote} onAddSubtask={addSubtask} onDeleteSubtask={deleteSubtask} onEditSubtask={editSubtask} onMoveSubtask={moveSubtask} onDeleteNote={deleteNote} onEditNote={editNote} onEdit={()=>{setShowTaskModal({projectId:selected.project.id,stageId:selected.stage.id,task:selected.task});setSelectedTask(null)}} onDelete={()=>deleteTask(selected.project.id,selected.stage.id,selected.task.id)} activeTimer={activeTimer} timerSeconds={activeTimer?.taskId===selected.task.id?timerSeconds:0} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} onTimerStart={()=>startTimer(selected)} onTimerPause={pauseTimer} onTimerResume={resumeTimer} onTimerFinish={finishTimer} onFocusStart={()=>startPomodoro(selected.task)} onDeleteTimeEntry={deleteTimeEntry} onDeleteFocusSession={deleteFocusSession} checkinTask={selectedCheckin} checkinTodayCount={selectedCheckinTodayCount} checkinActive={selectedCheckin?isCheckinActive(selectedCheckin,today):false} onCheckIn={checkIn}/>}
     {showProjectModal && <ProjectModal templateOptions={templateProjectOptions} categories={projectCategories} onClose={()=>setShowProjectModal(false)} onSubmit={createProject}/>}

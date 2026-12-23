@@ -25,6 +25,8 @@ try {
     path.join(root, 'src', 'cloudDraft.ts'),
     path.join(root, 'src', 'lib', 'plan.ts'),
     path.join(root, 'src', 'lib', 'schedulePlan.ts'),
+    path.join(root, 'src', 'lib', 'interrupt.ts'),
+    path.join(root, 'src', 'lib', 'inboxTransfer.ts'),
     path.join(root, 'src', 'lib', 'reviews.ts'),
     path.join(root, 'src', 'lib', 'statsPeriod.ts'),
     path.join(root, 'src', 'lib', 'statsMetrics.ts'),
@@ -149,6 +151,10 @@ try {
     ...overrides,
   })
 
+  const {planInsert,capacity,applyShifts} = require(path.join(outDir,'lib','interrupt.js'))
+  const slot = (start,end) => ({start:'2026-12-22T'+start,end:'2026-12-22T'+end})
+  const {transferInboxTask}=require(path.join(outDir,'lib','inboxTransfer.js'))
+  const {captureTask}=require(path.join(outDir,'lib','inbox.js'))
   const {normalizeDays,homeDays,occurrence,timing}=require(path.join(outDir,'lib','importantDays.js'))
   const [event]=normalizeDays([{id:'event',title:'考试',date:'2024-01-31',repeat:'monthly',showOnHome:'true',pinned:true}])
   const tests = [
@@ -195,6 +201,32 @@ try {
       const remote=doc([{...event,title:'modified'},{...event,id:'second'}])
       const result=mergeProjectDocuments(base,local,remote,()=> 'copy')
       assert.deepEqual(getPlanMeta(result.merged).importantDays.map(d=>d.id),['second'])
+    }],
+    ['inbox transfer preserves identity, slots and history and rejects invalid destinations',()=>{
+      const t=withTaskSlots(task('capture',{capturedOn:'2026-12-22',actualHours:2}),[slot('09:00','10:00')])
+      const list=captureTask([project('work',[])],t)
+      const next=transferInboxTask(list,t.id,'work','work-s').projects
+      assert.deepEqual(next[0].stages[0].tasks,[t])
+      assert.equal(next[1].stages[0].tasks.length,0)
+      assert.ok(transferInboxTask(next,t.id,'work','work-s').error)
+      assert.ok(transferInboxTask(list,t.id,'work','missing').error)
+      assert.ok(transferInboxTask([...list,metaProject({activeTimer:{taskId:t.id}})],t.id,'work','work-s').error)
+    }],
+    ['urgent insertion splits work, consumes gaps and reverses without losing edits',()=>{
+      const list=[project('p',[withTaskSlots(task('a'),[slot('09:00','10:30')]),withTaskSlots(task('b'),[slot('10:30','11:30')])])]
+      const {changes}=planInsert(list,slot('09:40','10:10'))
+      assert.deepEqual(changes[0].after,[slot('09:00','09:40'),slot('10:10','11:00')])
+      assert.deepEqual(changes[1].after,[slot('11:00','12:00')])
+      assert.deepEqual(applyShifts(applyShifts(list,changes),changes,true),list)
+      assert.equal(capacity(list,'2026-12-22','09:00','12:00').free,30)
+    }],
+    ['urgent insertion respects fixed and completed slots and day boundary',()=>{
+      for(const flag of [{timeLocked:true},{status:'done'}]){
+        const list=[project('p',[withTaskSlots(task('a'),[slot('09:00','10:00')]),withTaskSlots(task('b',flag),[slot('10:00','11:00')])])]
+        assert.ok(planInsert(list,slot('09:40','10:10')).error)
+        assert.deepEqual(planInsert(list,slot('09:40','09:55')).changes[0].after,[slot('09:00','09:40'),slot('11:00','11:20')])
+      }
+      assert.ok(planInsert([project('p',[withTaskSlots(task('a'),[slot('23:00','23:55')])])],slot('23:15','23:30')).error)
     }],
     ['valid demo data round-trips without changes', () => {
       const result = normalizeProjects(demo())

@@ -1,3 +1,4 @@
+import { inboxId } from '../lib/inbox'
 import { clearTrace, historyDebugEnabled, toggleTrace, traceText } from '../lib/historyDebug'
 import { TaskToggle } from './taskToggle'
 import { useMenuDismiss } from '../lib/useMenuDismiss'
@@ -86,10 +87,11 @@ function TemplateThumb({visual,color}:{visual:TemplateVisual;color:string}) {
 type TaskRef = { p: Project; s: Stage; t: Task }
 type ReviewForm = { done: string; unfinished: string; reasons: string; next: string; projectId: string }
 
-export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout,aiAssistantEnabled=false}:{userEmail:string|null;onNavigate:(page:'important-days'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'assistant'|'settings')=>void;onLogin:()=>void;onLogout:()=>void;aiAssistantEnabled?:boolean}) {
-  type MoreLink = ['important-days'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'assistant'|'settings',ReactNode,string,string]
+export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout,aiAssistantEnabled=false}:{userEmail:string|null;onNavigate:(page:'important-days'|'inbox'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'assistant'|'settings')=>void;onLogin:()=>void;onLogout:()=>void;aiAssistantEnabled?:boolean}) {
+  type MoreLink = ['important-days'|'inbox'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'assistant'|'settings',ReactNode,string,string]
   const links: MoreLink[] = [
     ['important-days',<CalendarDays size={18}/>,'重要日','倒计时与纪念日'],
+    ['inbox',<Clock3 size={18}/>,'临时任务','收集和安排临时事务'],
     ['schedule',<Clock3 size={18}/>,'每日计划','按小时安排一天'],
     ['templates',<Layers size={18}/>,'项目模板','从模板快速创建'],
     ['stats',<Activity size={18}/>,'复盘统计','完成率与耗时'],
@@ -518,6 +520,11 @@ export function StatsPage({projects,trendProjects,timeEntries,focusSessions,over
   const pct=totals.tasks?Math.round(totals.done/totals.tasks*100):0
   const all=projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({p,s,t}))))
   const weekPeriod=periodFor('week',today,today)
+  const captured=trendProjects.flatMap(p=>p.stages.flatMap(s=>s.tasks.filter(t=>p.id===inboxId||t.capturedOn)))
+  const weekCaptures=captured.filter(t=>t.capturedOn&&t.capturedOn>=weekPeriod.start&&t.capturedOn<=today)
+  const interrupts=weekCaptures.filter(t=>t.interruptedOn)
+  const inboxWeek=computePeriodMetrics([],timeEntries.filter(e=>e.projectId===inboxId),focusSessions.filter(e=>e.projectId===inboxId),weekPeriod)
+  const totalWeek=computePeriodMetrics([],timeEntries,focusSessions,weekPeriod)
   const weekStartDate=weekPeriod.start
   const cumulativeDone=projects.reduce((sum,project)=>sum+doneCount(project),0)
   const currentOverdue=all.filter(item=>item.t.status!=='done'&&item.t.dueDate&&item.t.dueDate<today).length
@@ -528,8 +535,12 @@ export function StatsPage({projects,trendProjects,timeEntries,focusSessions,over
   return <>
     <div className="page-heading"><div><div className="eyebrow">YOUR PROGRESS</div><h1>复盘统计</h1><p>回顾当前规划进度，填写本周复盘。</p></div><div className="page-actions"><button type="button" className="secondary-btn" onClick={onOpenHistory}>查看历史复盘</button></div></div>
     <div className="stats-grid"><div className="panel stat-large"><span>当前任务完成率</span><b>{pct}%</b><Progress value={pct}/><small>已完成 {totals.done} 项 / 共 {totals.tasks} 项 · 不含归档项目</small></div><div className="panel stat-large"><span>累计完成任务</span><b>{cumulativeDone}</b><small>当前状态为已完成 · 不含归档项目</small></div><div className="panel stat-large"><span>累计逾期任务</span><b className={cumulativeOverdue>0?'danger-number':''}>{cumulativeOverdue}</b><small>历史首次逾期 · 同一任务只计一次</small></div><div className="panel stat-large"><span>当前累计计划 / 实际耗时</span><b>{formatHours(plannedHours)} / {formatHours(actualHours)}<small> h</small></b><small>预计 {formatHours(plannedHours)}h · 实际 {formatHours(actualHours)}h（含手工、计时、专注）</small></div></div>
+    <section className="panel stats-projects"><div className="panel-heading"><h3>本周临时事务</h3><span className="small-count">{weekPeriod.start} 至 {today}</span></div>
+      <p className="criteria-box">新增 {weekCaptures.length} 项 · 其中已完成 {weekCaptures.filter(t=>t.status==='done').length} 项 · 紧急插入 {interrupts.length} 次 · 顺延 {interrupts.reduce((n,t)=>n+(t.shiftedTasks||0),0)} 项次</p>
+      <p className="form-hint">临时任务计时与专注 {formatHours(inboxWeek.actualHours)} 小时 · 占本周已记录工时 {totalWeek.actualHours?Math.round(100*inboxWeek.actualHours/totalWeek.actualHours)+'%':'—'}。新增统计从启用记录起计算，保留已转入项目的任务，不含已删除任务。</p>
+    </section>
     <StatsTrendPanel projects={trendProjects} timeEntries={timeEntries} focusSessions={focusSessions} today={today} overdue={currentOverdue}/>
-    <section className="panel stats-projects"><div className="panel-heading"><div><h3>项目进度</h3><p>每个项目的当前完成情况</p></div></div>{projects.map(project=><div className="stat-project-row" key={project.id}><div><b>{project.title}</b><small>{doneCount(project)} / {allTasks(project).length} 个任务 · {projectStatusLabel[project.status]}</small></div><Progress value={progress(project)} color={project.color}/><strong>{progress(project)}%</strong></div>)}</section>
+    <section className="panel stats-projects"><div className="panel-heading"><div><h3>项目进度</h3><p>每个项目的当前完成情况</p></div></div>{projects.filter(p=>!p.isSystem).map(project=><div className="stat-project-row" key={project.id}><div><b>{project.title}</b><small>{doneCount(project)} / {allTasks(project).length} 个任务 · {projectStatusLabel[project.status]}</small></div><Progress value={progress(project)} color={project.color}/><strong>{progress(project)}%</strong></div>)}</section>
     {recent.length>0&&<section className="panel"><div className="panel-heading"><div><h3>最近完成任务</h3><p>按完成日期排列</p></div></div><div className="recent-list">{recent.map(item=><div key={item.t.id}><TaskToggle task={item.t}/><span><b>{item.t.title}</b><small>{item.p.title} · {item.t.completedAt}</small></span></div>)}</div></section>}
     <section className="panel review-panel"><div className="panel-heading"><div><h3>写本周复盘</h3><p>每次保存都会生成独立记录 · 复盘随项目数据同步</p></div><span className="muted-label">本周从 {weekStartDate} 开始</span></div><div className="review-form"><label>关联项目（可选）<Select value={reviewForm.projectId} onChange={e=>setReviewForm({...reviewForm,projectId:e.target.value})}><option value="">不关联具体项目</option>{projects.map(project=><option key={project.id} value={project.id}>{project.title}</option>)}</Select></label><label>本周完成了什么<textarea rows={2} value={reviewForm.done} onChange={e=>setReviewForm({...reviewForm,done:e.target.value})} placeholder="列出已经完成的关键任务"/></label><label>哪些任务没有完成<textarea rows={2} value={reviewForm.unfinished} onChange={e=>setReviewForm({...reviewForm,unfinished:e.target.value})} placeholder="列出未完成的任务"/></label><label>未完成的原因<textarea rows={2} value={reviewForm.reasons} onChange={e=>setReviewForm({...reviewForm,reasons:e.target.value})} placeholder="分析阻碍和原因"/></label><label>下周准备完成什么<textarea rows={2} value={reviewForm.next} onChange={e=>setReviewForm({...reviewForm,next:e.target.value})} placeholder="制定下周重点"/></label><div className="review-form-actions"><button className="primary-btn" onClick={onSaveReview}><Check size={15}/> {isMobileUi()?'保存':'保存本周复盘'}</button><button className="secondary-btn" onClick={onAutoSummary}>{isMobileUi()?'自动汇总':'自动汇总本周'}</button><button className="secondary-btn" onClick={onOpenHistory}>{isMobileUi()?'历史':'查看历史'}</button></div></div></section>
   </>

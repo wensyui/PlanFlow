@@ -100,8 +100,8 @@ def test_touch_schedule_and_layout(browser, url):
             wait_app(page)
             page.locator('input[aria-label="计划日期"]').fill("2026-12-04")
             page.wait_for_timeout(220)
-            if page.locator(".phone-plan-summary button").is_visible():
-                page.locator(".phone-plan-summary button").click()
+            if page.locator(".plan-rail button").is_visible():
+                page.locator(".plan-rail button").click()
             page.wait_for_selector(".unscheduled-task", timeout=5000)
             geometry = page.evaluate("""() => {
               const timeline = document.querySelector('.schedule-panel').getBoundingClientRect();
@@ -146,7 +146,7 @@ def test_touch_schedule_and_layout(browser, url):
             assert stored_task(page, task_ids[0])["plannedStart"].startswith("2026-12-04T13:")
 
             assert not page.locator(".unscheduled-panel").is_visible()
-            page.locator(".phone-plan-summary button").click()
+            page.locator(".plan-rail button").click()
             touch_schedule(page, context, "触摸任务 B", 10, cancel=True)
             assert not stored_task(page, task_ids[1]).get("plannedStart")
             assert page.locator(".unscheduled-task", has_text="触摸任务 B").count() == 1

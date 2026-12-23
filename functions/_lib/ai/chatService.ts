@@ -63,6 +63,7 @@ export function buildAiChatSystemPrompt(boundary?: ChatContextBoundary): string 
   ].join('\n')
 }
 
+const INBOX_INSTRUCTION = '用户明确要求录入临时任务或收集箱事项时，用 task.create，target 固定为 {"projectId":"__planflow_inbox__","stageId":"__planflow_capture__"}，无需追问项目或阶段。未指定截止日期时不填 dueDate。用户要求安排临时任务时，用 schedule.plan，仅从上下文中此收集箱的未排期任务选择，保留已有安排。不得修改收集箱项目或阶段。'
 const AI_WRITE_SYSTEM_PROMPT = [
   '本次任务是生成一个写操作候选，不是执行写操作。你不能执行任何修改，也不能声称已经执行。',
   '只输出一个 JSON 对象，不要 Markdown、代码块或解释。',
@@ -80,6 +81,7 @@ const AI_AUTO_OPERATION_PROMPT = [
   'changes 可用字段：title、description、category、color、startDate、endDate、dueDate、priority、status。仅 checkin_task.create/update 也允许 reminderEnabled（布尔值）、reminderTime（24小时 HH:mm）。设置打卡提醒必须修改指定打卡，开启提醒并填写时间，如每天8点用 08:00。关闭用 reminderEnabled=false。不可更换目标，目标不明确时追问。日期必须输出 YYYY-MM-DD，并根据上方“用户本地日期”换算“今天/明天/后天/本周/12月15日”等相对日期。',
   'schedule.plan 的 target 必须是 {}；changes 必须是 {"date":"YYYY-MM-DD","windows":[{"start":"HH:mm","end":"HH:mm"}],"blocks":[{"projectId":"...","stageId":"...","taskId":"...","start":"YYYY-MM-DDTHH:mm","end":"YYYY-MM-DDTHH:mm"}]}；windows 可以是多个不连续时段，blocks 可以安排多个任务，也可以把同一任务拆成多个不重叠时间块；只能使用上下文中未完成、尚未排期任务的 ID；用户未指定任务时，可从这些任务中选择，但不得编造；一次最多 20 个时间块；日期或可用时间窗口不明确时必须追问，不得猜测，不得要求用户把多个时段改成连续窗口。',
   'plan.create 只用于从零创建一个全新的项目计划，不能追加到已有项目；target 必须是 {}；changes 必须是 {"title":"项目标题","startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD","stages":[{"title":"阶段标题","tasks":[{"title":"任务标题","dueDate":"YYYY-MM-DD","priority":"high|medium|low","estimatedHours":2,"subtasks":[{"title":"子任务标题","subtasks":[]}]}]}]}。startDate 必填，endDate 可为空；用户未指定开始日期时使用用户本地日期；任务截止日期必须位于项目起止日期内。一次最多 8 个阶段、每阶段最多 30 个任务、总计最多 60 个任务、总计最多 120 个子任务，子任务最多 3 层；不要输出 projectId/stageId/taskId，客户端会生成全部 ID；只输出上述字段，不得编造已有数据。',
+  INBOX_INSTRUCTION,
   'task.create 必须有 title；task.update / task.delete 必须有 taskId 或 taskTitle；checkin_task.update / delete 必须有 checkinTaskId 或 checkinTaskTitle；project.update 必须有 projectId 或 projectTitle。',
   '生成计划时，根据各任务难度、工作量、练习次数独立估算 estimatedHours，检查总工时与用户可用时间，合理安排截止日期和休息日，避免机械套用相同工时。',
   '用户要求把复杂目标拆解成新项目、阶段、任务或子任务时使用 plan.create；只创建一个空项目时使用 project.create；向已有项目追加任务时使用 task.create，绝不能使用 plan.create。',
@@ -123,6 +125,7 @@ export function buildAiWriteSystemPrompt(boundary?: ChatContextBoundary): string
 }
 
 const AI_AUTO_BASE_SYSTEM_PROMPT = [
+  INBOX_INSTRUCTION,
   '你是 PlanFlow 的项目规划助手。',
   '你可以回答普通问题、基于用户端快照查询数据，或生成一个待用户确认的业务操作候选；操作候选不会自动执行，只有用户确认后客户端才会执行。',
   '你不能声称已经创建、修改或删除成功，也不得绕过客户端的预览、权限和同步校验。',

@@ -1,3 +1,4 @@
+import { inboxId } from './inbox'
 import type { PlannedSlot, Priority, Project, ProjectStatus, QuadrantLevel, Stage, Status, Task } from '../types'
 import { dateToDayNumber, formatMonthDay, localDateString } from '../date'
 import { valuesEqual } from '../stableJson'
@@ -90,7 +91,7 @@ export function pickTodayFocus(
   const current: TodayFocusEntry[] = []
   const next: TodayFocusEntry[] = []
   for (const project of projects) {
-    if (!project || project.isSystem || project.isTemplate || project.status === 'archived') continue
+    if (!project || (project.isSystem && project.id !== inboxId) || project.isTemplate || project.status === 'archived') continue
     for (const stage of project.stages) {
       for (const task of stage.tasks) {
         if (task.status === 'done') continue

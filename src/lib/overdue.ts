@@ -1,3 +1,4 @@
+import { inboxId } from './inbox'
 import type { OverdueMark, Project } from '../types'
 import { cloneDemo } from '../data'
 import { isDateString, localDateString } from '../date'
@@ -32,7 +33,7 @@ export function countOverdueMarks(marks: OverdueMark[] | null | undefined): numb
 export function isDemoOnlyOverdueHistory(projects: Project[]): boolean {
   const list = Array.isArray(projects) ? projects : []
   if (list.some(project => project?.isTemplate)) return false
-  const userProjects = list.filter(project => project && !project.isSystem && !project.isTemplate)
+  const userProjects = list.filter(project => project && (!project.isSystem || project.id===inboxId) && !project.isTemplate)
   if (userProjects.length === 0 || userProjects.some(project => !project.isDemo)) return false
   if (!valuesEqual(userProjects, cloneDemo())) return false
   const meta = getPlanMeta(projects)
@@ -58,7 +59,7 @@ export function recordOverdueTasks(
   const additions: OverdueMark[] = []
 
   for (const project of Array.isArray(projects) ? projects : []) {
-    if (!project || project.isSystem || project.isTemplate) continue
+    if (!project || (project.isSystem && project.id !== inboxId) || project.isTemplate) continue
     for (const stage of Array.isArray(project.stages) ? project.stages : []) {
       if (!stage) continue
       for (const task of Array.isArray(stage.tasks) ? stage.tasks : []) {

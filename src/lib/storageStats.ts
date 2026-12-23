@@ -163,7 +163,7 @@ function serializedBytes(value: unknown): { bytes: number; error?: string } {
 }
 
 function planMetaOf(projects: Project[]): PlanMeta | null {
-  const system = projects.find(project => project.id === PLAN_META_PROJECT_ID || project.isSystem)
+  const system = projects.find(project => project.id === PLAN_META_PROJECT_ID)
   return system?.planflowMeta ?? null
 }
 

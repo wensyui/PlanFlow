@@ -1,3 +1,4 @@
+import { inboxId, inboxStage } from '../../inbox'
 import type { CheckinTask, PlanMeta, Project, Stage, Task } from '../../../types'
 import { getPlanMeta } from '../../meta'
 import type { AiActionProposal, AiActionTarget } from './protocol'
@@ -137,6 +138,9 @@ export function resolveAiAction(
   }
 
   if (action.type === 'task.create') {
+    if(target.projectId===inboxId&&target.stageId===inboxStage){
+      return {ok:true,value:{action,target:{projectId:inboxId,stageId:inboxStage},labels:{projectTitle:'临时任务',stageTitle:'收集箱'}}}
+    }
     let project: Project | null = null
     if (target.projectId || target.projectTitle) {
       project = findProject(workProjects, target)

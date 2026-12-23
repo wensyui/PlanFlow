@@ -1,3 +1,4 @@
+import { inboxId } from './inbox'
 import type { PlannedSlot, Project, Task } from '../types'
 import { isDateString, isDateTimeLocal } from '../date'
 import { samePlannedSlot, taskSlots, withTaskSlots } from './plan'
@@ -39,7 +40,7 @@ interface TaskRef {
 /** Same project scope as SchedulePage: no system, template or archived project. */
 export function schedulableProjects(projects: readonly Project[]): Project[] {
   return projects.filter(project => Boolean(project)
-    && !project.isSystem
+    && (!project.isSystem || project.id === inboxId)
     && !project.isTemplate
     && project.status !== 'archived')
 }

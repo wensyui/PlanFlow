@@ -140,6 +140,28 @@ try {
   const tests = []
   const test = (name, fn) => tests.push([name, fn])
 
+  test('inbox capture creates only after confirmation and supports a schedule preview',()=>{
+    const target={projectId:'__planflow_inbox__',stageId:'__planflow_capture__'}
+    const projects=projectsWithMeta()
+    const parsed=parseAiActionProposal({type:'task.create',target,changes:{title:'取快递'}},{today:TODAY})
+    assert.equal(parsed.ok,true)
+    const built=buildAiActionCandidate(projects,parsed.value,options())
+    assert.equal(built.ok,true,JSON.stringify(built))
+    assert.equal(projects.some(p=>p.id===target.projectId),false)
+    const result=executeAiActionCandidate(built.value,projects,options())
+    assert.equal(result.ok,true,JSON.stringify(result))
+    const next=result.value.projects
+    const task=next.find(p=>p.id===target.projectId).stages[0].tasks[0]
+    assert.equal(task.capturedOn,TODAY)
+    const action=parseAiActionProposal({type:'schedule.plan',target:{},changes:{date:TODAY,windows:[{start:'14:00',end:'17:00'}],
+      blocks:[{...target,taskId:task.id,start:TODAY+'T14:00',end:TODAY+'T14:30'}]}},{today:TODAY})
+    assert.equal(action.ok,true)
+    const plan=buildAiActionCandidate(next,action.value,options())
+    assert.equal(plan.ok,true,JSON.stringify(plan))
+    assert.equal(task.plannedStart,undefined)
+    assert.equal(executeAiActionCandidate(plan.value,next,options()).ok,true)
+  })
+
   test('parses 12/15 with the trusted current year and rejects ambiguous shapes', () => {
     const parsed = parseAiActionProposal({
       type: 'task.update',

@@ -5,6 +5,8 @@ export type QuadrantLevel = 'high' | 'low'
 export interface Subtask { id: string; title: string; done: boolean; description?: string; children?: Subtask[] }
 export interface PlannedSlot { start: string; end: string }
 export interface Task {
+  capturedOn?: string; interruptedOn?: string; shiftedTasks?: number
+  timeLocked?: boolean
   reminderEnabled?: boolean
   id: string; title: string; description: string; status: Status; priority: Priority;
   startDate: string; dueDate: string; estimatedHours: number; completionCriteria: string;

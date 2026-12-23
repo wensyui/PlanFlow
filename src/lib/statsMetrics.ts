@@ -1,3 +1,4 @@
+import { inboxId } from './inbox'
 import type { FocusSession, Project, Task, TimeEntry } from '../types'
 import { isDateString, localDateString } from '../date'
 import type { StatsPeriod } from './statsPeriod'
@@ -74,7 +75,7 @@ function inPeriod(date: string, period: StatsPeriod): boolean {
 function historyTasks(projects: Project[]): Task[] {
   const tasks: Task[] = []
   for (const project of Array.isArray(projects) ? projects : []) {
-    if (!project || project.isSystem || project.isTemplate) continue
+    if (!project || (project.isSystem && project.id !== inboxId) || project.isTemplate) continue
     for (const stage of Array.isArray(project.stages) ? project.stages : []) {
       if (!stage) continue
       for (const task of Array.isArray(stage.tasks) ? stage.tasks : []) {
