@@ -45,7 +45,7 @@ try {
     assert.equal(memoryCommand('帮我创建一个学习项目'),undefined)
     assert.equal(memoryCommand('清除记忆是什么意思'),undefined)
   }
-  const { ReadAgent } = require(path.join(outDir, 'src/lib/ai/agent/runtime.js'))
+  const { AgentQueryCache, ReadAgent } = require(path.join(outDir, 'src/lib/ai/agent/runtime.js'))
   {
     const { AgentFlow } = require(path.join(outDir, 'src/lib/ai/agent/flow.js'))
     const { planInput, planPrompt, clarification, newTopic, resolveReference } = require(path.join(outDir, 'src/lib/ai/agent/clarification.js'))
@@ -106,7 +106,7 @@ try {
     console.log('PASS flow lifecycle, stale requests, references and structured constraints')
   }
   {
-    const { nextAction, actionGoal, suggestTaskBatch, reviseTaskBatch } = require(path.join(outDir, 'src/lib/ai/agent/nextAction.js'))
+    const { nextAction, scheduleShortfalls, scheduleSuggestion, scheduleDetails, actionGoal, suggestTaskBatch, reviseTaskBatch } = require(path.join(outDir, 'src/lib/ai/agent/nextAction.js'))
     const today = '2026-12-31'
     const task = { id: 'task', title: '准备材料', startDate: today, dueDate: '2026-12-28', estimatedHours: 3, actualHours: 1, status: 'todo', priority: 'medium' }
     const project = { id: 'p', title: '求职', status: 'active', stages: [{ id: 's', title: '材料', tasks: [task] }] }
@@ -137,9 +137,55 @@ try {
     assert.equal(nextAction([], today, date).action, undefined)
     assert.equal(nextAction(projects, today, {goal:'relief'}).choices.length, 1)
     const schedule = {goal:'tomorrow', projectId:'p', window:'09:00-12:00'}
+    const refs = [{projectId:'p',stageId:'s',taskId:'task'}]
+    const follow = {goal:'tomorrow',taskRefs:refs,...scheduleDetails('安排这些任务',today,true)}
+    assert.deepEqual(nextAction(projects,today,follow).choices.map(c=>c.label),['今天','明天','后天'])
+    const later = {...follow,...scheduleDetails('改到后天 14：00 到 16：00',today)}
+    const laterPlan = nextAction(projects,today,later).action.changes
+    assert.equal(laterPlan.date,'2027-01-02')
+    assert.deepEqual(laterPlan.blocks.map(b=>b.taskId),['task'])
+    assert.equal(nextAction(projects,today,{...later,date:'2027-02-29'}).action,undefined)
+    assert.equal(scheduleDetails('今天有什么安排',today,true),undefined)
+    const suggestion = scheduleSuggestion(projects,today,'明天 09:00-12:00 安排这些任务',null,refs)
+    assert.deepEqual(suggestion.action.changes.blocks.map(b=>b.taskId),['task','task'])
+    const revised = scheduleSuggestion(projects,today,'第二项改到 19:00-20:00，其他不变',suggestion.action,[])
+    assert.equal(revised.revised,true)
+    const moved = scheduleSuggestion(projects,today,'第二项改到晚上7点半，其他不变',revised.action,[])
+    assert.equal(moved.action.changes.blocks[1].start,'2027-01-01T19:30')
+    assert.equal(moved.action.changes.blocks[1].end,'2027-01-01T20:30')
+    assert.ok(scheduleSuggestion(projects,today,'第二项改到23:30',revised.action,[]).error)
+    assert.ok(scheduleSuggestion(projects,today,'第一项改到晚上',revised.action,[]).error)
+    assert.deepEqual(revised.action.changes.blocks[0],suggestion.action.changes.blocks[0])
+    assert.equal(revised.action.changes.blocks[1].start,'2027-01-01T19:00')
+    assert.ok(scheduleSuggestion(projects,today,'第二项改到 09:00-09:30',suggestion.action,[]).error)
+    assert.ok(scheduleSuggestion(projects,today,'明天 09:00-12:00 安排这些任务',null,[]).error)
+    assert.equal(scheduleSuggestion([projects[1]],today,'给准备材料明天追加 14:00-15:00',null,[]).action.changes.append,true)
     const blocks = nextAction(projects, today, schedule).action.changes.blocks
     const rest = {breaks:[{start:'10:15',end:'11:00'}]}
     assert.ok(nextAction(projects,today,schedule,rest).action.changes.blocks.every(b=>b.end.slice(11)<='10:15'||b.start.slice(11)>='11:00'))
+    const multi = scheduleSuggestion(projects,today,'明天 14:00-16:00、09:00-11:00 安排这些任务',null,refs,rest)
+    assert.deepEqual(multi.action.changes.blocks.map(b=>[b.start.slice(11),b.end.slice(11)]),[['09:00','09:30'],['14:00','15:30']])
+    const packed = scheduleSuggestion(projects,today,'上午不变，下午重新安排到13:00-16:00',multi.action,[],{breaks:[{start:'13:30',end:'14:15'}]})
+    assert.deepEqual(packed.action.changes.blocks.map(b=>b.start.slice(11)),['09:00','14:15'])
+    assert.equal(packed.action.changes.blocks[1].end.slice(11),'15:45')
+    assert.ok(scheduleSuggestion(projects,today,'上午不变，下午重新安排到13:00-14:00',multi.action,[]).error)
+    const afternoon = scheduleSuggestion(projects,today,'上午不变，下午推迟半小时',multi.action,[])
+    assert.equal(afternoon.revised,true)
+    assert.deepEqual(afternoon.action.changes.blocks.map(b=>b.start.slice(11)),['09:00','14:30'])
+    const earlier = scheduleSuggestion(projects,today,'全部提前30分钟',multi.action,[])
+    assert.deepEqual(earlier.action.changes.blocks.map(b=>b.start.slice(11)),['08:30','13:30'])
+    assert.ok(scheduleSuggestion(projects,today,'全部推迟半小时',multi.action,[]).error)
+    assert.ok(scheduleSuggestion(projects,today,'整体提前10小时',multi.action,[]).error)
+    assert.ok(scheduleSuggestion(projects,today,'下午提前一小时',multi.action,[],{breaks:[{start:'13:00',end:'14:00'}]}).error)
+    assert.deepEqual(scheduleShortfalls(projects,multi.scheduleScope,multi.action.changes.date,multi.action.changes.blocks),[])
+    assert.match(scheduleShortfalls(projects,multi.scheduleScope,multi.action.changes.date,multi.action.changes.blocks.slice(0,1))[0],/部分排入.*1.5h/)
+    const multiStep = {...follow,...scheduleDetails('明天 09:00-11:00 和 14:00-16:00',today)}
+    assert.deepEqual(nextAction(projects,today,multiStep,rest).action,multi.action)
+    const merged = scheduleSuggestion(projects,today,'安排明天的任务 14:00-15:00、14:30-16:00',null,[])
+    assert.deepEqual(merged.action.changes.windows,[{start:'14:00',end:'16:00'}])
+    assert.equal(scheduleDetails('明天 09:00-11:00 或 14:00-16:00',today),undefined)
+    assert.ok(scheduleSuggestion(projects,today,'安排明天的任务 09:00-11:00、16:00-14:00',null,[]).error)
+    assert.ok(nextAction(projects,today,{...schedule,window:Array(9).fill('09:00-10:00').join('、')}).title.includes('8'))
     const temporary = { ...projects[1], id:'__planflow_inbox__', isSystem:true }
     assert.deepEqual(nextAction([project, temporary], today, schedule).action.changes.blocks, blocks)
     const pending = { ...temporary, stages:[{id:'capture', tasks:[{...task, id:'temp'}]}] }
@@ -204,6 +250,23 @@ try {
       reviews: [{ weekStart: day, done: 'completed', private: 'hidden' }],
     } },
   ] }
+  const cache = new AgentQueryCache(context.projects)
+  async function cachedRun(ctx, breaks) {
+    const reader = new ReadAgent(ctx)
+    reader.cache = cache
+    reader.preferences = {breaks}
+    await run(reader,call('query_tasks'),finish)
+    return reader
+  }
+  assert.equal((await cachedRun(context)).cacheHits,0)
+  const reused = await cachedRun(context)
+  assert.equal(reused.cacheHits,1)
+  assert.ok(reused.taskRefs.has('t'))
+  assert.equal((await cachedRun({...context,projects:[...context.projects]})).cacheHits,0)
+  assert.equal((await cachedRun({...context,today:'2026-12-20'})).cacheHits,0)
+  assert.equal((await cachedRun(context,[{start:'10:00',end:'11:00'}])).cacheHits,0)
+  cache.clear()
+  assert.equal((await cachedRun(context)).cacheHits,0)
   const dates = { dateFrom: day, dateTo: day }
   const snapshot = JSON.stringify(context.projects)
   const temp = { ...task, id:'temp', title:'取件', estimatedHours:1, actualHours:0.25,
@@ -229,6 +292,15 @@ try {
   const load = runTool('project_load', {}, mixed).data
   assert.equal(load.remainingHours, 2.75)
   assert.equal(load.inbox.remainingHours, 0.75)
+  const compactReader = new ReadAgent(mixed)
+  const prompts = []
+  await compactReader.run('查询任务', async messages => {
+    prompts.push(messages.map(m=>m.content).join(''))
+    return reply(prompts.length === 1 ? call('query_tasks') : finish)
+  },noop,noop)
+  assert.match(prompts[1], /"fields":\["taskId"/)
+  assert.ok(prompts[1].includes('取件') && prompts[1].includes('"temp"'))
+  assert.ok(compactReader.taskRefs.has('temp'))
   assert.equal(runTool('query_tasks', {scope:'inbox'}, mixed).data.items[0].title, '取件')
   assert.equal(runTool('query_tasks', {scope:'projects'}, mixed).data.items.length, 1)
   assert.equal(runTool('query_important_days', {keyword:'生日',withinDays:1}, mixed).data.total, 0)

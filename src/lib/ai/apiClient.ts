@@ -57,21 +57,22 @@ export async function aiRequestJson<T>(
   const cancel = () => controller.abort()
   if (init.signal?.aborted) cancel()
   init.signal?.addEventListener('abort', cancel)
-  let response: Response
   try {
-    response = await (options.fetcher ?? fetch)(apiUrl(options.apiBase, path), {
+    const response = await (options.fetcher ?? fetch)(apiUrl(options.apiBase, path), {
       ...init,
       credentials: 'same-origin',
       headers,
       signal: controller.signal,
     })
+    if (!response.ok) throw await readError(response)
+    return await response.json() as T
   } catch (error) {
+    if (init.signal?.aborted) throw new AiApiError('请求已取消', 0, 'aborted')
     if (controller.signal.aborted) throw new AiApiError('AI 请求超时', 0, 'timeout')
+    if (error instanceof AiApiError || error instanceof SyntaxError) throw error
     throw new AiApiError(error instanceof Error ? error.message : '网络请求失败', 0, 'network_error')
   } finally {
     init.signal?.removeEventListener('abort', cancel)
     clearTimeout(timer)
   }
-  if (!response.ok) throw await readError(response)
-  return await response.json() as T
 }

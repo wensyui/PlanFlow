@@ -94,6 +94,7 @@ export interface AiActionChanges {
   priority?: Priority
   status?: Status | ProjectStatus
   date?: string
+  append?: true
   windows?: AiScheduleWindow[]
   availableStart?: string
   availableEnd?: string
@@ -182,7 +183,7 @@ function readTarget(value: unknown, allowed: readonly string[]): AiActionTarget 
 function readScheduleChanges(value: unknown): AiActionChanges {
   if (!isPlainObject(value)) throw new Error('changes 必须是对象')
   for (const key of Object.keys(value)) {
-    if (!['date', 'windows', 'availableStart', 'availableEnd', 'blocks'].includes(key)) {
+    if (!['append', 'date', 'windows', 'availableStart', 'availableEnd', 'blocks'].includes(key)) {
       throw new Error(`changes 包含不允许的字段：${key.slice(0, 30)}`)
     }
   }
@@ -239,7 +240,8 @@ function readScheduleChanges(value: unknown): AiActionChanges {
     }
     blocks.push({ projectId, stageId, taskId, start, end })
   }
-  return { date, windows, blocks }
+  if (value.append !== undefined && value.append !== true) throw new Error('追加排程标记无效')
+  return { date, windows, blocks, ...(value.append ? { append: true as const } : {}) }
 }
 
 interface PlanCounters {
@@ -469,7 +471,7 @@ export function parseAiActionProposal(
       'project.create': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
       'project.update': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
       'plan.create': ['title', 'startDate', 'endDate', 'stages'],
-      'schedule.plan': ['date', 'windows', 'availableStart', 'availableEnd', 'blocks'],
+      'schedule.plan': ['append', 'date', 'windows', 'availableStart', 'availableEnd', 'blocks'],
     }
     const target = readTarget(value.target, targetAllowed[type])
     if (type === 'task.transfer' && (!(target.projectId || target.projectTitle) || !(target.stageId || target.stageTitle))) {

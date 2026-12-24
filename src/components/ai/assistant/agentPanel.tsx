@@ -26,7 +26,7 @@ export function autoRoute(text: string, followup: boolean) {
 }
 
 export function agentSnapshot(run: ReadAgent) {
-  return { choices: run.choices, rounds: run.rounds, tokens: run.tokens, cost: run.missingCost ? null : run.cost, fallback: run.fallback,
+  return { taskRefs: [...run.taskRefs.values()], choices: run.choices, rounds: run.rounds, tokens: run.tokens, cost: run.missingCost ? null : run.cost, fallback: run.fallback,
     trace: run.trace.map(line => line.replace(/^\w+/, key => names[key] ?? key)),
     remaining: run.remaining.map(key => names[key] ?? key), waiting: run.waiting, missing: run.missingUsage }
 }

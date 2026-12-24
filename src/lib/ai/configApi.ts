@@ -106,22 +106,22 @@ async function requestJson<T>(
   headers.set('Accept', 'application/json')
   if (init.body !== undefined) headers.set('Content-Type', 'application/json')
   headers.set('Authorization', `Bearer ${accessToken}`)
-  let response: Response
   try {
-    response = await (options.fetcher ?? fetch)(apiUrl(options.apiBase, path), {
+    const response = await (options.fetcher ?? fetch)(apiUrl(options.apiBase, path), {
       ...init,
       credentials: 'same-origin',
       headers,
       signal: controller.signal,
     })
+    if (!response.ok) throw await readError(response)
+    return await response.json() as T
   } catch (error) {
     if (controller.signal.aborted) throw new AiConfigApiError('AI 配置请求超时', 0, 'timeout')
+    if (error instanceof AiConfigApiError || error instanceof SyntaxError) throw error
     throw new AiConfigApiError(error instanceof Error ? error.message : '网络请求失败', 0, 'network_error')
   } finally {
     clearTimeout(timer)
   }
-  if (!response.ok) throw await readError(response)
-  return await response.json() as T
 }
 
 function createBody(input: AiConfigCreateInput) {

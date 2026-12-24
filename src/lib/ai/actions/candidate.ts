@@ -61,6 +61,7 @@ export interface ScheduleActionCandidate {
   kind: 'schedule'
   operationId: string
   type: 'schedule.plan'
+  append?: true
   date: string
   windows: AiScheduleWindow[]
   blocks: ScheduleBlockView[]
@@ -279,6 +280,7 @@ export function buildAiActionCandidate(
       return fail('排期参数不完整')
     }
     const built = buildSchedulePlan(projects, {
+      append: changes.append,
       date: changes.date,
       windows: changes.windows,
       blocks: changes.blocks,
@@ -296,6 +298,7 @@ export function buildAiActionCandidate(
           kind: 'schedule',
           operationId,
           type: 'schedule.plan',
+          append: changes.append,
           date: changes.date,
           windows: changes.windows,
           blocks: built.blocks,
@@ -747,6 +750,7 @@ export function executeAiActionCandidate(
   if (candidate.kind === 'schedule') {
     const data = candidate.candidate
     const built = buildSchedulePlan(projects, {
+      append: data.append,
       date: data.date,
       windows: data.windows,
       blocks: data.blocks.map(block => ({

@@ -14,6 +14,7 @@ export interface ScheduleBlockInput {
 }
 
 export interface SchedulePlanInput {
+  append?: true
   date: string
   windows: AiScheduleWindow[]
   blocks: ScheduleBlockInput[]
@@ -136,7 +137,7 @@ export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePl
     const { task } = ref
     if (task.status === 'done') return { ok: false, error: `任务「${task.title}」已完成，不能排期` }
     const alreadyPlanned = taskSlots(task).length > 0
-    if (alreadyPlanned && !batchTaskIds.has(task.id)) {
+    if (!plan.append && alreadyPlanned && !batchTaskIds.has(task.id)) {
       return { ok: false, error: `任务「${task.title}」已有排期，当前版本不覆盖已有计划` }
     }
     if (!isDateTimeLocal(block.start) || !isDateTimeLocal(block.end)) {

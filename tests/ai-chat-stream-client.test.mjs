@@ -12,6 +12,7 @@ try {
   const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc')
   execFileSync(process.execPath, [
     tsc,
+    path.join(root, 'src', 'lib', 'ai', 'configApi.ts'),
     path.join(root, 'src', 'lib', 'ai', 'apiClient.ts'),
     path.join(root, 'src', 'lib', 'ai', 'chatContextProtocol.ts'),
     path.join(root, 'src', 'lib', 'ai', 'chat', 'protocol.ts'),
@@ -109,6 +110,31 @@ try {
       }),
       error => error.code === 'stream_incomplete',
     )
+  })
+
+  test('config and history deadlines include reading the response body', async () => {
+    const { aiRequestJson } = require(path.join(outDir, 'src', 'lib', 'ai', 'apiClient.js'))
+    const { listAiConfigs } = require(path.join(outDir, 'src', 'lib', 'ai', 'configApi.js'))
+    const options = {timeoutMs: 10, fetcher: async (_, {signal}) => ({
+      ok: true, json: () => new Promise((resolve,reject) => {
+        const timer = setTimeout(() => resolve({configs:[]}), 100)
+        signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason) })
+      })
+    })}
+    await assert.rejects(listAiConfigs('token', options), error => error.code === 'timeout')
+    await assert.rejects(aiRequestJson('/conversation','token', options), error => error.code === 'timeout')
+  })
+
+  test('JSON requests distinguish caller cancellation from deadline expiry', async () => {
+    const { aiRequestJson } = require(path.join(outDir, 'src', 'lib', 'ai', 'apiClient.js'))
+    const fetcher = (_, {signal}) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('aborted','AbortError')))
+    })
+    const controller = new AbortController()
+    const request = aiRequestJson('/chat', 'token', {fetcher}, {signal:controller.signal})
+    controller.abort()
+    await assert.rejects(request, error => error.code === 'aborted')
+    await assert.rejects(aiRequestJson('/conversation', 'token', {fetcher,timeoutMs:5}), error => error.code === 'timeout')
   })
 
   test('propagates caller cancellation as an aborted error', async () => {

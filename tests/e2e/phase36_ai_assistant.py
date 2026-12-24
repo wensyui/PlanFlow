@@ -83,6 +83,8 @@ def install_ai_routes(context, state):
                 {"type": "tools", "calls": [{"name": "query_projects", "args": {}}]},
                 {"type": "finish", "text": "优先推进测试项目"},
                 {"type": "finish", "text": "已核对今天的空档\n\n1. 另一项\n2. " + TASK_TITLE},
+                {"type": "tools", "calls": [{"name": "query_tasks", "args": {}}]},
+                {"type": "finish", "text": "已查询待排程任务"},
             ]
             index = state.get("agent_steps", 0)
             state["agent_steps"] = index + 1
@@ -110,6 +112,9 @@ def install_ai_routes(context, state):
             json_route(route, {"configs": [config_payload()]})
             return
         if path == "/api/ai/status" and request.method == "GET":
+            if state.pop("status_fail_once", False):
+                json_route(route, {"error": "status temporarily unavailable"}, 503)
+                return
             json_route(route, {
                 "chatEnabled": True, "writeEnabled": True, "protocols": ["openai_compatible"],
                 "keyStorage": "encrypted", "requestId": "req-status",
@@ -330,8 +335,14 @@ def run_desktop(browser, url, state):
         install_ai_routes(context, state)
         open_assistant(page, url)
         assert page.get_by_role("button", name="AI 测试").count() == 0
+        state["status_fail_once"] = True
         login(page, USER_EMAIL)
         page.wait_for_selector(".ai-assistant-page", timeout=15000)
+        page.get_by_role("button", name="权限获取失败，重试").click(timeout=10000)
+        # Consume exactly the deliberately injected status error, leaving all other console assertions intact.
+        expected_error = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+        if expected_error in console_errors:
+            console_errors.remove(expected_error)
         data_load_started = time.monotonic()
         page.wait_for_selector("text=服务端已启用", timeout=10000)
         page.wait_for_selector("text=历史回答", timeout=15000)
@@ -679,8 +690,39 @@ def run_desktop(browser, url, state):
         schedule.wait_for(timeout=10000)
         assert TASK_TITLE in schedule.inner_text()
         assert state["chat_requests"][-1]["suggestedAction"]["type"] == "schedule.plan"
+        original = state["chat_requests"][-1]["suggestedAction"]["changes"]["blocks"]
+        state["error_mode"] = True
+        submit_goal("第一项改到晚上7点到7点半")
+        page.locator(".ai-assistant-message.assistant").last.get_by_text("AI 服务请求失败", exact=False).wait_for(timeout=8000)
+        assert schedule.is_visible()
+        state["error_mode"] = False
+        submit_goal("第一项改到 19:00-19:30，其他不变")
+        schedule.get_by_text("19:00", exact=False).first.wait_for(timeout=8000)
+        changed = state["chat_requests"][-1]["suggestedAction"]["changes"]["blocks"]
+        assert changed[0]["taskId"] == original[0]["taskId"] and changed[0]["start"].endswith("T19:00")
+        assert changed[1:] == original[1:]
+        submit_goal("晚上推迟半小时")
+        schedule.get_by_text("19:30–20:00", exact=True).first.wait_for(timeout=8000)
+        shifted = state["chat_requests"][-1]["suggestedAction"]["changes"]["blocks"]
+        assert shifted[0]["start"].endswith("T19:30") and shifted[1:] == changed[1:]
         schedule.get_by_role("button", name="取消").click()
-        print("PASS tomorrow action menu, schedule preview and cancellation")
+        page.get_by_role("button", name="深度分析", exact=True).click()
+        submit_goal("分析未完成任务")
+        page.get_by_text("已查询待排程任务", exact=True).wait_for(timeout=8000)
+        page.get_by_role("button", name="安排查询到的任务（明天）").wait_for()
+        submit_goal("安排这些任务")
+        page.get_by_text("把查询到的任务安排在哪一天？", exact=True).wait_for(timeout=5000)
+        page.locator(".agent-clarify").get_by_text("明天", exact=True).click()
+        page.get_by_role("button", name="09:00-12:00", exact=True).wait_for()
+        submit_goal("09:00-10:00、14:00-16:00")
+        schedule.wait_for(timeout=8000)
+        assert state["chat_requests"][-1]["suggestedAction"]["changes"]["windows"] == [
+            {"start": "09:00", "end": "10:00"}, {"start": "14:00", "end": "16:00"}]
+        assert state["agent_steps"] == 9
+        assert state["chat_requests"][-1]["suggestedAction"]["type"] == "schedule.plan"
+        schedule.get_by_role("button", name="取消").click()
+        page.get_by_role("button", name="自动", exact=True).click()
+        print("PASS schedule revision and deep analysis to local schedule handoff")
         submit_goal("批量调整任务")
         batch = page.locator(".ai-op-preview").filter(has=page.locator(".ai-batch-row")).last
         batch.wait_for(timeout=8000)

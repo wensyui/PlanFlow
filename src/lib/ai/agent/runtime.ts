@@ -56,8 +56,45 @@ export function parseAgentDecision(text: string): Decision | null {
   return null
 }
 
+// Bound to one assistant session and one immutable project snapshot.
+export class AgentQueryCache {
+  private entries = new Map<string, ReturnType<typeof runTool>>()
+  constructor(private projects: AiCommandContext['projects']) {}
+  clear() { this.entries.clear() }
+  read(key: string, context: AiCommandContext, query: () => ReturnType<typeof runTool>) {
+    if (context.projects !== this.projects || !context.permissions.has('plan:read')) return { result: query(), hit: false }
+    const cached = this.entries.get(key)
+    if (cached) return { result: cached, hit: true }
+    const result = query()
+    if (result.ok) {
+      if (this.entries.size >= 20) this.entries.delete(this.entries.keys().next().value!)
+      this.entries.set(key, result)
+    }
+    return { result, hit: false }
+  }
+}
+
+// Encode repeated task keys once. Keep the original result for local ID resolution.
+function compactTasks(data: unknown) {
+  const page = data as { items?: Record<string, unknown>[] }
+  if (!Array.isArray(page?.items) || page.items.length < 2) return data
+  const fields = [...new Set(page.items.flatMap(row => Object.keys(row)))]
+  return { ...page, fields, items: page.items.map(row => fields.map(field => row[field])) }
+}
+
 export class ReadAgent {
+  cacheHits = 0
+  cache?: AgentQueryCache
   readonly trace: string[] = []
+  readonly taskRefs = new Map<string, { projectId: string; stageId: string; taskId: string }>()
+  private rememberTasks(value: unknown) {
+    if (!value || typeof value !== 'object' || this.taskRefs.size >= 50) return
+    const { projectId, stageId, taskId } = value as Record<string, unknown>
+    if (typeof projectId === 'string' && typeof stageId === 'string' && typeof taskId === 'string') {
+      this.taskRefs.set(taskId, { projectId, stageId, taskId })
+    }
+    for (const child of Object.values(value)) this.rememberTasks(child)
+  }
   rounds = 0
   tokens = 0
   missingUsage = false
@@ -97,9 +134,14 @@ export class ReadAgent {
     const key = call.name + JSON.stringify(call.args, Object.keys(call.args).sort())
     if (this.seen.has(key)) return null
     this.seen.add(key)
-    const result = runTool(call.name, call.args, this.context, this.preferences?.breaks)
-    const data = JSON.stringify(result)
-    return { call, result, data }
+    const query = () => runTool(call.name, call.args, this.context, this.preferences?.breaks)
+    const cached = this.cache?.read(JSON.stringify([this.context.today, this.preferences?.breaks, key]), this.context, query)
+    if (cached?.hit) this.cacheHits++
+    const result = cached?.result ?? query()
+    if (result.ok) this.rememberTasks(result.data)
+    const payload = result.ok && call.name === 'query_tasks' ? { ...result, data: compactTasks(result.data) } : result
+    const data = JSON.stringify(payload)
+    return { call, result, data, payload }
   }
 
   private async query(calls: Call[], guard: () => void, progress: () => void) {
@@ -112,7 +154,7 @@ export class ReadAgent {
     }
     for (const item of batch) {
       if (!item) continue
-      const { call, result, data } = item
+      const { call, result, data, payload } = item
       if (result.ok && call.name === 'project_load') {
         const value = result.data as { unfinished: number; overdue: number }
         const title = call.args.projectId ? this.context.projects.find(p => p.id === call.args.projectId)?.title : '全部项目及临时任务'
@@ -133,7 +175,7 @@ export class ReadAgent {
       const clipped = data.length > 1800
       this.observations.push(JSON.stringify({
         name: call.name, args: JSON.stringify(call.args).slice(0, 260),
-        result: clipped ? { truncated: true, excerpt: data.slice(0, 1750) } : result,
+        result: clipped ? { truncated: true, excerpt: data.slice(0, 1750) } : payload,
       }))
       this.trace.push(call.name + ' · ' + ('error' in result ? result.error.message : clipped ? '部分结果' : '完成'))
       progress()

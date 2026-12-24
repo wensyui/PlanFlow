@@ -547,6 +547,20 @@ try {
     assert.match(built.error, /不能重叠/)
   })
 
+  test('schedule.plan explicit append preserves existing slots and rechecks collisions', () => {
+    const projects = scheduleProjects()
+    const action = scheduleAction([block('s4','2026-12-09T09:00','2026-12-09T09:30')], {append:true})
+    assert.equal(action.ok,true)
+    const built = buildAiActionCandidate(projects,action.value,options())
+    assert.equal(built.ok,true)
+    const result = executeAiActionCandidate(built.value,projects,options())
+    assert.equal(result.ok,true)
+    assert.deepEqual(result.value.projects[0].stages[0].tasks.find(t=>t.id==='s4').plannedSlots.map(s=>s.start),['2026-12-09T10:00','2026-12-09T09:00'])
+    const overlap = scheduleAction([block('s4','2026-12-09T10:15','2026-12-09T10:30')], {append:true})
+    assert.equal(buildAiActionCandidate(projects,overlap.value,options()).ok,false)
+    assert.equal(scheduleAction(action.value.changes.blocks,{append:'true'}).ok,false)
+  })
+
   test('schedule.plan rejects every invalid batch before writing', () => {
     const cases = [
       ['missing', [block('missing', '2026-12-09T09:00', '2026-12-09T09:30')]],

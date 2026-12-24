@@ -1022,6 +1022,10 @@ export async function* runAiChatStream(
   let proposal: { proposalId: string; operation: unknown } | null = null
   let clarificationAnswer = ''
   const truncated = finishReason === 'length'
+  if (truncated) console.warn('[AI] output truncated', {
+    requestId, model: billedModel, intent: promptIntent, outputTokenLimit, finishReason,
+    outputTokens: usage.outputTokens, reasoningTokens: usage.reasoningTokens,
+  })
 
   if (effectiveFeature === 'auto' && (effectiveIntent === 'operation' || flexIntent)) {
     if (effectiveIntent === 'operation') actualFeature = 'mutate'
@@ -1061,6 +1065,11 @@ export async function* runAiChatStream(
           invalidOutputCode = 'invalid_ai_output'
           invalidOutputMessage = `AI 返回的操作无效：${(parsed as { error?: string }).error || '参数无效'}`
         }
+      } else if (parsed.action?.type === 'schedule.plan' && parsed.action.changes.append &&
+        !/追加|加排|再排|再安排|新增时间段|增加时间段/.test(values.question)) {
+        invalidOutput = true
+        invalidOutputCode = 'invalid_ai_output'
+        invalidOutputMessage = '请明确指定要追加时间段的任务。'
       } else if (values.taskDestination && parsed.action && (parsed.action.type !== 'task.create' ||
         (parsed.action.target.projectId && parsed.action.target.projectId !== values.taskDestination.projectId) ||
         (parsed.action.target.stageId && parsed.action.target.stageId !== values.taskDestination.stageId))) {

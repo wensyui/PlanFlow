@@ -34,6 +34,15 @@ export function isApprovalMessage(question: unknown): boolean {
   return /^(批准|同意|确认|可以|继续|执行|开始|允许|写入|批准写入)(?:[\s，,。.!！]*(?:写入|执行|继续|创建|操作))?[。.!！\s]*$/.test(text)
 }
 
+export function isScheduleRequest(text: string): boolean {
+  if (isExplanationQuestion(text)) return false
+  const scheduleVerb = /(安排|排期|排程|追加时间段|加排|排进|排到|规划)/
+  const scheduleContext = /(今天|今日|明天|后天|本周|这周|下周|上午|下午|晚上|任务|计划|时间|时段|空闲|待办|事项|\d{1,2}[:：]\d{2}|\d{1,2}点)/
+  const scheduleAction = /(帮我|请|麻烦|给我|替我|把|将)|^(?:再|重新)?(安排|排期|排程|规划)|(安排到|排进|排到|安排一下|安排下|追加时间段|加排|排程到)/
+  const scheduleQuery = /(有什么安排|有哪些安排|安排是什么|安排怎么样|安排得怎么样|看看.*安排|看看.*任务|如何安排|怎么安排|今天的安排|明天的安排)/
+  return scheduleVerb.test(text) && scheduleContext.test(text) && scheduleAction.test(text) && !scheduleQuery.test(text)
+}
+
 /**
  * Operation requires an explicit imperative verb plus a business target.
  * Query words win over weak operation words, but an explicit "把…改成…" or
@@ -47,16 +56,9 @@ export function classifyAiIntent(question: unknown): AiChatIntent {
   if (/重要日|倒计时|正计时|纪念日|生日/.test(text)&&/添加|增加|新建|创建|新增|删除|移除|修改|更新|改为|改到|改成|隐藏|显示|展示/.test(text)) return 'operation'
   if (/打卡|常驻/.test(text) && /提醒/.test(text) && /增加|添加|开启|取消|关闭|设置|改成|改为|修改|每天.{0,6}点提醒/.test(text)) return 'operation'
   const planExplicit = /(项目计划|学习计划|复习计划|备考计划|训练计划|考研计划|拆解[\s\S]{0,20}(目标|计划|项目|阶段|任务|子任务)|制定[\s\S]{0,20}(计划|方案)|设计[\s\S]{0,20}(计划|方案|路线)|规划[\s\S]{0,20}(计划|方案|路线图)|(规划|制定|拆解|设计)[\s\S]{0,30}(考研|复习|备考|学习|论文|课程|训练|习惯))/
+  if (isScheduleRequest(text)) return 'operation'
   const dailySchedule = /(今天|今日|明天|后天|本周|这周|下周|上午|下午|晚上|空闲|排期|排进|排到|时间表)/
   if (planExplicit.test(text) && !dailySchedule.test(text)) return 'operation'
-  const scheduleVerb = /(安排|排期|排进|排到|规划)/
-  const scheduleContext = /(今天|今日|明天|后天|本周|这周|下周|上午|下午|晚上|任务|计划|时间|时段|空闲|待办|事项|\d{1,2}[:：]\d{2}|\d{1,2}点)/
-  const scheduleAction = /(帮我|请|麻烦|给我|替我|把|将)|^(?:再|重新)?(安排|排期|规划)|(安排到|排进|排到|安排一下|安排下)/
-  const scheduleQuery = /(有什么安排|有哪些安排|安排是什么|安排怎么样|安排得怎么样|看看.*安排|看看.*任务|如何安排|怎么安排|今天的安排|明天的安排)/
-  if (scheduleVerb.test(text) && scheduleContext.test(text) && scheduleAction.test(text) && !scheduleQuery.test(text)) {
-    return 'operation'
-  }
-
   const hasOperationVerb = OPERATION_VERB.test(text)
   const hasTarget = OPERATION_TARGET.test(text)
   const hasQueryWord = QUERY_WORD.test(text)

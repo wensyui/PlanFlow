@@ -4,6 +4,7 @@ import type { ScheduleActionCandidate } from '../../../lib/ai/actions'
 import type { AiActionPreviewStatus } from './aiActionPreview'
 
 interface AiSchedulePreviewProps {
+  shortfalls: string[]
   breaks?: import('../../../lib/ai/agent/preferences').DailyBreak[]
   candidate: ScheduleActionCandidate
   status: AiActionPreviewStatus
@@ -20,6 +21,7 @@ function timeOf(value: string): string {
 }
 
 export function AiSchedulePreview({
+  shortfalls,
   breaks,
   candidate,
   status,
@@ -42,7 +44,7 @@ export function AiSchedulePreview({
     <div className="ai-op-head">
       <div>
         <div className="eyebrow">DAILY PLAN · CANDIDATE · NOT APPLIED</div>
-        <h3>智能每日计划</h3>
+        <h3>{candidate.append ? '追加排程（保留已有时间段）' : '智能每日计划'}</h3>
         <p className="ai-op-target">
           <CalendarDays size={14}/> {candidate.date} · 可用 {candidate.windows.map(window => `${window.start}–${window.end}`).join('、')}
         </p>
@@ -71,6 +73,10 @@ export function AiSchedulePreview({
       确认时会重新检查任务状态、时间冲突、数据指纹和 10 分钟有效期。
     </p>
 
+    {shortfalls.length > 0 && <details className="ai-op-note">
+      <summary>未排入或未排满的任务（{shortfalls.length}）</summary>
+      <ul>{shortfalls.map((note, index) => <li key={index}>{note}</li>)}</ul>
+    </details>}
     {conflict && <div className="ai-list-error" role="alert">排期与每日固定休息冲突，请重新生成。</div>}
     {expired && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>候选已过期，请重新生成。</span></div>}
     {status === 'failed' && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{error || '排期应用失败'}</span></div>}
