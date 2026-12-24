@@ -3600,7 +3600,6 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 .schedule-grid [data-density="compact"] .status-pill,
 .schedule-grid [data-density="short"] .schedule-block-main small,
 .schedule-grid [data-density="short"] .status-pill,
-.schedule-grid [data-density="short"] .schedule-resize,
 .schedule-grid [data-density="short"] .schedule-block-add {display:none}
 .schedule-grid :is([data-density="compact"],[data-density="short"]) .schedule-block-main b {
   display:block;white-space:nowrap;text-overflow:ellipsis;line-height:15px;
@@ -3647,7 +3646,7 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
     display:flex;align-items:center;justify-content:center;height:40px;position:sticky;
     top:calc(56px + env(safe-area-inset-top));background:var(--night-canvas,#f7f8fc);z-index:10
   }
-  .plan-date-pill {position:relative;display:flex;align-items:center;width:204px;height:32px;border-radius:999px;
+  .plan-date-pill {position:relative;display:flex;align-items:center;width:244px;height:32px;border-radius:999px;
     color:var(--night-link,#535cc6);background:var(--night-violet,#eceeff);touch-action:pan-y;
     user-select:none;-webkit-touch-callout:none;transition:transform .14s,background .14s}
   .plan-date-pill.holding {transform:scale(.97);background:color-mix(in srgb,var(--accent) 16%,var(--panel))}
@@ -3794,3 +3793,12 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 .id-full b { font-size:clamp(30px,8vw,120px);line-height:1.2;color:var(--accent); }
 .id-full span { font-size:0.8em; }
 .id-full button { position:absolute;right:16px;top:calc(16px + env(safe-area-inset-top)); }
+
+.schedule-grid .schedule-block .schedule-block-main b {display:flex;align-items:baseline;flex-wrap:wrap;line-height:14px}
+.schedule-grid .schedule-block-main b span:first-child {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.schedule-grid .slot-duration {white-space:nowrap;font-size:.92em;flex:none;font-weight:500}
+.schedule-grid .schedule-block[data-single-line] .schedule-block-main b {flex-wrap:nowrap}
+.schedule-grid .schedule-block[data-density="short"] .schedule-resize {height:4px;left:25%;right:25%;width:auto}
+@media(max-width:767px){
+  .schedule-grid .schedule-block[data-density="short"] .schedule-block-main b {font-size:11px}
+}

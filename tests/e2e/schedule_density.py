@@ -22,11 +22,12 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=str(root /
         page.set_default_timeout(4000)
         page.clock.set_fixed_time('2026-12-22T09:40:00')
         page.add_init_script("""(() => {
+          if(localStorage.getItem('planflow-v1-projects')) return
           const template = {description:'', startDate:'', endDate:''}
           const tasks = ['回复消息','取快递','整理资料','提交材料','五分钟速记','长任务完整名称测试'].map((title,i)=>{
             const time=m=>'2026-12-22T'+String(9+Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')
             return {id:'test'+i,title,status:'todo',priority:'medium',startDate:'',dueDate:'',description:'',
-              completionCriteria:'',estimatedHours:1,steps:[],cautions:[],subtasks:[],notes:[],resources:[],
+              completionCriteria:'',estimatedHours:i===5?24:1,steps:[],cautions:[],subtasks:[],notes:[],resources:[],
               plannedStart:time(i*15),plannedEnd:time(i===4?65:i===5?150:i*15+15)}
           })
           localStorage.setItem('planflow-v1-projects',JSON.stringify([{...template,id:'p',title:'密集计划',category:'工作',
@@ -37,12 +38,18 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=str(root /
         blocks.nth(5).wait_for()
         if width < 768:
             bar = page.locator('.phone-plan-bar')
+            date = page.locator('.phone-plan-date')
+            assert date.inner_text().endswith('（今天）')
+            page.get_by_label('前一天').click()
+            assert date.inner_text().endswith('（昨天）')
+            page.get_by_label('后一天').click()
             assert bar.bounding_box()['height'] == 40
             pill = page.locator('.plan-date-pill').bounding_box()
             assert abs(pill['x']+pill['width']/2-width/2)<1
             assert not page.locator('.schedule-tools').count()
             page.get_by_label('后一天').click()
             assert page.get_by_label('计划日期',exact=True).input_value()=='2026-12-23'
+            assert date.inner_text().endswith('（明天）')
             page.mouse.move(width/2,pill['y']+16)
             page.mouse.down()
             page.mouse.move(width/2+55,pill['y']+16,steps=5)
@@ -134,6 +141,31 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=str(root /
             assert page.locator('.schedule-tools').is_visible()
             assert page.locator('.schedule-hour').first.bounding_box()['height']==112
             assert not page.locator('.plan-rail,.phone-plan-bar').count()
+        if width==1366:
+            page.reload()
+            block = blocks.nth(5)
+            block.scroll_into_view_if_needed()
+            handle = block.locator('.schedule-resize').last.bounding_box()
+            x = handle['x']+handle['width']/2
+            y = block.bounding_box()['y']+80
+            page.mouse.move(x,handle['y']+3)
+            page.mouse.down()
+            page.mouse.move(x,y,steps=12)
+            page.mouse.move(x,y)
+            assert block.locator('.slot-duration').inner_text()=='（30分钟）'
+            page.mouse.up()
+            page.reload()
+            assert block.locator('.slot-duration').inner_text()=='（30分钟）'
+            block.locator('.schedule-block-add').click()
+            page.locator('.modal input[type=number]').fill('45')
+            page.get_by_text('保存安排',exact=True).click()
+            page.reload()
+            blocks.nth(6).wait_for()
+            assert page.locator('.slot-duration').all_text_contents()[-2:]==['（30分钟）','（45分钟）']
+            assert page.evaluate("JSON.parse(localStorage['planflow-v1-projects']).find(p=>p.id==='p').stages[0].tasks[5].estimatedHours")==24
+            block.locator('.schedule-block-edit').click()
+            page.locator('.modal input[type=number]').fill('90')
+            assert page.locator('.modal .conflict-warning').is_visible()
         page.close()
         print('PASS', width)
     browser.close()

@@ -4,7 +4,7 @@ import { TaskToggle } from './taskToggle'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CalendarDays, Check, ChevronDown, ChevronRight, ChevronUp, Clock, LockKeyhole, GripVertical, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { CheckinRecord, CheckinTask, PlannedSlot, Project, Stage, Task } from '../types'
-import { localDateTimeString } from '../date'
+import { dateFromDayNumber, dateToDayNumber, localDateTimeString } from '../date'
 import { samePlannedSlot, statusLabel, taskSlots } from '../lib/plan'
 import { isCheckinActive } from '../lib/checkin'
 import { formatHours } from '../lib/actualHours'
@@ -98,6 +98,17 @@ function groupByProject(refs: TaskRef[]) {
   return [...groups.values()]
 }
 
+function slotDuration(start: number, end: number) {
+  return `（${Math.round((end-start)/60000)}分钟）`
+}
+
+function resizeSlot(slot: PlannedSlot, fromStart: boolean, target: string) {
+  const start = new Date(slot.start).getTime()
+  const end = new Date(slot.end).getTime()
+  const time = new Date(target).getTime()
+  return fromStart ? {start:Math.min(time,end-15*60000),end} : {start,end:Math.max(time,start+15*60000)}
+}
+
 function estimateMinutes(task: Task): number {
   const hours = Number.isFinite(task.estimatedHours) && task.estimatedHours > 0 ? task.estimatedHours : 1
   return Math.max(15, Math.min(240, Math.round(hours * 60 / 15) * 15))
@@ -146,7 +157,7 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
   const setBoardCollapsed=mobile?setPhoneCollapsed:setDesktopCollapsed
   const [boardResizing,setBoardResizing] = useState(false)
   const [dragMode,setDragMode] = useState<DragMode|null>(null)
-  const [dropPreview,setDropPreview] = useState<{ label: string; top: number } | null>(null)
+  const [dropPreview,setDropPreview] = useState<{ label: string; top: number; value:string } | null>(null)
   const [menuTaskId,setMenuTaskId] = useState<string|null>(null)
   useMobileBackLayer(menuTaskId !== null, () => setMenuTaskId(null))
   const [dragGhost,setDragGhost] = useState<DragGhost|null>(null)
@@ -204,11 +215,13 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
     ><Check size={11}/> <span className="schedule-checkin-label">{count > 0 ? `今日打卡 ${count}` : '今日打卡'}</span></button>
   }
   const dateSummary = new Date(`${date}T00:00:00`).toLocaleDateString('zh-CN',{month:'numeric',day:'numeric',weekday:'short'})
+  const offset = dateToDayNumber(date)! - dateToDayNumber(today)!
+  const relativeDate = ['（昨天）','（今天）','（明天）'][offset+1] ?? ''
   function changeDate(next: string) {
     if(next) onDateChange(next)
   }
   function shiftDate(days: number) {
-    const next = localDateTimeString(new Date(new Date(`${date}T00:00:00`).getTime() + days * 86400000)).slice(0,10)
+    const next = dateFromDayNumber(dateToDayNumber(date)! + days)
     changeDate(next)
   }
   function startBoardResize(event: React.PointerEvent) {
@@ -241,22 +254,23 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
     grid.scrollTop = Math.max(0, firstHour * hourHeight)
   }, [date])
 
-  function timeAt(event: React.DragEvent, hour: number) {
-    const rect = event.currentTarget.getBoundingClientRect()
-    const fraction = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
-    const minute = Math.min(45, Math.floor(fraction * 60 / 15) * 15)
-    return { value: `${date}T${pad(hour)}:${pad(minute)}`, top: (hour * 60 + minute) / 60 * rect.height }
+  function atMinute(minute: number) {
+    return minute === 1440 ? dateFromDayNumber(dateToDayNumber(date)!+1)+'T00:00' : `${date}T${pad(Math.floor(minute/60))}:${pad(minute%60)}`
   }
-  function timeAtY(event: React.DragEvent) {
+  function timeAt(event: React.DragEvent, hour?: number) {
     const rect = event.currentTarget.getBoundingClientRect()
     const fraction = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
-    const minute = Math.min(23 * 60 + 45, Math.floor(fraction * 1440 / 15) * 15)
-    return { value: `${date}T${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`, top: minute / 1440 * rect.height }
+    const raw = hour === undefined ? fraction*1440 : (hour+fraction)*60
+    const mode = dragInfoRef.current?.mode
+    const minute = mode==='resize' || mode==='resize-start'
+      ? Math.min(mode==='resize'?1440:1425,Math.round(raw/15)*15)
+      : Math.min(1425,Math.floor(raw/15)*15)
+    return { value: atMinute(minute), top: minute/60*hourHeight }
   }
   function showPreview(target: { value: string; top: number }) {
     if (!dragMode) return
     const labels: Record<DragMode,string> = { move:'移动到', resize:'结束时间', 'resize-start':'开始时间', assign:'安排到' }
-    setDropPreview({ label: `${labels[dragMode]} ${target.value.slice(11,16)}`, top: target.top })
+    setDropPreview({ value:target.value, label: `${labels[dragMode]} ${target.value.slice(11,16)}`, top: target.top })
   }
   function dragPreview(event: React.DragEvent, hour: number) {
     event.preventDefault()
@@ -315,15 +329,11 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
     if (!ref) return
     let start = target
     let end = target
-    if (data.mode === 'resize') {
-      if (!data.start) { setWarning('无法调整：缺少开始时间'); return }
-      start = data.start
-      end = localDateTimeString(new Date(new Date(target).getTime() + 15 * 60000))
-      if (end <= start) { setWarning('结束时间必须晚于开始时间'); dragEnd(); return }
-    } else if (data.mode === 'resize-start') {
-      if (!data.end) { setWarning('无法调整：缺少结束时间'); return }
-      end = data.end
-      if (start >= end) { setWarning('开始时间必须早于结束时间'); dragEnd(); return }
+    if (data.mode === 'resize' || data.mode === 'resize-start') {
+      if (!data.start || !data.end) { setWarning('无法调整：缺少时间段'); return }
+      const range = resizeSlot({start:data.start,end:data.end},data.mode==='resize-start',target)
+      start = localDateTimeString(new Date(range.start))
+      end = localDateTimeString(new Date(range.end))
     } else if (data.mode === 'move' && data.start && data.end) {
       const duration = new Date(data.end).getTime() - new Date(data.start).getTime()
       end = localDateTimeString(new Date(new Date(target).getTime() + Math.max(15 * 60000, duration)))
@@ -344,7 +354,7 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
     const inside = clientX >= rect.left - 16 && clientX <= rect.right + 16 && clientY >= rect.top && clientY <= rect.bottom
     const y = clientY - rect.top + grid.scrollTop
     const fraction = Math.max(0, Math.min(1, y / contentHeight))
-    const minutes = Math.min(1425, Math.max(0, Math.round(fraction * 1440 / 15) * 15))
+    const minutes = Math.min(dragRef.current?.mode==='resize-end'?1440:1425, Math.max(0, Math.round(fraction * 1440 / 15) * 15))
     return {
       minutes,
       top: (minutes / 1440) * contentHeight,
@@ -426,13 +436,9 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
       setPointerPreview(preview)
       let ghostTitle = current.ref.t.title
       if (preview && (current.mode === 'resize-start' || current.mode === 'resize-end') && current.slot) {
-        const originStart = new Date(current.slot.start).getTime()
-        const originEnd = new Date(current.slot.end).getTime()
-        const target = new Date(`${date}T${pad(Math.floor(preview.minutes / 60))}:${pad(preview.minutes % 60)}`).getTime()
-        const start = current.mode === 'resize-start' ? Math.min(target, originEnd - 15 * 60000) : originStart
-        const end = current.mode === 'resize-end' ? Math.max(target, originStart + 15 * 60000) : originEnd
+        const {start,end} = resizeSlot(current.slot,current.mode==='resize-start',atMinute(preview.minutes))
         const format = (ms: number) => { const value = new Date(ms); return `${pad(value.getHours())}:${pad(value.getMinutes())}` }
-        ghostTitle = `${current.mode === 'resize-start' ? '开始' : '结束'} ${format(current.mode === 'resize-start' ? start : end)} · ${format(start)}–${format(end)}`
+        ghostTitle = `${current.mode === 'resize-start' ? '开始' : '结束'} ${format(current.mode === 'resize-start' ? start : end)} · ${format(start)}–${format(end)}${slotDuration(start,end)}`
       }
       setDragGhost({ taskId: current.ref.t.id, title: ghostTitle, x: moveEvent.clientX, y: moveEvent.clientY })
     }
@@ -444,11 +450,7 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
       const preview = wasActive ? computePreview(upEvent.clientX, upEvent.clientY) : null
       if (wasActive && preview?.inside) {
         if ((current.mode === 'resize-start' || current.mode === 'resize-end') && current.slot) {
-          const originStart = new Date(current.slot.start).getTime()
-          const originEnd = new Date(current.slot.end).getTime()
-          const target = new Date(`${date}T${pad(Math.floor(preview.minutes / 60))}:${pad(preview.minutes % 60)}`).getTime()
-          const start = current.mode === 'resize-start' ? Math.min(target, originEnd - 15 * 60000) : originStart
-          const end = current.mode === 'resize-end' ? Math.max(target, originStart + 15 * 60000) : originEnd
+          const {start,end} = resizeSlot(current.slot,current.mode==='resize-start',atMinute(preview.minutes))
           if (start >= end) {
             setWarning('开始时间必须早于结束时间')
           } else {
@@ -559,7 +561,7 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
   }
 
   return <>
-    {mobile?<PhonePlanDate date={date} summary={dateSummary} low={budget.total>0&&budget.free<budget.target}
+    {mobile?<PhonePlanDate date={date} summary={dateSummary+relativeDate} low={budget.total>0&&budget.free<budget.target}
       shift={shiftDate} change={changeDate} options={()=>setMore(true)}/>:<>
     <div className="page-heading schedule-heading"><div><div className="eyebrow">DAILY PLAN</div><h1>每日计划</h1><p>左侧时间轴，右侧按项目分组的待安排任务。</p></div></div>
     <div className="schedule-tools">
@@ -599,7 +601,7 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
         <div className="schedule-grid" style={{"--hour-height":hourHeight+"px"} as React.CSSProperties} ref={gridRef} data-schedule-grid onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropPreview(null)}}>
           {Array.from({length:24},(_,hour)=><div className={`schedule-hour ${pointerPreview&&pointerPreview.inside&&Math.floor(pointerPreview.minutes/60)===hour?'drag-target':''}`} key={hour} onDragOver={e=>dragPreview(e,hour)} onDrop={e=>handleDrop(e,timeAt(e,hour).value)}><span className="schedule-hour-label">{pad(hour)}:00</span><div className="schedule-hour-line"/></div>)}
           {dropPreview&&<div className="schedule-drop-preview" style={{top:`${dropPreview.top}px`}}>{dropPreview.label}</div>}
-          <div className="schedule-blocks" onDragOver={e=>{e.preventDefault();showPreview(timeAtY(e))}} onDrop={e=>handleDrop(e,timeAtY(e).value)}>
+          <div className="schedule-blocks" onDragOver={e=>{e.preventDefault();showPreview(timeAt(e))}} onDrop={e=>handleDrop(e,timeAt(e).value)}>
             {scheduledEntries.map(entry=>{
               const { ref, slot } = entry
               const start=Math.max(entry.start,bounds.start)
@@ -608,13 +610,18 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
               const durationHours=(end-start)/3600000
               const pixels=hourHeight*durationHours
               const density=pixels<15?'marker':pixels<42?'short':pixels<74?'compact':'full'
-              const label=slot.start.slice(11)+' – '+slot.end.slice(11)+' · '+ref.t.title
+              const drag = pointerPreview?.inside ? dragRef.current : dragInfoRef.current
+              const target = pointerPreview?.inside ? atMinute(pointerPreview.minutes) : dropPreview?.value
+              const range = target && drag?.slot && drag.ref.t.id===ref.t.id && samePlannedSlot(drag.slot,slot) && drag.mode.startsWith('resize')
+                ? resizeSlot(slot,drag.mode==='resize-start',target) : entry
+              const duration = slotDuration(range.start,range.end)
+              const label=slot.start.slice(11)+' – '+slot.end.slice(11)+' · '+ref.t.title+duration
               const inspect=()=>{if(Date.now()-lastDropAtRef.current>=250){if(density==='marker') setEditRef({ref,slot});else openTask(ref)}}
               const key = `${ref.t.id}-${slot.start}-${slot.end}`
               const payload = (mode: DragMode) => JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode,start:slot.start,end:slot.end})
-              return <div className={`schedule-block ${ref.t.status} ${ref.t.checkinId?'has-checkin':''} ${dragGhost?.taskId===ref.t.id?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={key} data-density={density} title={label} aria-label={label} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`calc(var(--hour-height) * ${durationHours})`,borderLeftColor:ref.p.color||'#6d75df','--checkin-color':ref.p.color||'#6d75df'} as React.CSSProperties} onClick={inspect} onPointerDown={event=>startPointerDrag(event,ref,'move',false,slot)} draggable onDragStart={e=>{dragInfoRef.current={ref,mode:'move',slot};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}} onDragEnd={dragEnd} role="button" tabIndex={0} onKeyDown={e=>e.target===e.currentTarget&&e.key==='Enter'&&inspect()} data-schedule-task={ref.t.id} data-schedule-slot-start={slot.start}>
+              return <div className={`schedule-block ${ref.t.status} ${ref.t.checkinId?'has-checkin':''} ${dragGhost?.taskId===ref.t.id?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={key} data-density={density} data-single-line={pixels<32||undefined} title={label} aria-label={label} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`calc(var(--hour-height) * ${durationHours})`,borderLeftColor:ref.p.color||'#6d75df','--checkin-color':ref.p.color||'#6d75df'} as React.CSSProperties} onClick={inspect} onPointerDown={event=>startPointerDrag(event,ref,'move',false,slot)} draggable onDragStart={e=>{dragInfoRef.current={ref,mode:'move',slot};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}} onDragEnd={dragEnd} role="button" tabIndex={0} onKeyDown={e=>e.target===e.currentTarget&&e.key==='Enter'&&inspect()} data-schedule-task={ref.t.id} data-schedule-slot-start={slot.start}>
                 <span className="schedule-resize schedule-resize-start" draggable title="拖动调整开始时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-start':'move',true,slot)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize-start',slot};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize-start');e.dataTransfer.setData('text/plain',payload('resize-start'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
-                <TaskToggle task={ref.t}/><div className="schedule-block-main"><b>{ref.t.timeLocked&&<LockKeyhole size={11} aria-label="固定时间"/>}{ref.t.title}</b><small className="schedule-block-time">{slot.start.slice(11,16)} – {slot.end.slice(11,16)}{slot.start.slice(0,10)!==slot.end.slice(0,10)?' · 跨天':''}</small><small className="schedule-block-project">{ref.p.title}</small></div>{checkinControl(ref.t)}
+                <TaskToggle task={ref.t}/><div className="schedule-block-main"><b><span>{ref.t.timeLocked&&<LockKeyhole size={11} aria-label="固定时间"/>}{ref.t.title}</span><span className="slot-duration">{duration}</span></b><small className="schedule-block-time">{slot.start.slice(11,16)} – {slot.end.slice(11,16)}{slot.start.slice(0,10)!==slot.end.slice(0,10)?' · 跨天':''}</small><small className="schedule-block-project">{ref.p.title}</small></div>{checkinControl(ref.t)}
                 <span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span>
                 <button type="button" className="icon-btn tiny schedule-block-add" onClick={e=>{e.stopPropagation();setEditRef({ref,baseSlot:slot})}} aria-label={`为 ${ref.t.title} 新增时间段`} title="新增时间段"><Plus size={12}/></button>
                 <button type="button" className="icon-btn tiny schedule-block-edit" onClick={e=>{e.stopPropagation();setEditRef({ref,slot})}} aria-label={`调整 ${ref.t.title} ${slot.start.slice(11,16)}–${slot.end.slice(11,16)} 的时间`}><Pencil size={12}/></button>
