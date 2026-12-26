@@ -3816,7 +3816,7 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 .priority-notice p,.week-setup small,.agenda small,.agenda-slot>span,.agenda header span{font-size:13px;color:var(--muted);margin:4px 0 0;line-height:1.5}
 .priority-notice nav{flex-wrap:wrap}
 .week-setup{display:grid;gap:14px;grid-template-columns:minmax(0,1fr);padding:4px 0 12px;font-size:14px}
-.week-setup input:not([type=checkbox],[type=radio]),.week-setup select{border:1px solid var(--line);border-radius:9px;color:inherit;background:var(--panel);padding:8px;min-width:0;min-height:40px}
+.week-setup input:not([type=checkbox],[type=radio]){border:1px solid var(--line);border-radius:9px;color:inherit;background:var(--panel);padding:8px;min-width:0;min-height:40px}
 .week-setup input[type=checkbox],.week-setup input[type=radio]{width:17px;height:17px;vertical-align:middle;accent-color:var(--accent)}
 .week-setup>label>input:not([type=checkbox]){display:block;width:100%;margin-top:6px}
 .week-line,.agenda header{justify-content:space-between}
@@ -3840,7 +3840,7 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
  .priority-notice{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px;padding:14px}
  .priority-notice nav{grid-column:1/-1;justify-content:space-between;gap:6px}
  .priority-notice button,.week-line label{min-height:40px}
- .week-setup input,.week-setup select{font-size:16px}
+ .week-setup input{font-size:16px}
  .agenda-slot{gap:6px;grid-template-columns:42px minmax(0,1fr) auto}
  .agenda-slot>div{padding-left:8px}
  .agenda-days small{font-size:10px}
@@ -3869,3 +3869,8 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
   .week-legend{display:grid;grid-template-columns:minmax(0,1fr);margin:0}
   .week-legend>div{justify-content:space-between}
 }
+
+.week-setup .week-line .select-control{width:auto;min-width:108px;max-width:100%}
+.week-setup .week-line .select-trigger{min-height:40px;border-radius:10px;padding:8px 12px;gap:14px;background:var(--panel);border:1px solid var(--line);font-size:14px}
+.week-setup .week-line .select-trigger:is(:hover,:focus-visible,[aria-expanded=true]){border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}
+.week-setup .select-arrow{color:var(--accent)}

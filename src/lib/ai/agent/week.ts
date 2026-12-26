@@ -25,7 +25,14 @@ export function allocate(projects:Project[],jobs:Job[],occupied:PlannedSlot[],da
   const links=schedulableProjects(projects).flatMap(p=>p.stages.flatMap(s=>s.tasks.filter(t=>t.checkinId).map(t=>({projectId:p.id,stageId:s.id,taskId:t.id,task:t}))))
   const used=new Map<string,number>()
   const warnings:string[]=[]
-  const weight=(j:Job)=>options?.weights[j.projectId]??1
+  const weights=options?.weights??Object.fromEntries(jobs.map(j=>[j.projectId,1]))
+  const ids=Object.keys(weights).filter(id=>weights[id]>0)
+  const total=ids.reduce((sum,id)=>sum+weights[id],0)
+  const cap=options?.cap===0?Infinity:options?.cap??180
+  let capacitySoFar=0
+  const gaps=new Map<string,string[]>()
+  const reasons=new Map<string,string>()
+  const hours=(n:number)=>n/60+'h'
   for(let i=0;i<7;i++){
     const d=offset(date,i)
     const busy=[...occupied.filter(b=>b.start.slice(0,10)<=d&&b.end.slice(0,10)>=d),...dailyBreaks(d,prefs?.breaks)]
@@ -54,7 +61,16 @@ export function allocate(projects:Project[],jobs:Job[],occupied:PlannedSlot[],da
       add(link??{projectId:inboxId,stageId:inboxStage,taskId:'@habit:'+h.id},m,cfg.minutes)
     }
     if((options?.weekdays??prefs?.weekdays)&&(dateToDayNumber(d)!+3)%7>=5) continue
-    let budget=(capacity-before+free.size)*15
+    let budget=Math.max(0,capacity-before+free.size)*15
+    capacitySoFar+=budget
+    let rest=Math.max(0,free.size*15-budget)
+    // Apportion 15-minute units by cumulative deficit. Carry rounding and borrowed time into tomorrow.
+    const quota=new Map(ids.map(id=>[id,0]))
+    const deficit=(id:string)=>capacitySoFar*weights[id]/total-(used.get(id)??0)-quota.get(id)!
+    for(let n=0;n<budget&&ids.length;n+=15){
+      const id=ids.reduce((a,b)=>deficit(a)>=deficit(b)?a:b)
+      quota.set(id,quota.get(id)!+15)
+    }
     const daily=new Map<string,number>()
     let previous=''
     // Reserve room for later days even with many fragmented windows.
@@ -62,25 +78,53 @@ export function allocate(projects:Project[],jobs:Job[],occupied:PlannedSlot[],da
     for(const m of free){
       if(budget<15||blocks.length>=limit) break
       const start=stamp(d,m)
-      const candidates=jobs.filter(j=>j.minutes>0&&!order.blocker(j.projectId,j.taskId,start)&&j.earliest<=d&&(daily.get(j.taskId)??0)<(options?.cap??180))
-      const score=(j:Job)=>(used.get(j.projectId)??0)/weight(j)
+      const candidates=jobs.filter(j=>j.minutes>0&&!order.blocker(j.projectId,j.taskId,start)&&j.earliest<=d&&(daily.get(j.taskId)??0)<cap)
+      const score=(j:Job)=>-(quota.get(j.projectId)??0)/weights[j.projectId]
       candidates.sort((a,b)=>score(a)-score(b)||Number(a.taskId===previous)-Number(b.taskId===previous))
       const j=candidates[0]
       if(!j) continue
       const done=daily.get(j.taskId)??0
-      const max=Math.min(90,budget,j.minutes,(options?.cap??180)-done)
+      const left=quota.get(j.projectId)??0
+      const max=Math.min(90,budget,j.minutes,cap-done,left>0?left:Infinity)
       let n=0
       while(n<max&&free.has(m+n)) n+=15
       if(!n) continue
       add(j,m,n)
       order.add(j.taskId,{start,end:stamp(d,m+n)})
+      quota.set(j.projectId,left-n)
       used.set(j.projectId,(used.get(j.projectId)??0)+n)
       daily.set(j.taskId,done+n)
       previous=j.taskId
       j.minutes-=n
       budget-=n
-      if(n===90&&options?.reserve) free.delete(m+n)
+      if(n===90&&rest>=15&&free.delete(m+n)) rest-=15
     }
+    if(budget>=15&&ids.length){
+      const why=blocks.length>=limit?'时间块数量受限':jobs.some(j=>j.minutes&&daily.get(j.taskId)===cap)?'达到单任务上限':'没有更多可执行任务'
+      const days=gaps.get(why)??[]
+      days.push(d.slice(5)+' '+hours(budget))
+      gaps.set(why,days)
+    }
+    for(const id of ids){
+      if((quota.get(id)??0)<=0) continue
+      const pending=order.pending(id,d+'T23:59')
+      const outstanding=jobs.filter(j=>j.projectId===id&&j.minutes>0)
+      const why=outstanding.some(j=>daily.get(j.taskId)===cap)?'达到单任务上限':
+        pending?.status==='paused'?'前序任务已暂停':
+        pending&&taskSlots(pending).length?'前序任务已有排程，尚未解锁后续任务':
+        pending&&!(pending.estimatedHours>(pending.actualHours||0))?'前序任务缺少剩余估时':
+        outstanding.some(j=>j.earliest>d)?'尚未到开始日期':!outstanding.length?'可排工时不足':'受执行顺序或可用时段限制'
+      reasons.set(id,why)
+    }
+  }
+  for(const [why,days] of gaps) warnings.push(why+'，剩余 '+days.join('、'))
+  const assigned=Array.from(used.values()).reduce((n,v)=>n+v,0)
+  for(const id of ids){
+    const actual=used.get(id)??0
+    const target=weights[id]/total
+    if(target*assigned-actual<15||!reasons.has(id)) continue
+    const title=projects.find(p=>p.id===id)?.title??'项目'
+    warnings.push(title+'目标 '+Math.round(target*100)+'%，实际 '+Math.round(actual/assigned*100)+'%（'+reasons.get(id)+'）')
   }
   blocks.sort((a,b)=>a.start.localeCompare(b.start))
   if(blocks.length===84) warnings.push('已达 84 个时间块上限')

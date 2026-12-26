@@ -99,6 +99,25 @@ try {
       id:id+i,title:id+i,allowParallel:true,status:'todo',priority:'high',dueDate:'2026-12-26',estimatedHours:40
     }))}]})),{...defaultPlanMeta(),checkinTasks:[{id:'read',title:'阅读',weekdaysOnly:true}]})
     const options={date:'2026-12-28',window:'09:00-18:00',reserve:15,cap:180,weights:{a:2,b:1},habits:{read:{minutes:30,start:'09:00'}}}
+    const workload=structuredClone(data.slice(0,3))
+    for(const p of workload) p.stages[0].tasks=p.stages[0].tasks.slice(0,1)
+    const prefs={breaks:[{start:'11:30',end:'14:30'},{start:'18:00',end:'19:30'}]}
+    const schedule=(cap)=>supervise(workload,'2026-12-26','安排下周计划',prefs,
+      {...options,cap,weekdays:true,window:'10:00-23:30',weights:{a:2,b:2,c:1},habits:{}})
+    const minutes=s=>Number(s.slice(11,13))*60+Number(s.slice(14))
+    const totals=blocks=>workload.map(p=>blocks.filter(b=>b.projectId===p.id).reduce((n,b)=>n+minutes(b.end)-minutes(b.start),0))
+    const full=schedule(0).action.changes.blocks
+    for(const date of ['2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01']){
+      assert.deepEqual(totals(full.filter(b=>b.start.startsWith(date))),[180,180,90])
+    }
+    workload[0].stages[0].tasks[0].estimatedHours=4
+    workload[1].stages[0].tasks[0].estimatedHours=2.5
+    const limited=schedule(180)
+    assert.deepEqual(totals(limited.action.changes.blocks),[240,150,840])
+    assert.ok(limited.trace.some(r=>r.result.includes('达到单任务上限')))
+    const filled=schedule(0)
+    assert.deepEqual(totals(filled.action.changes.blocks),[240,150,1860])
+    assert.ok(filled.trace.some(r=>r.result.includes('可排工时不足')))
     const plan=supervise(data,'2026-12-26','帮我安排一周任务',undefined,options)
     const blocks=plan.action.changes.blocks
     assert.ok(blocks.length>20&&blocks.length<=84)
