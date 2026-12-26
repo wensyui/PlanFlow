@@ -382,7 +382,7 @@ function AssistantOperation({
   if (built.kind === 'action' && built.candidate.kind === 'schedule') {
     const plan = built.candidate.candidate
     return <AiSchedulePreview breaks={preferences?.breaks}
-      shortfalls={message.scheduleScope && status === 'preview' ? scheduleShortfalls(projects, message.scheduleScope, plan.date, plan.blocks) : []}
+      shortfalls={message.scheduleScope && status === 'preview' ? scheduleShortfalls(projects, message.scheduleScope, plan.date, plan.blocks,today) : []}
       candidate={built.candidate.candidate}
       status={status}
       error={error}

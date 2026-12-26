@@ -95,6 +95,30 @@ try {
     assert.ok(weekly().blocks.every(b=>b.taskId==='dev'))
     chain[0].stages[0].tasks[0].status='done'
     assert.equal(weekly().blocks[0].taskId,'test')
+    // The first task is still doing in the source. Its projected finish alone unlocks test.
+    const {nextAction:planDay}=require(path.join(outDir,'src/lib/ai/agent/nextAction.js'))
+    const first=chain[0].stages[0].tasks[0]
+    Object.assign(first,{status:'doing',estimatedHours:4,actualHours:1,plannedStart:'2026-12-28T09:00',plannedEnd:'2026-12-28T10:00'})
+    const dayPlan=()=>planDay(chain,'2026-12-27',{goal:'tomorrow',date:'2026-12-29',window:'09:00-15:00'}).action.changes
+    const original=JSON.stringify(chain)
+    const rest=dayPlan()
+    assert.equal(rest.append,true)
+    assert.deepEqual(rest.blocks.map(b=>[b.taskId,b.start.slice(11),b.end.slice(11)]),[['dev','09:00','11:00'],['test','11:00','13:00']])
+    assert.equal(buildSchedulePlan(chain,rest,'2026-12-27').ok,true)
+    assert.equal(JSON.stringify(chain),original)
+    first.plannedEnd='2026-12-28T12:00'
+    assert.equal(dayPlan().blocks[0].taskId,'test')
+    const fullExisting=weekly()
+    assert.equal(fullExisting.blocks[0].taskId,'test')
+    assert.equal(fullExisting.blocks[0].start,'2026-12-28T12:00')
+    assert.equal(first.status,'doing')
+    assert.equal(first.actualHours,1)
+    assert.equal(first.completedAt,undefined)
+    first.status='paused'
+    assert.equal(supervise(chain,'2026-12-26','安排下周计划 09:00-17:00').action,undefined)
+    first.status='doing'
+    first.estimatedHours=0
+    assert.equal(supervise(chain,'2026-12-26','安排下周计划 09:00-17:00').action,undefined)
     const data=upsertPlanMeta(['a','b','c'].map(id=>({id,title:id,status:'active',stages:[{id:'s'+id,tasks:[1,2,3].map(i=>({
       id:id+i,title:id+i,allowParallel:true,status:'todo',priority:'high',dueDate:'2026-12-26',estimatedHours:40
     }))}]})),{...defaultPlanMeta(),checkinTasks:[{id:'read',title:'阅读',weekdaysOnly:true}]})
@@ -113,11 +137,35 @@ try {
     workload[0].stages[0].tasks[0].estimatedHours=4
     workload[1].stages[0].tasks[0].estimatedHours=2.5
     const limited=schedule(180)
-    assert.deepEqual(totals(limited.action.changes.blocks),[240,150,840])
+    assert.deepEqual(totals(limited.action.changes.blocks),[240,150,810])
     assert.ok(limited.trace.some(r=>r.result.includes('达到单任务上限')))
     const filled=schedule(0)
-    assert.deepEqual(totals(filled.action.changes.blocks),[240,150,1860])
+    assert.deepEqual(totals(filled.action.changes.blocks),[240,150,810])
+    const {dailyLimit}=require(path.join(outDir,'src/lib/ai/agent/week.js'))
+    assert.deepEqual([0.4,0.69,0.7,1].map(w=>dailyLimit(0,w)),[180,180,360,360])
+    assert.equal(dailyLimit(90,1),90)
+    const search=workload[1].stages[0].tasks
+    search[0].allowParallel=false
+    for(let i=2;i<=18;i++) search.push({...search[0],id:'b'+i,title:'求职后续'+i,estimatedHours:2})
+    const withFollowups=schedule(0).action.changes.blocks
+    assert.equal(withFollowups[0].projectId,'a')
+    assert.deepEqual(totals(withFollowups),[240,1560,450])
+    assert.ok(withFollowups.find(b=>b.taskId==='b2').start>=withFollowups.filter(b=>b.taskId==='b1').at(-1).end)
+    search[0].plannedStart='2026-12-28T10:00'
+    search[0].plannedEnd='2026-12-28T11:00'
+    const partial=schedule(0).action.changes
+    assert.equal(partial.append,true)
+    assert.equal(totals(partial.blocks.filter(b=>b.taskId==='b1'))[1],90)
+    assert.ok(partial.blocks.some(b=>b.taskId==='b2'))
+    assert.equal(buildSchedulePlan(workload,partial).ok,true)
     assert.ok(filled.trace.some(r=>r.result.includes('可排工时不足')))
+    delete search[0].plannedStart
+    delete search[0].plannedEnd
+    search[0].status='paused'
+    const paused=schedule(0)
+    assert.ok(paused.action.changes.blocks.every(b=>b.projectId!=='b'))
+    assert.ok(paused.trace.some(row=>row.result.includes('前序任务已暂停')))
+    assert.equal(totals(paused.action.changes.blocks)[2],450)
     const plan=supervise(data,'2026-12-26','帮我安排一周任务',undefined,options)
     const blocks=plan.action.changes.blocks
     assert.ok(blocks.length>20&&blocks.length<=84)

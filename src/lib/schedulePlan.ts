@@ -116,7 +116,7 @@ function replaceTaskPlan(projects: Project[], ref: TaskRef, start: string, end: 
  * Validates the whole batch against the current document and returns one new
  * document. It never mutates the input and never writes partial results.
  */
-export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePlanInput): SchedulePlanResult {
+export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePlanInput, today=plan.date): SchedulePlanResult {
   if (!isDateString(plan.date)) return { ok: false, error: '计划日期格式无效' }
   if (!Array.isArray(plan.windows) || plan.windows.length === 0) return { ok: false, error: '请提供至少一个可用时间窗口' }
   if (plan.windows.length > 8) return { ok: false, error: '一次最多提供 8 个可用时间窗口' }
@@ -201,7 +201,7 @@ export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePl
   }
 
   // Check the complete candidate, including later slices of a predecessor moved by an edit.
-  const order=taskOrder(next,plan.date)
+  const order=taskOrder(next,today)
   for(const block of [...views].sort((a,b)=>a.start.localeCompare(b.start))){
     const prior=order.blocker(block.projectId,block.taskId,block.start)
     if(prior) return {ok:false,error:'「'+block.taskTitle+'」须在「'+prior.title+'」完成后安排。如可提前，请在任务中开启允许并行。'}

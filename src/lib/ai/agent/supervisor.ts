@@ -1,3 +1,4 @@
+import {remainingMinutes} from '../../taskOrder'
 import {allocate,weekStart,type WeekOptions,type Job} from './week'
 import type { Project, PlannedSlot } from '../../../types'
 import { dateFromDayNumber, dateToDayNumber, minutesOfDay } from '../../../date'
@@ -13,7 +14,7 @@ const offset = (s:string,n:number) => dateFromDayNumber(day(s)+n)
 const clock = (n:number) => String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')
 type Trace = { role:string; result:string }[]
 
-function snapshot(projects:Project[],today:string) {
+function snapshot(projects:Project[],today:string,includeBooked=false) {
   const occupied:PlannedSlot[] = [], jobs:Job[] = []
   const history:{date:string; estimated:number; actual:number}[]=[]
   let missed=0
@@ -26,11 +27,11 @@ function snapshot(projects:Project[],today:string) {
     if(t.checkinId) continue
     if(slots.length){
       if(slots.every(slot=>slot.end.slice(0,10)<today)) missed++
-      continue
+      if(!includeBooked||!remainingMinutes(t,today)) continue
     }
     jobs.push({projectId:p.id,stageId:s.id,taskId:t.id,earliest:[t.startDate,s.startDate,p.startDate].sort().pop()||today,
       due:[t.dueDate,s.endDate,p.endDate].filter(Boolean).sort()[0]||'',priority:['high','medium','low'].indexOf(t.priority),
-      minutes:Math.max(0,Math.ceil(((t.estimatedHours||0)-(t.actualHours||0))*4)*15)})
+      minutes:remainingMinutes(t,today)})
   }
   const events=projects.flatMap(p=>p.isSystem?p.planflowMeta?.importantDays??[]:[])
     .filter(d=>!d.archived && d.mode!=='countup').map(d=>({projectId:d.projectId,date:occurrence(d,today)}))
@@ -56,12 +57,12 @@ const agents={
     return {count:recent.length,summary:'近 7 天完成 '+recent.length+' 项，'+measured.length+' 项有工时对照，'+overruns+' 项超出估时',
       buffer:measured.length>=3 && overruns>measured.length/2}
   },
-  planning(ranked:Job[],buffer:boolean){
-    return ranked.filter(j=>j.minutes).map(j=>({...j,minutes:buffer?Math.ceil(j.minutes*1.2/15)*15:j.minutes}))
+  planning(ranked:Job[]){
+    return ranked.filter(j=>j.minutes).map(j=>({...j}))
   },
-  audit(plan:SchedulePlanInput,projects:Project[]){
+  audit(plan:SchedulePlanInput,projects:Project[],today:string){
     const parsed=parseAiActionProposal({type:'schedule.plan',target:{},changes:plan})
-    const checked=buildSchedulePlan(projects,plan)
+    const checked=buildSchedulePlan(projects,plan,today)
     if(!checked.ok) return {error:checked.error}
     if(!parsed.ok) return {error:'排程未通过格式检查'}
     return {action:parsed.value}
@@ -93,25 +94,27 @@ export function supervise(projects:Project[],today:string,text:string,prefs?:Pla
   const trace:Trace=[]
   const start=performance.now()
   const record=(role:string,result:string)=>trace.push({role,result})
-  const data=snapshot(projects,today)
+  const date=options?.date??weekStart(today,text)
+  const data=snapshot(projects,today,true)
   const deadlines=agents.milestones(data.events)
   if(data.events.length) record('重要日',deadlines.size+' 个关联项目纳入截止日排序')
   const ranked=agents.risk(data.jobs.filter(j=>!options||options.weights[j.projectId]>0),deadlines)
   record('风险分析',ranked.length+' 项待排任务，按期限和优先级排序')
   const review=agents.review(data.history,today)
   if(review.count) record('执行复盘',review.summary)
-  const jobs=agents.planning(ranked,review.buffer)
-  record('项目规划',jobs.length+' 项有剩余估时'+(review.buffer?'，已增加 20% 缓冲':''))
-  const date=options?.date??weekStart(today,text)
+  const jobs=agents.planning(ranked)
+  record('项目规划',jobs.length+' 项有剩余估时'+(review.buffer?'，近期常超时，建议预留 20% 机动时间':''))
   const window=options?.window||ranges.window||(prefs && prefs.start+'-'+prefs.end)
   if(!window) return {error:'请补充每天的可用时段，例如「重新安排下周计划 09:00-12:00、14:00-17:00」。'}
   const windows=window.split('、').map(w=>{const [start,end]=w.split('-');return {start,end}})
   if(performance.now()-start>250 || data.occupied.length+jobs.length>5000) return {error:"任务较多，请缩小项目范围后重试"}
-  const {blocks,warnings}=allocate(projects,jobs,data.occupied,date,windows,prefs,options)
+  const {blocks,warnings}=allocate(projects,jobs,data.occupied,date,windows,prefs,options,today)
   if(warnings.length) record('未安排',warnings.join('、'))
   if(!blocks.length) return {error:warnings.join('、') || '没有可用空档或可排任务。请检查估时、开始日期与休息偏好，已有排程保持不变。'}
   record('时间管理',blocks.length+' 个时间块，保留已有安排和固定休息')
-  const result=agents.audit({week:true,date,windows,blocks},projects)
+  const bookedIds=new Set(projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.filter(t=>taskSlots(t).length).map(t=>t.id))))
+  const append=blocks.some(b=>bookedIds.has(b.taskId))?true:undefined
+  const result=agents.audit({week:true,append,date,windows,blocks},projects,today)
   if(!result.action) return {error:result.error}
   const late=jobs.filter(j=>j.due && blocks.some(b=>b.taskId===j.taskId&&b.start.slice(0,10)>j.due)).length
   const missing=ranked.length-jobs.length
@@ -141,7 +144,7 @@ export function supervise(projects:Project[],today:string,text:string,prefs?:Pla
       return pieces
     })
     if(remaining.length || divided.some(b=>b.taskId===ids[index] && tasks[index].due && b.start.slice(0,10)>tasks[index].due)) return
-    return agents.audit({week:true,date,windows,blocks:divided},projects).action
+    return agents.audit({week:true,append,date,windows,blocks:divided},projects,today).action
   }
   return {action:result.action,trace,context:{tasks,slots},labels,split}
 }

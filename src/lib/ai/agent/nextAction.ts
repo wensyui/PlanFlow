@@ -1,4 +1,4 @@
-import {taskOrder} from '../../taskOrder'
+import {taskOrder,remainingMinutes} from '../../taskOrder'
 import { parseAiActionProposal } from '../actions/protocol'
 import { dailyBreaks, type PlanningPreferences } from './preferences'
 import type { AiChatContextPayload } from '../chatContextProtocol'
@@ -117,8 +117,8 @@ export function nextAction(projects: Project[], today: string, step: NextStep, p
         ['今天','明天','后天'].map((label, i) => choice(label, { date: dateFromDayNumber(dateToDayNumber(today)! + i), needsDate: false })))
     }
     const dayLabel = step.date ?? '明天'
-    const available = scoped.filter(({ task }) => !taskSlots(task).length && (!task.startDate || task.startDate <= tomorrow))
-    if (!available.length) return ask(scope + '没有' + dayLabel + '可安排的未排期任务。已有排程保持不变。')
+    const available = scoped.filter(({ task }) => remainingMinutes(task,today)>0 && (!task.startDate || task.startDate <= tomorrow))
+    if (!available.length) return ask(scope + '没有' + dayLabel + '需要补排的任务。已有排程保持不变。')
     if (!step.window) {
       const windows = new Set(['09:00-12:00','14:00-18:00','19:00-21:00'])
       const preferred = preferences && preferences.start + '-' + preferences.end
@@ -150,8 +150,8 @@ export function nextAction(projects: Project[], today: string, step: NextStep, p
         if (!occupied.some(slot => slot.start < to && slot.end > from)) free.push(t)
       }
     }
-    const orderGate=taskOrder(projects,tomorrow)
-    const queue=available.map(ref=>({ref,left:Math.ceil(((ref.task.estimatedHours||0)-(ref.task.actualHours||0))*4)}))
+    const orderGate=taskOrder(projects,today)
+    const queue=available.map(ref=>({ref,left:remainingMinutes(ref.task,today)/15}))
     for(const t of free){
       const from=stamp(t),to=stamp(t+15)
       const item=queue.find(({ref,left})=>left>0&&!orderGate.blocker(ref.project.id,ref.task.id,from))
@@ -167,8 +167,9 @@ export function nextAction(projects: Project[], today: string, step: NextStep, p
       item.left--
     }
     if (!blocks.length) return ask('没有能安排的 15 分钟空档或任务缺少剩余估时。可输入其他时段。')
-    const changes = { date: tomorrow, windows, blocks }
-    const check = buildSchedulePlan(projects, changes)
+    const append=available.some(({task})=>taskSlots(task).length&&blocks.some(b=>b.taskId===task.id))
+    const changes = { date: tomorrow, windows, blocks, ...(append?{append:true as const}:{}) }
+    const check = buildSchedulePlan(projects, changes,today)
     if (!check.ok) return ask(check.error)
     const scheduleScope = scoped.map(r => ({projectId:r.project.id, stageId:r.stage.id, taskId:r.task.id}))
     return { scheduleScope, question: '安排' + scope + (step.date ?? '明天') + ' ' + step.window + ' 的任务，按截止日和优先级填入空档，保留已有排程。', action: { type: 'schedule.plan', target: {}, changes } }
@@ -284,7 +285,7 @@ export function reviseTaskBatch(projects: readonly Project[], today: string, que
 }
 
 type ScheduleRef = Pick<AiScheduleBlock, 'projectId' | 'stageId' | 'taskId'>
-export function scheduleShortfalls(projects: Project[], scope: ScheduleRef[], date: string, blocks: AiScheduleBlock[]) {
+export function scheduleShortfalls(projects: Project[], scope: ScheduleRef[], date: string, blocks: AiScheduleBlock[], today=date) {
   const key = (r: ScheduleRef) => JSON.stringify([r.projectId,r.stageId,r.taskId])
   const tasks = new Map(projectTaskRefs(taskSources({projects})).map(r =>
     [key({projectId:r.project.id,stageId:r.stage.id,taskId:r.task.id}), r.task]))
@@ -295,9 +296,9 @@ export function scheduleShortfalls(projects: Project[], scope: ScheduleRef[], da
     const task = tasks.get(key(ref))
     if (!task) { notes.push('任务已移除或不再可用。'); continue }
     const assigned = planned.get(key(ref)) ?? 0
-    const left = (task.estimatedHours || 0) - (task.actualHours || 0) - assigned / 60
+    const left = (remainingMinutes(task,today)-assigned)/60
     const reason = !['todo','doing'].includes(task.status) ? '任务状态已变化'
-      : taskSlots(task).length ? '已保留原排程'
+      : taskSlots(task).length && left<=0 ? ''
       : task.startDate && task.startDate > date ? '尚未到开始日'
       : !task.estimatedHours ? '缺少估时'
       : !assigned && left <= 0 ? '没有剩余估时'
@@ -345,7 +346,7 @@ export function scheduleSuggestion(projects: Project[], today: string, question:
     }
     const changes = { date, windows, blocks, ...(revised && pending?.week ? {week:true as const}:{}), ...(append ? { append } : {}) }
     if (blocks.some(b => dailyBreaks(b.start.slice(0,10), preferences?.breaks).some(r => r.start < b.end && b.start < r.end))) return { error: '排程与固定休息时间冲突。' }
-    const check = buildSchedulePlan(projects, changes)
+    const check = buildSchedulePlan(projects, changes,today)
     if (!check.ok) return { error: check.error }
     return { action: { type: 'schedule.plan', target: {}, changes }, revised }
   }

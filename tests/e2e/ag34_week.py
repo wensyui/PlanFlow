@@ -17,7 +17,7 @@ def week(browser, url, state):
         modal.locator(".select-trigger").first.click()
         page.locator(".select-option").filter(has_text="自定权重").last.click()
         assert modal.locator('input[type="number"]').count()==2
-        assert "自动填满" in modal.inner_text()
+        assert "按权重" in modal.inner_text()
         assert modal.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         import json
         failed=[]

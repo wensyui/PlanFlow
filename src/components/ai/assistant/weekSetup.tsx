@@ -6,11 +6,12 @@ import { schedulableProjects } from '../../../lib/schedulePlan'
 import { taskSlots } from '../../../lib/plan'
 import { scheduleRanges } from '../../../lib/ai/agent/nextAction'
 import type { PlanningPreferences } from '../../../lib/ai/agent/preferences'
+import {remainingMinutes} from '../../../lib/taskOrder'
 import { weekStart,offset,type WeekOptions } from '../../../lib/ai/agent/week'
 import { isCheckinActive } from '../../../lib/checkin'
 
 export function WeekSetup({projects,today,question,preferences,last,close,confirm}:{projects:Project[];today:string;question:string;preferences?:PlanningPreferences;last?:WeekOptions;close:()=>void;confirm:(o:WeekOptions)=>void}){
-  const list=schedulableProjects(projects).filter(p=>['active','todo'].includes(p.status)&&p.stages.some(s=>s.tasks.some(t=>!t.checkinId&&['doing','todo'].includes(t.status)&&!taskSlots(t).length)))
+  const list=schedulableProjects(projects).filter(p=>['active','todo'].includes(p.status)&&p.stages.some(s=>s.tasks.some(t=>!t.checkinId&&['doing','todo'].includes(t.status)&&(!taskSlots(t).length||remainingMinutes(t,today)>0))))
   const suggested=Object.fromEntries(list.map(p=>[p.id,p.priority==='high'?3:p.priority==='medium'?2:1]))
   const [mode,setMode]=useState(last?'自定权重':'优先级推荐')
   const [o,set]=useState<WeekOptions>(()=>({
@@ -38,13 +39,13 @@ export function WeekSetup({projects,today,question,preferences,last,close,confir
       if(v==='均衡推进') update({weights:Object.fromEntries(list.map(p=>[p.id,1]))})
       if(v==='单项目') update({weights:list.length?{[list[0].id]:1}:{}})
     }}>{['优先级推荐','单项目','均衡推进','自定权重'].map(v=><option key={v} value={v}>{v}</option>)}</Select></div>
-    <small>按权重分配每天的任务时间。某项目无可排任务时，空档会分给其他项目。</small>
+    <small>高权重项目先排，完成后优先把额度转给其他重点项目。保留已有时段，只补未排完的工时。</small>
     {list.map(p=><div key={p.id} className="week-line"><label><input type={mode==='单项目'?'radio':'checkbox'} name="project" checked={!!o.weights[p.id]} onChange={e=>update({weights:mode==='单项目'?{[p.id]:1}:{...o.weights,[p.id]:e.target.checked?1:0}})}/> {p.title}</label>
       {mode==='自定权重'&&!!o.weights[p.id]&&<input aria-label={p.title+'权重'} type="number" min="0" max="100" value={o.weights[p.id]} onChange={e=>update({weights:{...o.weights,[p.id]:Math.max(0,Math.min(100,Number(e.target.value)))}})}/>}
       <b>{Math.round(100*(o.weights[p.id]||0)/(total||1))}%</b></div>)}
     <div className="week-line"><span>每天预留</span><Select aria-label="每天预留" value={o.reserve} onChange={e=>update({reserve:+e.target.value})}>{[25,15,5,0].map(v=><option value={v} key={v}>{v}%</option>)}</Select></div>
-    <div className="week-line"><span>单任务每天最多</span><Select aria-label="单任务每天最多" value={o.cap} onChange={e=>update({cap:+e.target.value})}><option value="0">自动填满</option>{[90,180,240,360,540].map(v=><option key={v} value={v}>{v/60} 小时</option>)}</Select></div>
-    <small>{o.cap?'达到单任务上限后，后续任务仍须等待前序完成。':'扣除已有安排、休息、打卡和预留时间后，尽量排满可用时段。'}</small>
+    <div className="week-line"><span>单任务每天最多</span><Select aria-label="单任务每天最多" value={o.cap} onChange={e=>update({cap:+e.target.value})}><option value="0">按权重 · 3 / 6 小时</option>{[90,180,240,360,540].map(v=><option key={v} value={v}>{v/60} 小时</option>)}</Select></div>
+    <small>{o.cap?'达到单任务上限后，后续任务仍须等待前序完成。':'每项每天最多 3 小时，单项目或权重占比达到 70% 的项目放宽到 6 小时。已有安排计入上限。'}</small>
     <label><input type="checkbox" checked={o.weekdays} onChange={e=>update({weekdays:e.target.checked})}/> 周末不排项目任务</label>
     {!!habits.length&&<><b>每日打卡</b><small>仅安排有效日期。确认排期时，未关联的打卡会各创建一个关联的收集箱任务，不会自动打卡。</small></>}
     {habits.map(h=>{

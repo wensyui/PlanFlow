@@ -285,7 +285,7 @@ export function buildAiActionCandidate(
       date: changes.date,
       windows: changes.windows,
       blocks: changes.blocks,
-    })
+    }, parsedToday(options.today))
     if (built.ok === false) return fail(built.error)
     const now = parsedNow(options.now)
     const operationId = options.operationId?.trim()
@@ -761,7 +761,7 @@ export function executeAiActionCandidate(
         start: block.start,
         end: block.end,
       })),
-    })
+    }, today)
     if (built.ok === false) return fail(built.error)
     return { ok: true, value: { projects: built.projects, resultId: data.operationId } }
   }
