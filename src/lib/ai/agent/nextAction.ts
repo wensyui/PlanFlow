@@ -344,13 +344,14 @@ export function scheduleSuggestion(projects: Project[], today: string, question:
       const start = block.start.slice(11), end = block.end.slice(11)
       if (!windows.some(w => w.start <= start && end <= w.end)) windows.push({start,end})
     }
-    const changes = { date, windows, blocks, ...(append ? { append } : {}) }
-    if (blocks.some(b => dailyBreaks(date, preferences?.breaks).some(r => r.start < b.end && b.start < r.end))) return { error: '排程与固定休息时间冲突。' }
+    const changes = { date, windows, blocks, ...(revised && pending?.week ? {week:true as const}:{}), ...(append ? { append } : {}) }
+    if (blocks.some(b => dailyBreaks(b.start.slice(0,10), preferences?.breaks).some(r => r.start < b.end && b.start < r.end))) return { error: '排程与固定休息时间冲突。' }
     const check = buildSchedulePlan(projects, changes)
     if (!check.ok) return { error: check.error }
     return { action: { type: 'schedule.plan', target: {}, changes }, revised }
   }
   if (pending?.date && pending.blocks && /^(?:请|帮我)?(?:上午不变[，,]?)?下午重新安排/.test(text)) {
+    if (pending.week) return {error:"周计划请指定第几个时间块，或整体平移。"}
     const range = text.match(/下午重新安排(?:到|在)?([12]?\d:[0-5]\d)(?:到|至|-|–|~|～)([12]?\d:[0-5]\d)$/)
     if (!range) return {error:'请指定下午的可用时段，例如“上午不变，下午重新安排到14:00-17:00”。'}
     let cursor = Math.ceil(minutes(range[1].padStart(5,'0')) / 15) * 15
@@ -392,7 +393,7 @@ export function scheduleSuggestion(projects: Project[], today: string, question:
       const part = from < 720 ? '上午' : from < 1080 ? '下午' : '晚上'
       if (/上午|下午|晚上/.test(period) && period !== part) { blocks.push(b); continue }
       if (from + delta < 0 || to + delta >= 1440) return {error:'移动后会跨日，已保留原排程。'}
-      blocks.push({...b, start:pending.date+'T'+clock(from+delta), end:pending.date+'T'+clock(to+delta)})
+      blocks.push({...b, start:b.start.slice(0,11)+clock(from+delta), end:b.start.slice(0,11)+clock(to+delta)})
       moved = true
     }
     if (!moved) return {error:'指定时段没有可移动的时间块。'}
@@ -404,7 +405,7 @@ export function scheduleSuggestion(projects: Project[], today: string, question:
   if (edit && pending?.blocks && pending.date) {
     const index = (Number(edit[1]) || '一二三四五六七八九'.indexOf(edit[1]) + 1) - 1
     if (!pending.blocks[index]) return { error: '原排程中没有这个时间块。' }
-    return make(pending.date, pending.blocks.map((b,i) => i === index ? { ...b, start: pending.date+'T'+start, end: pending.date+'T'+end } : b), pending.append, true)
+    return make(pending.date, pending.blocks.map((b,i) => i === index ? { ...b, start: b.start.slice(0,11)+start, end: b.start.slice(0,11)+end } : b), pending.append, true)
   }
   const day = text.match(/今天|明天|后天|\d{4}-\d\d-\d\d/)?.[0]
   if (!day || !/安排|排程|排期|追加|再排|加排/.test(text)) return

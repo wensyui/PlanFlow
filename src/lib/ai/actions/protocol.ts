@@ -1,5 +1,5 @@
 import type { Priority, ProjectStatus, Status } from '../../../types'
-import { isDateString, isDateTimeLocal } from '../../../date'
+import { dateToDayNumber, isDateString, isDateTimeLocal } from '../../../date'
 
 export const AI_ACTION_TYPES = [
   'task.create',
@@ -94,6 +94,7 @@ export interface AiActionChanges {
   priority?: Priority
   status?: Status | ProjectStatus
   date?: string
+  week?: true
   append?: true
   windows?: AiScheduleWindow[]
   availableStart?: string
@@ -183,7 +184,7 @@ function readTarget(value: unknown, allowed: readonly string[]): AiActionTarget 
 function readScheduleChanges(value: unknown): AiActionChanges {
   if (!isPlainObject(value)) throw new Error('changes 必须是对象')
   for (const key of Object.keys(value)) {
-    if (!['append', 'date', 'windows', 'availableStart', 'availableEnd', 'blocks'].includes(key)) {
+    if (!['week', 'append', 'date', 'windows', 'availableStart', 'availableEnd', 'blocks'].includes(key)) {
       throw new Error(`changes 包含不允许的字段：${key.slice(0, 30)}`)
     }
   }
@@ -235,13 +236,15 @@ function readScheduleChanges(value: unknown): AiActionChanges {
       throw new Error('排期开始或结束时间格式无效')
     }
     if (start >= end) throw new Error('结束时间必须晚于开始时间')
-    if (start.slice(0, 10) !== date || end.slice(0, 10) !== date) {
+    const delta = dateToDayNumber(start.slice(0,10))! - dateToDayNumber(date)!
+    if (delta < 0 || delta > (value.week === true ? 6 : 0) || end.slice(0,10) !== start.slice(0,10)) {
       throw new Error('排期时间必须位于计划日期')
     }
     blocks.push({ projectId, stageId, taskId, start, end })
   }
   if (value.append !== undefined && value.append !== true) throw new Error('追加排程标记无效')
-  return { date, windows, blocks, ...(value.append ? { append: true as const } : {}) }
+  if (value.week !== undefined && value.week !== true) throw new Error('周排程标记无效')
+  return { date, windows, blocks, ...(value.week ? {week:true as const} : {}), ...(value.append ? { append: true as const } : {}) }
 }
 
 interface PlanCounters {
@@ -471,7 +474,7 @@ export function parseAiActionProposal(
       'project.create': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
       'project.update': ['title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate'],
       'plan.create': ['title', 'startDate', 'endDate', 'stages'],
-      'schedule.plan': ['append', 'date', 'windows', 'availableStart', 'availableEnd', 'blocks'],
+      'schedule.plan': ['week', 'append', 'date', 'windows', 'availableStart', 'availableEnd', 'blocks'],
     }
     const target = readTarget(value.target, targetAllowed[type])
     if (type === 'task.transfer' && (!(target.projectId || target.projectTitle) || !(target.stageId || target.stageTitle))) {

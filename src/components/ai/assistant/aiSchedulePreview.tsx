@@ -44,7 +44,7 @@ export function AiSchedulePreview({
     <div className="ai-op-head">
       <div>
         <div className="eyebrow">DAILY PLAN · CANDIDATE · NOT APPLIED</div>
-        <h3>{candidate.append ? '追加排程（保留已有时间段）' : '智能每日计划'}</h3>
+        <h3>{candidate.week ? '一周排程 · 保留已有安排' : candidate.append ? '追加排程（保留已有时间段）' : '智能每日计划'}</h3>
         <p className="ai-op-target">
           <CalendarDays size={14}/> {candidate.date} · 可用 {candidate.windows.map(window => `${window.start}–${window.end}`).join('、')}
         </p>
@@ -63,7 +63,7 @@ export function AiSchedulePreview({
           <b>{block.taskTitle}</b>
           <small className="muted-paragraph">{block.projectTitle} · {block.stageTitle}</small>
         </span>
-        <span role="cell">{timeOf(block.start)}–{timeOf(block.end)}</span>
+        <span role="cell">{candidate.week && block.start.slice(5,10) + " "}{timeOf(block.start)}–{timeOf(block.end)}</span>
         <span role="cell">{formatHours(duration(block))}h</span>
       </div>)}
     </div>

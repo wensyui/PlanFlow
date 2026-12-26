@@ -15,6 +15,7 @@ try {
     path.join(root, 'src/lib/ai/agent/reviseItem.ts'),
     path.join(root, 'src/lib/ai/agent/nextAction.ts'),
     path.join(root, 'src/lib/ai/agent/runtime.ts'),
+    path.join(root, 'src/lib/ai/agent/supervisor.ts'),
     path.join(root, 'src/lib/ai/agent/flow.ts'),
     path.join(root, 'src/lib/ai/agent/clarification.ts'),
     '--strict',
@@ -27,6 +28,40 @@ try {
   ], { cwd: root, stdio: 'inherit' })
 
   const require = createRequire(import.meta.url)
+  {
+    const {supervise,collaborate}=require(path.join(outDir,'src/lib/ai/agent/supervisor.js'))
+    const {parseAiActionProposal}=require(path.join(outDir,'src/lib/ai/actions/protocol.js'))
+    const projects=[{id:'p',status:'active',stages:[{id:'s',tasks:[
+      {id:'t',title:'private',status:'todo',priority:'high',estimatedHours:2},
+      {id:'busy',status:'doing',plannedStart:'2026-12-28T09:00',plannedEnd:'2026-12-28T09:30'}
+    ]}]}]
+    const before=JSON.stringify(projects)
+    const team=supervise(projects,'2026-12-26','重新安排下周计划 09:00-11:00',{breaks:[{start:'10:00',end:'11:00'}]})
+    assert.deepEqual(team.action.changes.blocks.map(b=>b.start),['2026-12-28T09:30','2026-12-29T09:00','2026-12-30T09:00'])
+    const daily=structuredClone(team.action)
+    delete daily.changes.week
+    assert.equal(parseAiActionProposal(daily).ok,false)
+    const calls=[]
+    let rows
+    await collaborate(team,new AbortController().signal,async(role,input)=>{
+      assert.ok(!input.includes('private'))
+      calls.push(role)
+      return {usage:{totalTokens:100},reply:JSON.stringify({note:'test',index:0,parts:[60,60],approve:false})}
+    },r=>rows=r)
+    assert.deepEqual(calls,['risk','planner','auditor'])
+    assert.equal(rows.at(-1).role,'仲裁')
+    await collaborate(team,new AbortController().signal,async()=>{throw Error()},r=>rows=r)
+    assert.equal(rows.at(-1).role,'本地回退')
+    const refined=await collaborate(team,new AbortController().signal,async()=>({
+      usage:{totalTokens:120},reply:JSON.stringify({note:'ok',index:0,parts:[60,60],approve:true})
+    }),r=>rows=r)
+    assert.deepEqual(refined.changes.blocks.map(b=>b.start),['2026-12-28T09:30','2026-12-29T09:00','2026-12-29T09:30','2026-12-30T09:00'])
+    const {scheduleSuggestion}=require(path.join(outDir,'src/lib/ai/agent/nextAction.js'))
+    const shifted=scheduleSuggestion(projects,'2026-12-26','整体推迟半小时',refined,[])
+    assert.equal(shifted.action.changes.blocks[3].start,'2026-12-30T09:30')
+    assert.equal(shifted.action.changes.week,true)
+    assert.equal(JSON.stringify(projects),before)
+  }
   {
     const {memoryCommand} = require(path.join(outDir,'src/lib/ai/agent/preferences.js'))
     const first = memoryCommand('记住我以后晚上七点到十点学习，周末休息')

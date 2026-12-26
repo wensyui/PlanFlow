@@ -71,7 +71,9 @@ import { AiSchedulePreview } from './aiSchedulePreview'
 import { AiMarkdown } from './aiMarkdown'
 import { labErrorMessage } from '../../../lib/ai/labSession'
 
+import { collaborate, supervise } from '../../../lib/ai/agent/supervisor'
 interface AiAssistantPageProps {
+  initialPrompt?:string
   onWorkCommand:(text:string)=>boolean
   projects: Project[]
   today: string
@@ -126,6 +128,7 @@ interface ChatMessage {
   scheduleScope?: NextStep['taskRefs']
   retryStep?: NextStep
   model?: string | null
+  team?: {role:string;result:string}[]
   agent?: AgentSnapshot
   analysis?: boolean
   persisted?: boolean
@@ -423,6 +426,7 @@ function AssistantOperation({
 }
 
 export function AiAssistantPage({
+  initialPrompt,
   onWorkCommand,
   projects,
   today,
@@ -460,7 +464,7 @@ export function AiAssistantPage({
   useMobileBackLayer(toolsOpen, () => setToolsOpen(false))
   const [conversationLoading, setConversationLoading] = useState(cachedConversation === null)
   const [conversationError, setConversationError] = useState('')
-  const [input, setText] = useState(()=>userId?assistantDrafts.get(userId)??'':'')
+  const [input, setText] = useState(()=>userId?assistantDrafts.get(userId)??initialPrompt??'':'')
   function setInput(value:string){
     if(userId){
       if(value)assistantDrafts.set(userId,value)
@@ -908,7 +912,9 @@ export function AiAssistantPage({
     const queryRefs = flow.reader ? [...flow.reader.taskRefs.values()]
       : latestComplete?.agent?.taskRefs ?? latestComplete?.scheduleScope
     const scheduleSource = latestComplete?.operation?.state === 'pending' && latestComplete.operation.proposalId ? latestComplete : undefined
-    const schedule = writeEnabled && !selectedStep && !draft && !nextStep
+    const team = canSuggest && !draft && !selectedStep && !nextStep && !flow.reader ? supervise(projects,today,question,preferences) : undefined
+    if(team?.error){ setSendError(team.error); return }
+    const schedule = !team && writeEnabled && !selectedStep && !draft && !nextStep
       ? scheduleSuggestion(projects, today, question, scheduleSource?.operation?.operation,
         queryRefs ?? [], preferences) : undefined
     if (schedule && serverWriteEnabled !== true) {
@@ -926,8 +932,8 @@ export function AiAssistantPage({
       setSendError('尚未确认写操作权限，请检查服务端状态。')
       return
     }
-    const scheduling = canSchedule && (selectedStep?.goal === 'tomorrow' || nextStep?.goal === 'tomorrow' || tomorrowRequest || followTasks)
-    const allowBatch = !schedule && !scheduling && canSuggest && !flow.reader && !draft && !selectedStep && !nextStep
+    const scheduling = !team && canSchedule && (selectedStep?.goal === 'tomorrow' || nextStep?.goal === 'tomorrow' || tomorrowRequest || followTasks)
+    const allowBatch = !team && !schedule && !scheduling && canSuggest && !flow.reader && !draft && !selectedStep && !nextStep
     const pendingBatch = allowBatch && lastReply?.role === 'assistant' && lastReply.status === 'complete' &&
       lastReply.operation?.state === 'pending' && lastReply.operation.proposalId ? parseTaskBatch(lastReply.operation.operation) : null
     const revision = pendingBatch ? reviseTaskBatch(projects, today, question, batchDrafts.current.get(lastReply.id) ?? pendingBatch.actions) : undefined
@@ -948,7 +954,7 @@ export function AiAssistantPage({
       return
     }
     let scheduleScope = schedule?.revised ? scheduleSource?.scheduleScope : schedule?.scheduleScope
-    let suggestedAction: AiActionProposal | TaskBatch | undefined = schedule?.action ?? transfer ?? item ?? batch
+    let suggestedAction: AiActionProposal | TaskBatch | undefined = team?.action ?? schedule?.action ?? transfer ?? item ?? batch
     const priorAnalysis = lastReply?.role === 'assistant' && !lastReply.operation && lastReply.status === 'complete' ? lastReply.content : ''
     const goal = !suggestedAction && !selectedStep && !followTasks && canSuggest && !flow.reader && !draft ? actionGoal(question, priorAnalysis) : undefined
     let step = selectedStep
@@ -1140,6 +1146,7 @@ export function AiAssistantPage({
     const assistantMessage: ChatMessage = {
       id: assistantId,
       role: 'assistant',
+      team:team?.trace,
       retryText: flow.retryText(turn),
       scheduleScope,
       retryStep: step,
@@ -1223,6 +1230,14 @@ export function AiAssistantPage({
       }
       const context = step?.goal === 'extend' || step?.goal === 'expand' ? stageContext(projects, step, preferences) : suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today, breaks: preferences?.breaks }).context
       let reviewed: { event: string; data: unknown } | undefined
+      if(team?.action){
+        const refined=await collaborate(team,controller.signal,(expert,content,signal)=>aiRequestJson<AgentReply>('/chat',token,{},{
+          method:'POST',signal,headers:{'X-PlanFlow-Mode':'agent-read','X-PlanFlow-Expert':expert},
+          body:JSON.stringify({providerConfigId:configId,model:model||undefined,messages:[{role:'user',content}],maxOutputTokens:300})
+        }),rows=>{if(flow.connected(turn)&&isAiCacheEpochCurrent(epoch)) patchAssistant(assistantId,{team:rows})})
+        if(!flow.connected(turn)||!isAiCacheEpochCurrent(epoch)) return
+        if(refined) suggestedAction=refined
+      }
       await streamAiChat(token, question, context, {
         planStep,
         suggestedAction,
@@ -1432,6 +1447,8 @@ export function AiAssistantPage({
             </div>
           : messages.map((message, index) => <div key={message.id} id={`assistant-${message.id}`} className={`ai-assistant-message ${message.role} ${message.status}`}>
               {message.role === 'assistant' && <div className="ai-assistant-message-head"><AiAssistantMark size={13}/> <b>{message.analysis ? 'PlanFlow Agent' : 'AI 助手'}</b>{message.model && <span>{message.model}</span>}</div>}
+              {message.team && <details className="agent-team"><summary>本地规划 · {message.team.length} 个环节 · {message.team[message.team.length-1]?.result}</summary>
+                {message.team.map(row=><div key={row.role}><b>{row.role}</b> {row.result}</div>)}</details>}
               {message.agent && <AgentProgress answered={index < messages.length - 1} data={message.agent} running={message.status === 'streaming'}/>}
               <div className="ai-assistant-bubble">
                 {message.role === 'user'

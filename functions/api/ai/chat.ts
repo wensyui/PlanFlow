@@ -91,6 +91,11 @@ export async function handleChat(
         : false
       return json({ reply: JSON.stringify({ type: 'finish', text: answer }), persisted, usage: { totalTokens: 0 }, costCny: 0, usageRecorded: true })
     }
+    const role=request.headers.get('X-PlanFlow-Expert')
+    if(!agentTurn && (role==='risk'||role==='planner'||role==='auditor')){
+      return json(await runAiChat(auth.userId,{...input,feature:'query',context:undefined,maxOutputTokens:300},
+        {...deps,agentRead:true,expert:role}))
+    }
     const question = typeof agentTurn?.question === 'string' ? agentTurn.question : ''
     const summaryTopic = /空档|空闲|空余|有空|时间窗|能塞|能放下/.test(question) ? 'availability'
       : /忙|成果|产出|工作量|效率/.test(question) ? 'workload' : undefined

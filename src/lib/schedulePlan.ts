@@ -1,6 +1,6 @@
 import { inboxId } from './inbox'
 import type { PlannedSlot, Project, Task } from '../types'
-import { isDateString, isDateTimeLocal } from '../date'
+import { dateToDayNumber, isDateString, isDateTimeLocal } from '../date'
 import { samePlannedSlot, taskSlots, withTaskSlots } from './plan'
 import type { AiScheduleWindow } from './ai/actions/protocol'
 import { AI_SCHEDULE_MAX_BLOCKS } from './ai/actions/protocol'
@@ -14,6 +14,7 @@ export interface ScheduleBlockInput {
 }
 
 export interface SchedulePlanInput {
+  week?: true
   append?: true
   date: string
   windows: AiScheduleWindow[]
@@ -144,10 +145,11 @@ export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePl
       return { ok: false, error: `任务「${task.title}」的开始或结束时间格式无效` }
     }
     if (block.start >= block.end) return { ok: false, error: `任务「${task.title}」的结束时间必须晚于开始时间` }
-    if (block.start.slice(0, 10) !== plan.date || block.end.slice(0, 10) !== plan.date) {
+    const delta = dateToDayNumber(block.start.slice(0,10))! - dateToDayNumber(plan.date)!
+    if (delta < 0 || delta > (plan.week ? 6 : 0) || block.end.slice(0,10) !== block.start.slice(0,10)) {
       return { ok: false, error: `任务「${task.title}」的时间必须位于计划日期 ${plan.date}` }
     }
-    if (!windows.some(window => block.start >= window!.start && block.end <= window!.end)) {
+    if (!windows.some(window => block.start.slice(11) >= window!.start.slice(11) && block.end.slice(11) <= window!.end.slice(11))) {
       return { ok: false, error: `任务「${task.title}」超出可用时间窗口` }
     }
     if (taskSlots(task).some(slot => overlaps(slot, block))) {
