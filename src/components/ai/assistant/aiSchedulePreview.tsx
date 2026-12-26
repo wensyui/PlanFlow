@@ -45,15 +45,15 @@ export function AiSchedulePreview({
   const taskCount = new Set(candidate.blocks.map(block => block.taskId)).size
   const minuteOf = (value: string) => Number(value.slice(11, 13)) * 60 + Number(value.slice(14, 16))
   const duration = (block: ScheduleActionCandidate['blocks'][number]) => (minuteOf(block.end) - minuteOf(block.start)) / 60
-  const allocation=new Map<string,{title:string;hours:number}>()
+  const allocation=new Map<string,{title:string;hours:number;color:string}>()
   for(const block of candidate.blocks){
-    const entry=allocation.get(block.projectId)??{title:block.projectTitle,hours:0}
+    const entry=allocation.get(block.projectId)??{title:block.projectTitle,hours:0,color:block.projectColor||'var(--accent)'}
     entry.hours+=duration(block)
     allocation.set(block.projectId,entry)
   }
   const totalHours = candidate.blocks.reduce((sum, block) => sum + duration(block), 0)
 
-  return <section className="panel ai-op-preview" data-ai-schedule-preview>
+  return <section className="panel ai-op-preview" data-ai-schedule-preview data-week={candidate.week||undefined}>
     <div className="ai-op-head">
       <div>
 
@@ -66,11 +66,14 @@ export function AiSchedulePreview({
     </div>
 
     <div className="agenda">
-      <strong>{taskCount} 项任务 · 预计 {formatHours(totalHours)} 小时</strong>
-      {candidate.week&&allocation.size>1&&<details className="week-share"><summary>查看 {allocation.size} 个项目的实际时间分配</summary>
-        {Array.from(allocation,([id,p])=><div key={id}><span title={p.title}>{p.title}</span>
-          <meter min={0} max={totalHours} value={p.hours} aria-label={p.title}/><b>{formatHours(p.hours)}h · {Math.round(p.hours/totalHours*100)}%</b></div>)}
-      </details>}
+      <strong>{candidate.week&&<span className="week-desktop">{allocation.size} 个项目 · </span>}{taskCount} 项任务 · 预计 {formatHours(totalHours)} 小时</strong>
+      {candidate.week&&<div className="week-allocation">
+        <div className="week-stack" aria-hidden="true">{Array.from(allocation,([id,p])=><i key={id} style={{backgroundColor:p.color,flex:p.hours}}/>)}</div>
+        <div className="week-legend">{Array.from(allocation,([id,p])=><div key={id}>
+          <i style={{backgroundColor:p.color}}/><span title={p.title}>{p.title}</span><b>{formatHours(p.hours)}h</b>
+          <span className="week-desktop">{Math.round(p.hours/totalHours*100)}%</span>
+        </div>)}</div>
+      </div>}
       {candidate.week&&<div className="agenda-days">{days.map((date,i)=><button type="button" key={date} aria-pressed={!all&&selected===i}
         aria-label={date+' 周'+weekday(date)} onClick={()=>{setSelected(i);setAll(false)}}>
         <small>{weekday(date)}</small><b>{date.slice(-2)}</b><small>{formatHours(groups[i].reduce((n,b)=>n+duration(b),0))}h</small></button>)}</div>}
@@ -79,7 +82,7 @@ export function AiSchedulePreview({
         {!groups[i].length&&<p>当天没有新增安排</p>}
         {groups[i].map(b=><div key={b.taskId+b.start} className={candidate.week?"agenda-slot":"agenda-slot single-day"}>
           <time>{candidate.week?<>{timeOf(b.start)}<small>{timeOf(b.end)}</small></>:timeOf(b.start)+'–'+timeOf(b.end)}</time>
-          <div><strong>{b.taskTitle}</strong><small title={b.projectTitle+' · '+b.stageTitle}>{b.projectTitle}</small></div>
+          <div><strong>{b.taskTitle}</strong><small title={b.projectTitle+' · '+b.stageTitle}>{b.projectTitle}{candidate.week&&b.stageTitle&&<span className="week-desktop"> · {b.stageTitle}</span>}</small></div>
           <span>{formatHours(duration(b))}h</span>
         </div>)}
       </section>)}

@@ -26,6 +26,7 @@ def fixture():
     project = valid_project("sched-p1", "智能排期项目", "待排期任务一")
     stage = project["stages"][0]
     base = stage["tasks"][0]
+    base["allowParallel"] = True  # Independent tasks for split/overlap checks.
     first = copy.deepcopy(base)
     first["id"] = "sched-p1-t1"
     first["title"] = "待排期任务一"

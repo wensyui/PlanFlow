@@ -6,6 +6,7 @@ export interface Subtask { id: string; title: string; done: boolean; description
 export interface PlannedSlot { start: string; end: string }
 export interface Task {
   capturedOn?: string; interruptedOn?: string; shiftedTasks?: number
+  allowParallel?: boolean
   timeLocked?: boolean
   reminderEnabled?: boolean
   id: string; title: string; description: string; status: Status; priority: Priority;

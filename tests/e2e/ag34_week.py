@@ -34,7 +34,19 @@ def week(browser, url, state):
         assert len(blocks)>20 and len(set(b["start"][:10] for b in blocks))==7
         for width in (320,375,768,1366):
             page.set_viewport_size({"width":width,"height":820})
-            page.locator(".agenda-days button").last.click()
+            card=page.locator("[data-ai-schedule-preview]").last
+            widths=[]
+            for button in page.locator(".agenda-days button").all():
+                button.click()
+                widths.append(card.bounding_box()["width"])
+            assert max(widths)-min(widths)<1,widths
+            assert page.locator(".week-stack").is_visible()==(width>=768)
+            assert page.locator(".week-stack i").count()==2
+            assert page.locator(".week-legend b").count()==2
+            assert page.locator(".week-legend .week-desktop").first.is_visible()==(width>=768)
+            if width==1366:
+                page.locator(".agenda").screenshot(path="node_modules/.tmp/ag34-desktop.png")
+            assert card.bounding_box()["width"]<=page.locator(".ai-assistant-message.assistant").last.bounding_box()["width"]+1
             if width==375:
                 page.locator(".agenda").screenshot(path="node_modules/.tmp/ag34-mobile.png")
             assert page.locator(".agenda section").count()==1
@@ -57,6 +69,12 @@ def main():
         for task in STATE["data"]["ai-user"][0]["stages"][0]["tasks"]:
             task["estimatedHours"]=20
             task["startDate"]=""
+        STATE["data"]["ai-user"][0]["stages"][0]["tasks"][0]["title"]="短"
+        STATE["data"]["ai-user"][0]["stages"][0]["tasks"][1]["title"]="较长的任务名称"*10
+        other=valid_project("sched-p2","第二个项目","独立任务")
+        other["color"]="#008877"
+        other["stages"][0]["tasks"][0].update(estimatedHours=12,startDate="")
+        STATE["data"]["ai-user"].append(other)
         state = {
             "chat_requests": [],
             "messages": [],

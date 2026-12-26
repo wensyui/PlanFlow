@@ -1,3 +1,4 @@
+import {taskOrder} from '../../taskOrder'
 import { parseAiActionProposal } from '../actions/protocol'
 import { dailyBreaks, type PlanningPreferences } from './preferences'
 import type { AiChatContextPayload } from '../chatContextProtocol'
@@ -149,23 +150,21 @@ export function nextAction(projects: Project[], today: string, step: NextStep, p
         if (!occupied.some(slot => slot.start < to && slot.end > from)) free.push(t)
       }
     }
-    let cursor = 0
-    for (const ref of available) {
-      const { task } = ref
-      let remaining = Math.ceil(((task.estimatedHours || 0) - (task.actualHours || 0)) * 4)
-      if (remaining <= 0) continue
-      while (remaining > 0 && cursor < free.length) {
-        const t = free[cursor]
-        const from = stamp(t), to = stamp(t + 15)
-        const last = blocks[blocks.length - 1]
-        if (last?.taskId === task.id && last.end === from) last.end = to
-        else {
-          if (blocks.length >= 20) break
-          blocks.push({ projectId: ref.project.id, stageId: ref.stage.id, taskId: task.id, start: from, end: to })
-        }
-        cursor++
-        remaining--
+    const orderGate=taskOrder(projects,tomorrow)
+    const queue=available.map(ref=>({ref,left:Math.ceil(((ref.task.estimatedHours||0)-(ref.task.actualHours||0))*4)}))
+    for(const t of free){
+      const from=stamp(t),to=stamp(t+15)
+      const item=queue.find(({ref,left})=>left>0&&!orderGate.blocker(ref.project.id,ref.task.id,from))
+      if(!item) continue
+      const {ref}=item
+      const last=blocks[blocks.length-1]
+      if(last?.taskId===ref.task.id&&last.end===from) last.end=to
+      else {
+        if(blocks.length>=20) break
+        blocks.push({projectId:ref.project.id,stageId:ref.stage.id,taskId:ref.task.id,start:from,end:to})
       }
+      orderGate.add(ref.task.id,{start:from,end:to})
+      item.left--
     }
     if (!blocks.length) return ask('没有能安排的 15 分钟空档或任务缺少剩余估时。可输入其他时段。')
     const changes = { date: tomorrow, windows, blocks }

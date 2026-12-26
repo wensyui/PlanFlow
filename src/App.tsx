@@ -2929,6 +2929,8 @@ function App() {
       const linkedTask = projects.flatMap(allTasks).find(item => item.id !== old?.id && item.checkinId === checkinSelection)
       if (!linkedCheckin) delete t.checkinId
       else if (linkedTask) { notify(`该打卡已关联任务「${linkedTask.title}」，不能重复关联`); return }
+    if(fd.has('allowParallel')) t.allowParallel=true
+    else delete t.allowParallel
       else t.checkinId = checkinSelection
     } else delete t.checkinId
     const timeError = taskTimeError(t, taskProject && taskStage ? { projectStart: taskProject.startDate, projectEnd: taskProject.endDate, stageStart: taskStage.startDate, stageEnd: taskStage.endDate } : undefined)

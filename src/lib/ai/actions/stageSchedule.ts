@@ -1,3 +1,4 @@
+import { taskOrder } from '../../taskOrder'
 import { dailyBreaks, type DailyBreak } from '../agent/preferences'
 import type { PlannedSlot, Project } from '../../../types'
 import { dateFromDayNumber, dateToDayNumber } from '../../../date'
@@ -36,9 +37,9 @@ function allocate(projects: readonly Project[], plan: StagePlan, today: string, 
   const stage = project?.stages.find(s => s.id === plan.stageId)
   if (!project || !stage) return { ...result, error: '无法定位排程阶段。' }
   const busy = live.flatMap(p => p.stages.flatMap(s => s.tasks.flatMap(taskSlots)))
-  const order = { high: 0, medium: 1, low: 2 }
+  const gate=taskOrder([{...project,stages:project.stages.slice(0,project.stages.indexOf(stage)+1)}],today)
   const queue = plan.tasks.map((task,i) => ({ task, i, left: Math.ceil(task.estimatedHours * 4) }))
-    .sort((a,b) => a.task.dueDate.localeCompare(b.task.dueDate) || order[a.task.priority] - order[b.task.priority])
+
   for (let offset = 1; offset <= 14; offset++) {
     const day = dateToDayNumber(today)! + offset
     const date = dateFromDayNumber(day)
@@ -50,8 +51,9 @@ function allocate(projects: readonly Project[], plan: StagePlan, today: string, 
     const occupied = busy.filter(s => s.start < stamp(end) && s.end > stamp(start))
     occupied.push(...dailyBreaks(date, options.breaks))
     for (let m = start; m < end; m += 15) {
-      const next = queue.find(q => q.left > 0 && (flexible || q.task.dueDate >= date))
-      if (!next) break
+      const next = queue.find(q => q.left > 0)
+      if (!next || (!flexible && next.task.dueDate < date)) break
+      if (gate.pending(project.id,stamp(m))) continue
       const from = stamp(m), to = stamp(m+15)
       if (occupied.some(s => s.start < to && s.end > from)) continue
       const list = slots[next.i]
@@ -102,7 +104,7 @@ export function reviewStage(projects: readonly Project[], plan: StagePlan, rows:
   const draft = { ...plan, tasks }
   const original = stageSchedule(projects, draft, today, options)
   if (!original.missing.some(Boolean)) return result
-  // Keep original deadline order but allow overflow into the next available day.
+  // Keep the project sequence but allow overflow into the next available day.
   const trial = allocate(projects, draft, today, options, true)
   result.shortage = trial.missing.reduce((sum,h) => sum + h, 0)
   if (trial.error) return result

@@ -78,8 +78,25 @@ try {
     assert.equal(insights(projects,'2026-12-26'),undefined)
     const {upsertPlanMeta,defaultPlanMeta}=require(path.join(outDir,'src/lib/meta.js'))
     const {buildSchedulePlan}=require(path.join(outDir,'src/lib/schedulePlan.js'))
+    const chain=[{id:'app',status:'active',stages:[
+      {id:'stage1',tasks:[{id:'dev',title:'3.4',status:'doing',priority:'low',estimatedHours:4}]},
+      {id:'stage2',tasks:[{id:'test',title:'3.5',status:'todo',priority:'high',estimatedHours:2,dueDate:'2026-12-27'}]}
+    ]}]
+    const weekly=()=>supervise(chain,'2026-12-26','安排下周计划 09:00-17:00').action.changes
+    const seq=weekly()
+    assert.equal(seq.blocks[0].taskId,'dev')
+    assert.equal(seq.blocks.find(b=>b.taskId==='test').start,'2026-12-29T10:00')
+    const reversed={...seq,blocks:seq.blocks.filter(b=>b.taskId==='test')}
+    assert.match(buildSchedulePlan(chain,reversed).error,/3.4/)
+    chain[0].stages[1].tasks[0].allowParallel=true
+    assert.equal(weekly().blocks[0].taskId,'test')
+    chain[0].stages[1].tasks[0].allowParallel=false
+    chain[0].stages[0].tasks[0].estimatedHours=40
+    assert.ok(weekly().blocks.every(b=>b.taskId==='dev'))
+    chain[0].stages[0].tasks[0].status='done'
+    assert.equal(weekly().blocks[0].taskId,'test')
     const data=upsertPlanMeta(['a','b','c'].map(id=>({id,title:id,status:'active',stages:[{id:'s'+id,tasks:[1,2,3].map(i=>({
-      id:id+i,title:id+i,status:'todo',priority:'high',dueDate:'2026-12-26',estimatedHours:40
+      id:id+i,title:id+i,allowParallel:true,status:'todo',priority:'high',dueDate:'2026-12-26',estimatedHours:40
     }))}]})),{...defaultPlanMeta(),checkinTasks:[{id:'read',title:'阅读',weekdaysOnly:true}]})
     const options={date:'2026-12-28',window:'09:00-18:00',reserve:15,cap:180,weights:{a:2,b:1},habits:{read:{minutes:30,start:'09:00'}}}
     const plan=supervise(data,'2026-12-26','帮我安排一周任务',undefined,options)

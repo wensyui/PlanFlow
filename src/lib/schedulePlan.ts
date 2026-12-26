@@ -1,3 +1,4 @@
+import { taskOrder } from './taskOrder'
 import { isCheckinActive } from './checkin'
 import { getPlanMeta } from './meta'
 import { captureTask, inboxStage, inboxId } from './inbox'
@@ -24,6 +25,7 @@ export interface SchedulePlanInput {
 }
 
 export interface ScheduleBlockView extends ScheduleBlockInput {
+  projectColor?: string
   projectTitle: string
   stageTitle: string
   taskTitle: string
@@ -190,6 +192,7 @@ export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePl
     next = replaceTaskPlan(next, ref, block.start, block.end)
     views.push({
       ...block,
+      projectColor: ref.project.color,
       projectTitle: ref.project.title,
       stageTitle: ref.stage.title,
       taskTitle: task.title,
@@ -197,5 +200,11 @@ export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePl
     })
   }
 
+  // Check the complete candidate, including later slices of a predecessor moved by an edit.
+  const order=taskOrder(next,plan.date)
+  for(const block of [...views].sort((a,b)=>a.start.localeCompare(b.start))){
+    const prior=order.blocker(block.projectId,block.taskId,block.start)
+    if(prior) return {ok:false,error:'「'+block.taskTitle+'」须在「'+prior.title+'」完成后安排。如可提前，请在任务中开启允许并行。'}
+  }
   return { ok: true, projects: next, blocks: views }
 }

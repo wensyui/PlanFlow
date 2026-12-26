@@ -47,6 +47,7 @@ export function TaskModal({task,tagOptions,dateBounds,manualActualHours: manualH
     <label>任务描述<textarea name="description" rows={2} defaultValue={task?.description} placeholder="这项任务需要完成什么？"/></label>
     <div className="form-two"><label>优先级<Select name="priority" defaultValue={task?.priority||'medium'}><option value="high">高</option><option value="medium">中</option><option value="low">低</option></Select></label><label>任务状态<Select name="status" defaultValue={task?.status||'todo'}><option value="todo">待开始</option><option value="doing">进行中</option><option value="paused">已暂停</option><option value="done">已完成</option></Select></label></div>
     <div className="form-two"><label>开始日期<input name="startDate" type="date" defaultValue={task?.startDate}/></label><label>截止日期<input name="dueDate" type="date" defaultValue={task?.dueDate}/></label></div>
+    <label className="reminder-check"><input name="allowParallel" type="checkbox" defaultChecked={task?.allowParallel===true}/>允许并行（可早于前序任务安排）</label>
     <label className="reminder-check"><input name="reminderEnabled" type="checkbox" defaultChecked={task?.reminderEnabled!==false}/>任务提醒（按全局设置）</label>
     <div className="form-two"><label>预计耗时（小时）<input name="hours" type="number" min="0" step="0.5" defaultValue={task?.estimatedHours||2}/></label><label>手工实际耗时（小时）<input name="manualActualHours" type="number" min="0" step="0.25" defaultValue={manualHours}/></label></div>
     <p className="form-hint">手工实际耗时是未计时的补录时间，计时记录会额外累计。任务排期统一在「每日计划」中编辑。</p>

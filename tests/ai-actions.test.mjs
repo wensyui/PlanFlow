@@ -107,6 +107,7 @@ try {
       ...base,
       id,
       title: `任务-${id}`,
+      allowParallel: true, // These fixtures exercise independent reservations.
       status,
       plannedStart,
       plannedEnd,
@@ -207,7 +208,7 @@ try {
     const projects = [project()]
     const stage = projects[0].stages[0]
     stage.endDate = '2026-12-14'
-    Object.assign(stage.tasks[0], { plannedStart:'2026-12-10T09:00', plannedEnd:'2026-12-10T10:00' })
+    Object.assign(stage.tasks[0], { allowParallel:true, plannedStart:'2026-12-10T09:00', plannedEnd:'2026-12-10T10:00' })
     const row = { title:'验收', reason:'检查', estimatedHours:1.5, dueDate:'2026-12-08', priority:'high' }
     const plan = { type:'stage.plan', projectId:'p1', stageId:'s1', tasks:[
       row, {...row,title:'验 收'}, {...row,title:'新增手机电脑'}, {...row,title:'发布',estimatedHours:0.5,dueDate:'2027-01-10'}] }
@@ -231,7 +232,7 @@ try {
   test('stage scheduling splits around busy slots, skips weekends and rejects insufficient time atomically', () => {
     const projects = [project()]
     const existing = projects[0].stages[0].tasks[0]
-    Object.assign(existing,{plannedStart:'2026-12-10T09:15',plannedEnd:'2026-12-10T09:45'})
+    Object.assign(existing,{allowParallel:true,plannedStart:'2026-12-10T09:15',plannedEnd:'2026-12-10T09:45'})
     const row = { title:'检查', reason:'检查结果', priority:'high', estimatedHours:1.75, dueDate:'2026-12-14' }
     const candidate = buildStagePlan({type:'stage.plan',projectId:'p1',stageId:'s1',tasks:[row]},projects,'combined',NOW)
     const settings = {schedule:true,weekdays:true,reminders:false,start:'09:00',end:'09:30'}

@@ -41,7 +41,7 @@ interface Ctx {
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const PROJECT_KEYS = new Set(['id', 'title', 'description', 'category', 'color', 'priority', 'status', 'startDate', 'endDate', 'stages', 'isDemo', 'pinned', 'notes', 'isTemplate', 'isSystem', 'planflowMeta'])
 const STAGE_KEYS = new Set(['id', 'title', 'description', 'startDate', 'endDate', 'tasks'])
-const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'manualActualHours', 'focusSeconds', 'tags', 'completedAt', 'importance', 'urgency', 'plannedStart', 'plannedEnd', 'plannedSlots', 'checkinId', 'reminderEnabled'])
+const TASK_KEYS = new Set(['id', 'title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'estimatedHours', 'completionCriteria', 'steps', 'cautions', 'subtasks', 'notes', 'resources', 'actualHours', 'manualActualHours', 'focusSeconds', 'tags', 'completedAt', 'importance', 'urgency', 'plannedStart', 'plannedEnd', 'plannedSlots', 'checkinId', 'allowParallel', 'reminderEnabled'])
 const SUBTASK_KEYS = new Set(['id', 'title', 'done', 'description', 'children'])
 const NOTE_KEYS = new Set(['id', 'date', 'content', 'updatedAt'])
 const RESOURCE_KEYS = new Set(['id', 'title', 'url'])
@@ -661,6 +661,7 @@ function normalizeTask(raw: Obj, index: number, stageIndex: number, ctx: Ctx, la
           ...(raw.plannedStart !== undefined ? { plannedStart: asDateTime(raw.plannedStart, ctx, label, 'plannedStart') } : {}),
           ...(raw.plannedEnd !== undefined ? { plannedEnd: asDateTime(raw.plannedEnd, ctx, label, 'plannedEnd') } : {}),
         }),
+    ...(raw.allowParallel === true ? {allowParallel:true} : {}),
     ...(typeof raw.reminderEnabled === 'boolean' ? { reminderEnabled: raw.reminderEnabled } : {}),
     ...(checkinId ? { checkinId } : {}),
   } as Task
