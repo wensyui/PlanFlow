@@ -72,6 +72,7 @@ import { AiMarkdown } from './aiMarkdown'
 import { labErrorMessage } from '../../../lib/ai/labSession'
 
 interface AiAssistantPageProps {
+  onWorkCommand:(text:string)=>boolean
   projects: Project[]
   today: string
   userId: string | null
@@ -422,6 +423,7 @@ function AssistantOperation({
 }
 
 export function AiAssistantPage({
+  onWorkCommand,
   projects,
   today,
   userId,
@@ -869,6 +871,7 @@ export function AiAssistantPage({
     if ((!question && !selectedStep) || flow.busy || sending || conversationLoading || clearLoading) return
     if (!cloudSession || !userId) { onLogin(); return }
     if (!selectedStep && !selectedProposal) {
+      if (writeEnabled && text === input && onWorkCommand(question)) { setInput(''); setSendError(''); return }
       const current = loadPreferences(userId)
       const command = memoryCommand(question, current)
       if (command?.kind === 'help') { setSendError(command.message); return }

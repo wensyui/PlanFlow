@@ -184,6 +184,7 @@ function normalizeTimeEntry(raw: unknown, index: number, ctx: Ctx): TimeEntry | 
     ...(typeof raw.taskTitle === 'string' ? { taskTitle: raw.taskTitle } : {}),
     ...(typeof raw.projectTitle === 'string' ? { projectTitle: raw.projectTitle } : {}),
     ...(typeof raw.stageTitle === 'string' ? { stageTitle: raw.stageTitle } : {}),
+    ...(raw.source === 'manual' ? { source: 'manual' as const, durationOnly: raw.durationOnly === true, note: typeof raw.note === 'string' ? raw.note : '' } : {}),
     ...(raw.source === 'timer-conflict' ? { source: 'timer-conflict' as const } : {}),
     ...(typeof raw.actualHoursApplied === 'boolean' ? { actualHoursApplied: raw.actualHoursApplied } : {}),
   }

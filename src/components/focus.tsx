@@ -1,3 +1,4 @@
+import {WorkLog,type WorkProps} from './workLog'
 import { useState } from 'react'
 import { BellRing, Check, Clock, Pause, Play, RotateCcw, Settings2, SkipForward, Square, Timer, Trash2, Zap } from 'lucide-react'
 import type { ActivePomodoro, ActiveTimer, FocusSession, PomodoroMode, PomodoroSettings, Project, Stage, Task, TimeEntry } from '../types'
@@ -14,12 +15,13 @@ const modeLabel: Record<PomodoroMode, string> = { focus: '专注', short: '短�
 
 type PermissionState = NotificationPermission | 'unsupported'
 
-export function FocusCenter({activeTimer,timerTask,timerSeconds,activePomodoro,pomodoroRemaining,settings,timeEntries,focusSessions,tasks,taskLabel,notificationPermission,onStartTimer,onPauseTimer,onResumeTimer,onFinishTimer,onStartPomodoro,onPausePomodoro,onResumePomodoro,onFinishEarly,onSkipPomodoro,onResetPomodoro,onRequestNotifications,onSaveSettings,onOpenTask,onDeleteTimeEntry,onDeleteFocusSession,onClose}:{activeTimer:ActiveTimer|null;timerTask:FocusTaskRef|null;timerSeconds:number;activePomodoro:ActivePomodoro|null;pomodoroRemaining:number;settings:PomodoroSettings;timeEntries:TimeEntry[];focusSessions:FocusSession[];taskLabel:(taskId:string)=>string;notificationPermission:PermissionState;onStartTimer:(taskId:string)=>void;onPauseTimer:()=>void;onResumeTimer:()=>void;onFinishTimer:()=>void;onStartPomodoro:(taskId:string)=>void;onPausePomodoro:()=>void;onResumePomodoro:()=>void;onFinishEarly:()=>void;onSkipPomodoro:()=>void;onResetPomodoro:()=>void;onRequestNotifications:()=>void;onSaveSettings:(settings:PomodoroSettings)=>void;onOpenTask:(taskId:string)=>void;onDeleteTimeEntry:(entry:TimeEntry)=>void;onDeleteFocusSession:(session:FocusSession)=>void;onClose:()=>void;tasks:{id:string;title:string}[]}) {
+export function FocusCenter({work,activeTimer,timerTask,timerSeconds,activePomodoro,pomodoroRemaining,settings,timeEntries,focusSessions,tasks,taskLabel,notificationPermission,onStartTimer,onPauseTimer,onResumeTimer,onFinishTimer,onStartPomodoro,onPausePomodoro,onResumePomodoro,onFinishEarly,onSkipPomodoro,onResetPomodoro,onRequestNotifications,onSaveSettings,onOpenTask,onDeleteTimeEntry,onDeleteFocusSession,onClose}:{work:WorkProps;activeTimer:ActiveTimer|null;timerTask:FocusTaskRef|null;timerSeconds:number;activePomodoro:ActivePomodoro|null;pomodoroRemaining:number;settings:PomodoroSettings;timeEntries:TimeEntry[];focusSessions:FocusSession[];taskLabel:(taskId:string)=>string;notificationPermission:PermissionState;onStartTimer:(taskId:string)=>void;onPauseTimer:()=>void;onResumeTimer:()=>void;onFinishTimer:()=>void;onStartPomodoro:(taskId:string)=>void;onPausePomodoro:()=>void;onResumePomodoro:()=>void;onFinishEarly:()=>void;onSkipPomodoro:()=>void;onResetPomodoro:()=>void;onRequestNotifications:()=>void;onSaveSettings:(settings:PomodoroSettings)=>void;onOpenTask:(taskId:string)=>void;onDeleteTimeEntry:(entry:TimeEntry)=>void;onDeleteFocusSession:(session:FocusSession)=>void;onClose:()=>void;tasks:{id:string;title:string}[]}) {
   const [selectedTask,setSelectedTask] = useState('')
   const [draft,setDraft] = useState(settings)
   const [settingsOpen,setSettingsOpen] = useState(false)
-  const [tab,setTab] = useState<'timer'|'pomodoro'|'history'>('timer')
-  const recentTimer = timeEntries.slice(0,8)
+  const [tab,setTab] = useState<'timer'|'pomodoro'|'history'|'manual'>(work.initial?'manual':'timer')
+  const [edit,setEdit]=useState<TimeEntry>()
+  const recentTimer = timeEntries
   const recentFocus = focusSessions.slice(0,8)
   const todayText = localDateString()
   const weekText = weekStartOf(todayText)
@@ -39,7 +41,8 @@ export function FocusCenter({activeTimer,timerTask,timerSeconds,activePomodoro,p
 
   return <Modal title="计时与专注" onClose={onClose}>
     <div className="focus-center">
-      <div className="segmented focus-tabs"><button className={tab==='timer'?'active':''} onClick={()=>setTab('timer')}>任务计时</button><button className={tab==='pomodoro'?'active':''} onClick={()=>setTab('pomodoro')}>番茄钟</button><button className={tab==='history'?'active':''} onClick={()=>setTab('history')}>历史</button></div>
+      <div className="segmented focus-tabs"><button className={tab==='timer'?'active':''} onClick={()=>setTab('timer')}>任务计时</button><button className={tab==='pomodoro'?'active':''} onClick={()=>setTab('pomodoro')}>番茄钟</button><button className={tab==='history'?'active':''} onClick={()=>setTab('history')}>历史</button><button className={tab==='manual'?'active':''} onClick={()=>{setEdit(undefined);setTab('manual')}}>补录</button></div>
+      {tab==='manual'&&<WorkLog key={edit?.id||'new'} work={work} edit={edit} close={()=>{setEdit(undefined);setTab('history')}}/>}
       {tab==='timer'&&<div className="focus-section">
         {activeTimer&&<div className="active-timer-card">
           <div className="active-timer-head"><span className="muted-label">正在计时</span><b>{timerTask?.task.title || '任务已删除'}</b><small>{timerTask ? `${timerTask.project.title} · ${timerTask.stage.title}` : '可结束并保存本次记录'}</small></div>
@@ -83,7 +86,7 @@ export function FocusCenter({activeTimer,timerTask,timerSeconds,activePomodoro,p
         {settingsOpen&&<div className="pomodoro-settings" id="pomodoro-settings"><div className="form-two"><label>专注（分钟）<input type="number" min="1" max="180" value={draft.focusMinutes} onChange={e=>setDraft({...draft,focusMinutes:Number(e.target.value)})}/></label><label>短休息（分钟）<input type="number" min="1" max="180" value={draft.shortBreakMinutes} onChange={e=>setDraft({...draft,shortBreakMinutes:Number(e.target.value)})}/></label><label>长休息（分钟）<input type="number" min="1" max="180" value={draft.longBreakMinutes} onChange={e=>setDraft({...draft,longBreakMinutes:Number(e.target.value)})}/></label><label>长休息间隔（轮）<input type="number" min="2" max="12" value={draft.longBreakEvery} onChange={e=>setDraft({...draft,longBreakEvery:Number(e.target.value)})}/></label></div><p className="form-hint">修改只影响下一阶段；正在进行的阶段保持原时长。</p><button type="button" className="secondary-btn small pomodoro-save" onClick={()=>{onSaveSettings(draft);setSettingsOpen(false)}}>保存设置</button></div>}
       </div>}
       {tab==='history'&&<div className="focus-section">
-        <div className="focus-history"><h4>计时历史</h4>{recentTimer.length===0?<p className="muted-paragraph">还没有计时记录。</p>:recentTimer.map(entry=><div className="focus-history-row" key={entry.id}><span><b>{entry.taskTitle || taskLabel(entry.taskId)}</b><small>{fmt(entry.startedAt.slice(0,10))} · {formatDuration(entry.seconds)}</small></span><button className="icon-btn tiny" onClick={()=>onOpenTask(entry.taskId)} aria-label="打开任务">↗</button><button className="icon-btn tiny danger-icon" onClick={()=>onDeleteTimeEntry(entry)} aria-label="删除计时记录"><Trash2 size={12}/></button></div>)}</div>
+        <div className="focus-history"><h4>计时历史</h4>{recentTimer.length===0?<p className="muted-paragraph">还没有计时记录。</p>:recentTimer.map(entry=><div className="focus-history-row" key={entry.id}><span><b>{entry.taskTitle || taskLabel(entry.taskId)}</b><small>{fmt(focusDay(entry.startedAt))} · {formatDuration(entry.seconds)} · {entry.source==='manual'?'补录':'计时'} {entry.note}</small></span>{entry.source==='manual'&&<button onClick={()=>{setEdit(entry);setTab('manual')}}>编辑</button>}<button className="icon-btn tiny" onClick={()=>onOpenTask(entry.taskId)} aria-label="打开任务">↗</button><button className="icon-btn tiny danger-icon" onClick={()=>onDeleteTimeEntry(entry)} aria-label="删除计时记录"><Trash2 size={12}/></button></div>)}</div>
         <div className="focus-history"><h4>专注历史</h4>{recentFocus.length===0?<p className="muted-paragraph">还没有专注记录。</p>:recentFocus.map(session=><div className="focus-history-row" key={session.id}><span><b>{modeLabel[session.mode]} · {session.minutes} 分钟</b><small>{fmt(session.endedAt.slice(0,10))}{session.completed?' · 完成':' · 提前结束'}{session.taskId?` · ${session.taskTitle || taskLabel(session.taskId)}`:''}</small></span><button className="icon-btn tiny danger-icon" onClick={()=>onDeleteFocusSession(session)} aria-label="删除专注记录"><Trash2 size={12}/></button></div>)}</div>
       </div>}
     </div>

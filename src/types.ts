@@ -47,7 +47,7 @@ export interface TimeEntry {
   id: string; taskId: string; projectId: string; stageId: string;
   startedAt: string; endedAt: string; seconds: number; copiedFrom?: string;
   taskTitle?: string; projectTitle?: string; stageTitle?: string;
-  source?: 'timer-conflict'; actualHoursApplied?: boolean
+  source?: 'timer-conflict' | 'manual'; note?: string; durationOnly?: boolean; actualHoursApplied?: boolean
 }
 
 export type PomodoroMode = 'focus' | 'short' | 'long'

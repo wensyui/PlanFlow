@@ -1,3 +1,5 @@
+import {command} from './components/workLog'
+import {hasConflict,interval,rankTasks,type Draft} from './lib/workLog'
 import { transferInboxTask } from './lib/inboxTransfer'
 import { FloatingCapture } from './components/floatingCapture'
 import { agendaKey, applyShifts, type Shift } from './lib/interrupt'
@@ -279,6 +281,7 @@ function App() {
   const [taskFilter, setTaskFilter] = useState<{ status: 'all' | Status; priority: 'all' | Priority; tag: string }>({ status: 'all', priority: 'all', tag: '' })
   const [showStageModal, setShowStageModal] = useState<{ projectId: string; stage?: Stage } | null>(null)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [workText,setWorkText]=useState('')
   const [focusPanelOpen, setFocusPanelOpen] = useState(false)
   const [nowTick, setNowTick] = useState(() => Date.now())
   const [reviewForm, setReviewForm] = useState({ done: '', unfinished: '', reasons: '', next: '', projectId: '' })
@@ -3439,7 +3442,12 @@ function App() {
       })))
       broadcastTimer('timer', { activeTimer: getPlanMeta(projectsRef.current).activeTimer })
       setFocusPanelOpen(true)
-      notify(`开始计时：${ref.task.title}`)
+      notify(`开始计时：${ref.task.title}`,()=>{
+        const timer=getPlanMeta(projectsRef.current).activeTimer
+        if(timer?.taskId!==ref.task.id||timer.startedAt!==now) return
+        updateProjects(prev=>updatePlanMeta(prev,m=>({...m,activeTimer:null})))
+        broadcastTimer('timer',{activeTimer:null})
+      })
     }
     const locks = (navigator as Navigator & { locks?: { request: (name: string, callback: () => void) => Promise<void> } }).locks
     if (locks) void locks.request('planflow-active-timer', run).catch(() => run())
@@ -3467,6 +3475,66 @@ function App() {
     }) : meta))
     broadcastTimer('timer', { activeTimer: getPlanMeta(projectsRef.current).activeTimer })
     notify('计时已继续')
+  }
+
+
+  function workOptions(){
+    return liveProjects.flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({
+      id:t.id,title:t.title,project:p.title,stage:s.title,done:t.status==='done'
+    }))))
+  }
+
+  function handleWorkCommand(text:string){
+    const parsed=command(text)
+    if(!parsed) return false
+    const hits=rankTasks(workOptions().filter(t=>!parsed.timer||!t.done),parsed.query,planMeta.timeEntries.map(e=>e.taskId))
+    if(hits.length===1 && hits[0].score>=3){
+      const id=hits[0].t.id
+      if(parsed.timer){
+        const ref=findTaskRef(projectsRef.current,id)
+        if(ref) startTimer(ref)
+      } else saveWork(id,parsed.draft)
+    } else {
+      setWorkText(text)
+      setFocusPanelOpen(true)
+    }
+    return true
+  }
+
+  function replaceWork(id:string,entry?:TimeEntry){
+    updateProjects(prev=>{
+      const before=getPlanMeta(prev).timeEntries
+      const old=before.find(e=>e.id===id)
+      const taskId=entry?.taskId||old?.taskId
+      if(!taskId) return prev
+      const rest=before.filter(e=>e.id!==id)
+      const timeEntries=entry?[entry,...rest]:rest
+      const next=updatePlanMeta(prev,m=>entry?{...m,timeEntries}:addTombstones({...m,timeEntries},[{id,kind:'timeEntry'}],new Date().toISOString()))
+      return next.map(p=>({...p,stages:p.stages.map(s=>({...s,tasks:s.tasks.map(t=>{
+        if(t.id!==taskId) return t
+        const manual=manualActualHours(t,before)
+        return {...t,manualActualHours:manual,actualHours:totalActualHours(manual,timedHours(timeEntries,t.id),t.focusSeconds??0)}
+      })}))}))
+    })
+  }
+
+  function saveWork(taskId:string,d:Draft,edit?:string){
+    const ref=findTaskRef(projectsRef.current,taskId)
+    const span=interval(d)
+    if(!ref||!span){notify('请检查任务、日期和用时，结束时间不能晚于现在');return false}
+    const {timeEntries,activeTimer}=getPlanMeta(projectsRef.current)
+    const old=timeEntries.find(e=>e.id===edit)
+    if(edit&&(!old||old.source!=='manual'||old.taskId!==taskId)){notify('记录已变化，请重新打开');return false}
+    const conflict=hasConflict(timeEntries,activeTimer,span,!d.start,taskId,edit)
+    if(conflict&&!window.confirm('与已有记录时段重叠或可能重复，仍要保存吗？')) return false
+    const id=edit||uid()
+    const entry:TimeEntry={id,taskId,stageId:ref.stage.id,projectId:ref.project.id,...span,source:'manual',durationOnly:!d.start,note:d.note.trim()}
+    replaceWork(id,entry)
+    notify(`已记录 ${ref.task.title} · ${formatDuration(span.seconds)}`,()=>{
+      const current=getPlanMeta(projectsRef.current).timeEntries.find(e=>e.id===id)
+      if(current?.seconds===entry.seconds&&current.startedAt===entry.startedAt&&current.note===entry.note) replaceWork(id,old)
+    })
+    return true
   }
 
   function finishTimer() {
@@ -4399,7 +4467,7 @@ function App() {
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
         {page === 'ai' && <AiManagementPage key={`ai-management-${cloudUserId || 'guest'}`} userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>}
         {page === 'assistant' && (AI_ASSISTANT_UI_ENABLED
-          ? <AiAssistantPage key={`ai-assistant-${cloudUserId || 'guest'}`} projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_UI_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onBack={goBack} onApplyWrite={applyAiOperation} onApplyAction={applyAiAction} activeProjectId={activeProjectId}/>
+          ? <AiAssistantPage onWorkCommand={handleWorkCommand} key={`ai-assistant-${cloudUserId || 'guest'}`} projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_UI_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onBack={goBack} onApplyWrite={applyAiOperation} onApplyAction={applyAiAction} activeProjectId={activeProjectId}/>
           : <section className="panel"><h3>AI 助手未启用</h3><p className="muted-paragraph">当前构建未开启 AI 助手入口。</p></section>)}
         {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} webPush={<><WebPushSettings projects={projects} today={today} minute={localMinute} userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/><ReminderPreferences value={planMeta.reminderSettings} save={reminderSettings=>updateProjects(prev=>updatePlanMeta(prev,meta=>({...meta,reminderSettings})))}/></>} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
         {page === 'data-management' && <DataManagementPage projects={projects} planMeta={planMeta} protectedKeys={protectedStorageKeys} userEmail={userEmail} cloudSession={cloudSession} offline={offline} syncLabel={syncLabelText} pending={cloudSession ? draftUnsynced : false} onBack={()=>setPage('settings')} onRestoreProject={project=>archiveProject(project,false)} onPermanentDeleteProject={permanentlyDeleteArchivedProject} onCleanup={cleanupHistory} onExportJson={(value,filename)=>downloadJson(value,filename)} onExportStorageKey={exportStorageKey} onDeleteStorageKey={deleteStorageKey} onRestoreStorageKey={restoreStorageKey}/>}
@@ -4426,7 +4494,7 @@ function App() {
     {showProjectModal && <ProjectModal templateOptions={templateProjectOptions} categories={projectCategories} onClose={()=>setShowProjectModal(false)} onSubmit={createProject}/>}
     {editingProject && <ProjectModal project={editingProject} categories={projectCategories} onClose={()=>setEditingProject(null)} onSubmit={saveProject}/>}
     {showTaskModal && (()=>{const p=templateDraft?.draft.id===showTaskModal.projectId?templateDraft.draft:projects.find(item=>item.id===showTaskModal.projectId);const stage=p?.stages.find(item=>item.id===showTaskModal.stageId);return <TaskModal task={showTaskModal.task} tagOptions={tagOptions} manualActualHours={showTaskModal.task ? manualActualHours(showTaskModal.task, planMeta.timeEntries) : 0} dateBounds={p&&stage?{projectStart:p.startDate,projectEnd:p.endDate,stageStart:stage.startDate,stageEnd:stage.endDate}:undefined} checkinTasks={planMeta.checkinTasks} checkinLinks={checkinTaskLinks} allowCheckin={Boolean(p&&!p.isTemplate&&!p.isSystem)} onClose={()=>setShowTaskModal(null)} onSubmit={saveTask}/>})()}
-    {focusPanelOpen && <FocusCenter activeTimer={activeTimer} timerTask={activeTimerRef} timerSeconds={timerSeconds} activePomodoro={activePomodoro} pomodoroRemaining={pomodoroRemaining} settings={planMeta.pomodoroSettings} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} tasks={liveProjects.flatMap(p=>p.stages.flatMap(s=>s.tasks.filter(t=>t.status!=='done').map(t=>({id:t.id,title:`${t.title} · ${p.title}`}))))} taskLabel={id=>findTaskRef(projects,id)?.task.title||'任务已删除'} onStartTimer={id=>{const ref=findTaskRef(projects,id);if(ref)startTimer(ref)}} onPauseTimer={pauseTimer} onResumeTimer={resumeTimer} onFinishTimer={finishTimer} onStartPomodoro={taskId=>{const ref=taskId?findTaskRef(projects,taskId):null;startPomodoro(ref?.task)}} onPausePomodoro={pausePomodoro} onResumePomodoro={resumePomodoro} onFinishEarly={()=>endPomodoro('early')} onSkipPomodoro={()=>endPomodoro('skip')} onResetPomodoro={resetPomodoro} notificationPermission={notificationPermission} onRequestNotifications={()=>void requestPomodoroNotifications()} onSaveSettings={updatePomodoroSettings} onDeleteTimeEntry={deleteTimeEntry} onDeleteFocusSession={deleteFocusSession} onOpenTask={id=>{const ref=findTaskRef(projects,id);if(ref){setActiveProjectId(ref.project.id);setSelectedTask({projectId:ref.project.id,stageId:ref.stage.id,taskId:id});setFocusPanelOpen(false)}}} onClose={()=>setFocusPanelOpen(false)}/>}
+    {focusPanelOpen && <FocusCenter work={{initial:workText,entries:planMeta.timeEntries,options:workOptions(),save:saveWork,start:id=>{const ref=findTaskRef(projects,id);if(ref)startTimer(ref)}}} activeTimer={activeTimer} timerTask={activeTimerRef} timerSeconds={timerSeconds} activePomodoro={activePomodoro} pomodoroRemaining={pomodoroRemaining} settings={planMeta.pomodoroSettings} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} tasks={liveProjects.flatMap(p=>p.stages.flatMap(s=>s.tasks.filter(t=>t.status!=='done').map(t=>({id:t.id,title:`${t.title} · ${p.title}`}))))} taskLabel={id=>findTaskRef(projects,id)?.task.title||'任务已删除'} onStartTimer={id=>{const ref=findTaskRef(projects,id);if(ref)startTimer(ref)}} onPauseTimer={pauseTimer} onResumeTimer={resumeTimer} onFinishTimer={finishTimer} onStartPomodoro={taskId=>{const ref=taskId?findTaskRef(projects,taskId):null;startPomodoro(ref?.task)}} onPausePomodoro={pausePomodoro} onResumePomodoro={resumePomodoro} onFinishEarly={()=>endPomodoro('early')} onSkipPomodoro={()=>endPomodoro('skip')} onResetPomodoro={resetPomodoro} notificationPermission={notificationPermission} onRequestNotifications={()=>void requestPomodoroNotifications()} onSaveSettings={updatePomodoroSettings} onDeleteTimeEntry={deleteTimeEntry} onDeleteFocusSession={deleteFocusSession} onOpenTask={id=>{const ref=findTaskRef(projects,id);if(ref){setActiveProjectId(ref.project.id);setSelectedTask({projectId:ref.project.id,stageId:ref.stage.id,taskId:id});setFocusPanelOpen(false)}}} onClose={()=>{setWorkText('');setFocusPanelOpen(false)}}/>}
     {showStageModal && (()=>{const p=templateDraft?.draft.id===showStageModal.projectId?templateDraft.draft:projects.find(item=>item.id===showStageModal.projectId);return <StageModal stage={showStageModal.stage} bounds={p?{projectStart:p.startDate,projectEnd:p.endDate}:undefined} onClose={()=>setShowStageModal(null)} onSubmit={saveStage}/>})()}
     {confirmDialog && <ConfirmDialog title={confirmDialog.title} message={confirmDialog.message} confirmLabel={confirmDialog.confirmLabel} danger={confirmDialog.danger} onClose={()=>setConfirmDialog(null)} onConfirm={()=>{const action=confirmDialog.onConfirm;setConfirmDialog(null);void action()}}/>}
     {authOpen && <Modal title="登录 PlanFlow" onClose={()=>setAuthOpen(false)}><form className="form-stack" onSubmit={signIn}><p className="form-hint">使用管理员分配的 Supabase 账号登录，在不同设备间同步你的项目。</p><label>邮箱<input type="email" value={authEmail} onChange={e=>setAuthEmail(e.target.value)} required placeholder="name@example.com"/></label><label>密码<input type="password" value={authPassword} onChange={e=>setAuthPassword(e.target.value)} required minLength={6} placeholder="至少 6 位"/></label><div className="modal-actions"><button className="primary-btn" type="submit"><LogIn size={15}/> 登录</button></div></form></Modal>}
