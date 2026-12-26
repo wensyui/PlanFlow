@@ -608,10 +608,10 @@ function trimStoredHistory(rows: AiChatMessageRow[], excludedIds: Set<string>): 
     .filter(row => row.role === 'user' || row.role === 'assistant')
     .map(row => ({ row, content: historyContentOf(row) }))
     .filter(item => item.content)
-    .slice(-(AI_CHAT_MAX_MESSAGES - 1))
+    .slice(-Math.min(8,AI_CHAT_MAX_MESSAGES - 1))
   const kept: AIMessage[] = []
   let chars = 0
-  const maxChars = Math.max(0, AI_CHAT_MAX_TOTAL_CHARS - AI_CHAT_MAX_MESSAGE_CHARS)
+  const maxChars = Math.min(4000, AI_CHAT_MAX_TOTAL_CHARS - AI_CHAT_MAX_MESSAGE_CHARS)
   for (let index = candidates.length - 1; index >= 0; index -= 1) {
     const item = candidates[index]
     const content = clipHistoryContent(item.content)
@@ -838,8 +838,11 @@ export async function* runAiChatStream(
       })) yield event
       return
     }
-    const rows = await conversationStore.listRecentChatMessages(userId, conversation.id, generation, 40)
-    history = trimStoredHistory(rows, new Set([userMessage.id, assistantMessage.id]))
+    // Direct proposals and scoped stage prompts never send conversation history.
+    if (!values.suggestedAction && !values.taskDestination && !values.planQuestion) {
+      const rows = await conversationStore.listRecentChatMessages(userId, conversation.id, generation, 10)
+      history = trimStoredHistory(rows, new Set([userMessage.id, assistantMessage.id]))
+    }
   }
 
   const pendingOperation = history.some(item =>

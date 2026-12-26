@@ -1,3 +1,5 @@
+import {useState} from 'react'
+import {offset} from '../../../lib/ai/agent/week'
 import { CalendarDays, CheckCircle2, Loader2, ShieldAlert, AlertTriangle } from 'lucide-react'
 import { formatHours } from '../../../lib/actualHours'
 import type { ScheduleActionCandidate } from '../../../lib/ai/actions'
@@ -32,46 +34,59 @@ export function AiSchedulePreview({
   onCancel,
   onReset,
 }: AiSchedulePreviewProps) {
+  const [selected,setSelected]=useState(0)
+  const [all,setAll]=useState(false)
+  const days=Array.from({length:candidate.week?7:1},(_,i)=>offset(candidate.date,i))
+  const weekday=(date:string)=>'日一二三四五六'[new Date(date+'T00:00:00Z').getUTCDay()]
+  const groups=days.map(d=>candidate.blocks.filter(b=>b.start.startsWith(d)).sort((a,b)=>a.start.localeCompare(b.start)))
   const conflict = candidate.blocks.some(block => breaks?.some(b => timeOf(block.start) < b.end && timeOf(block.end) > b.start))
   const expired = status === 'preview'
     && Date.parse(now ?? new Date().toISOString()) > Date.parse(candidate.expiresAt)
   const taskCount = new Set(candidate.blocks.map(block => block.taskId)).size
   const minuteOf = (value: string) => Number(value.slice(11, 13)) * 60 + Number(value.slice(14, 16))
   const duration = (block: ScheduleActionCandidate['blocks'][number]) => (minuteOf(block.end) - minuteOf(block.start)) / 60
+  const allocation=new Map<string,{title:string;hours:number}>()
+  for(const block of candidate.blocks){
+    const entry=allocation.get(block.projectId)??{title:block.projectTitle,hours:0}
+    entry.hours+=duration(block)
+    allocation.set(block.projectId,entry)
+  }
   const totalHours = candidate.blocks.reduce((sum, block) => sum + duration(block), 0)
 
   return <section className="panel ai-op-preview" data-ai-schedule-preview>
     <div className="ai-op-head">
       <div>
-        <div className="eyebrow">DAILY PLAN · CANDIDATE · NOT APPLIED</div>
+
         <h3>{candidate.week ? '一周排程 · 保留已有安排' : candidate.append ? '追加排程（保留已有时间段）' : '智能每日计划'}</h3>
         <p className="ai-op-target">
-          <CalendarDays size={14}/> {candidate.date} · 可用 {candidate.windows.map(window => `${window.start}–${window.end}`).join('、')}
+          <CalendarDays size={14}/> {candidate.date}{candidate.week?' 至 '+days[6].slice(5):''} · 可用 {candidate.windows.map(window => `${window.start}–${window.end}`).join('、')}
         </p>
       </div>
-      <span className={`ai-op-badge ${expired ? 'danger' : ''}`}>{expired ? '已过期' : '待确认'}</span>
+      <span className={`ai-op-badge ${expired ? 'danger' : ''}`}>{expired?'已过期':status==='applied'?'已排期':status==='cancelled'?'已取消':'待确认'}</span>
     </div>
 
-    <div className="ai-op-grid" role="table" aria-label="排期预览">
-      <div className="ai-op-grid-head" role="row">
-        <span role="columnheader">任务</span>
-        <span role="columnheader">时间</span>
-        <span role="columnheader">预计</span>
-      </div>
-      {candidate.blocks.map(block => <div className="ai-op-row" role="row" key={block.taskId + block.start}>
-        <span role="cell">
-          <b>{block.taskTitle}</b>
-          <small className="muted-paragraph">{block.projectTitle} · {block.stageTitle}</small>
-        </span>
-        <span role="cell">{candidate.week && block.start.slice(5,10) + " "}{timeOf(block.start)}–{timeOf(block.end)}</span>
-        <span role="cell">{formatHours(duration(block))}h</span>
-      </div>)}
+    <div className="agenda">
+      <strong>{taskCount} 项任务 · 预计 {formatHours(totalHours)} 小时</strong>
+      {candidate.week&&allocation.size>1&&<details className="week-share"><summary>查看 {allocation.size} 个项目的实际时间分配</summary>
+        {Array.from(allocation,([id,p])=><div key={id}><span title={p.title}>{p.title}</span>
+          <meter min={0} max={totalHours} value={p.hours} aria-label={p.title}/><b>{formatHours(p.hours)}h · {Math.round(p.hours/totalHours*100)}%</b></div>)}
+      </details>}
+      {candidate.week&&<div className="agenda-days">{days.map((date,i)=><button type="button" key={date} aria-pressed={!all&&selected===i}
+        aria-label={date+' 周'+weekday(date)} onClick={()=>{setSelected(i);setAll(false)}}>
+        <small>{weekday(date)}</small><b>{date.slice(-2)}</b><small>{formatHours(groups[i].reduce((n,b)=>n+duration(b),0))}h</small></button>)}</div>}
+      {days.map((d,i)=>(all||i===selected)&&<section key={d}>
+        <header><strong>{d.slice(5)}　周{weekday(d)}</strong><span>{groups[i].length} 个时段</span></header>
+        {!groups[i].length&&<p>当天没有新增安排</p>}
+        {groups[i].map(b=><div key={b.taskId+b.start} className={candidate.week?"agenda-slot":"agenda-slot single-day"}>
+          <time>{candidate.week?<>{timeOf(b.start)}<small>{timeOf(b.end)}</small></>:timeOf(b.start)+'–'+timeOf(b.end)}</time>
+          <div><strong>{b.taskTitle}</strong><small title={b.projectTitle+' · '+b.stageTitle}>{b.projectTitle}</small></div>
+          <span>{formatHours(duration(b))}h</span>
+        </div>)}
+      </section>)}
+      {candidate.week&&<button type="button" className="text-btn" onClick={()=>setAll(!all)}>{all?'只看选中日期':'查看全部七天'}</button>}
+      {candidate.blocks.some(b=>b.taskId.startsWith('@habit:'))&&<p>未关联任务的打卡将创建关联的收集箱任务。</p>}
     </div>
-
-    <p className="ai-op-note">
-      共 {taskCount} 个任务、{candidate.blocks.length} 个时间块，预计安排 {formatHours(totalHours)}h。候选不会自动执行；
-      确认时会重新检查任务状态、时间冲突、数据指纹和 10 分钟有效期。
-    </p>
+    {status==='preview'&&<p className="ai-op-note">确认后写入，预览 10 分钟内有效。</p>}
 
     {shortfalls.length > 0 && <details className="ai-op-note">
       <summary>未排入或未排满的任务（{shortfalls.length}）</summary>

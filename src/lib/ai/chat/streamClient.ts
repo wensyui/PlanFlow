@@ -105,7 +105,7 @@ export async function streamAiChat(
   } catch (error) {
     if (external?.aborted) throw new AiApiError('生成已停止', 0, 'aborted')
     if (controller.signal.aborted) throw new AiApiError('AI 请求超时', 0, 'timeout')
-    throw new AiApiError(error instanceof Error ? error.message : '网络请求失败', 0, 'network_error')
+    throw new AiApiError('无法连接 AI 服务，请检查网络后重试。', 0, 'network_error')
   } finally {
     clearTimeout(timer)
   }
@@ -117,10 +117,14 @@ export async function streamAiChat(
   const decoder = new TextDecoder()
   const parser = new AiChatSseParser()
   let terminal = false
+  const idle=()=>setTimeout(()=>controller.abort(),options.timeoutMs??30000)
+  let stalled=idle()
   try {
     while (true) {
       const { done, value } = await reader.read()
+      clearTimeout(stalled)
       if (done) break
+      stalled=idle()
       const chunk = decoder.decode(value, { stream: true })
       for (const event of parser.push(chunk)) {
         if (event.event === 'done' || event.event === 'error') terminal = true
@@ -133,9 +137,11 @@ export async function streamAiChat(
     }
   } catch (error) {
     if (external?.aborted) throw new AiApiError('生成已停止', 0, 'aborted')
+    if (controller.signal.aborted) throw new AiApiError('流式响应超时',0,'stream_timeout')
     if (error instanceof AiApiError) throw error
     throw new AiApiError('流式连接中断，回答可能不完整', 0, 'stream_incomplete')
   } finally {
+    clearTimeout(stalled)
     external?.removeEventListener('abort', onAbort)
     try { await reader.cancel() } catch { /* already closed */ }
   }

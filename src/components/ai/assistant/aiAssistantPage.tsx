@@ -71,7 +71,9 @@ import { AiSchedulePreview } from './aiSchedulePreview'
 import { AiMarkdown } from './aiMarkdown'
 import { labErrorMessage } from '../../../lib/ai/labSession'
 
-import { collaborate, supervise } from '../../../lib/ai/agent/supervisor'
+import {WeekSetup} from './weekSetup'
+import type {WeekOptions} from '../../../lib/ai/agent/week'
+import { collaborate, supervise, weekIntent } from '../../../lib/ai/agent/supervisor'
 interface AiAssistantPageProps {
   initialPrompt?:string
   onWorkCommand:(text:string)=>boolean
@@ -124,6 +126,7 @@ interface ChatMessage {
   createdAt: string
   errorCode?: string | null
   errorMessage?: string | null
+  diagnostic?:string
   retryText?: string
   scheduleScope?: NextStep['taskRefs']
   retryStep?: NextStep
@@ -473,6 +476,10 @@ export function AiAssistantPage({
     setText(value)
   }
   const [sending, setSending] = useState(false)
+  const [weekQuestion,setWeekQuestion]=useState('')
+  const lastWeek=useRef<WeekOptions>()
+  const expertCache=useRef(new Map<string,AgentReply>())
+  const weekRetry=useRef<{key:string;id:string}>()
   const [sendError, setSendError] = useState('')
   const [lastQuestion, setLastQuestion] = useState('')
   const [nearBottom, setNearBottom] = useState(true)
@@ -490,6 +497,7 @@ export function AiAssistantPage({
   const [deferral, setDeferral] = useState<{ days: number; ids: string[] } | null>(null)
   const [references, setReferences] = useState<(ReferenceChoice & { proposalId?: string })[]>([])
   const cacheEpoch = getAiCacheEpoch(userId)
+  useEffect(()=>{expertCache.current.clear();weekRetry.current=undefined;lastWeek.current=undefined;setWeekQuestion('')},[userId,cacheEpoch.all,cacheEpoch.user])
   const queryCache = useMemo(() => new AgentQueryCache(projects), [projects, today, userId, cloudSession, preferences, cacheEpoch.all, cacheEpoch.user])
   const [flow] = useState(() => new AgentFlow())
   const [, renderFlow] = useState(0)
@@ -870,7 +878,7 @@ export function AiAssistantPage({
     } catch { onNotify('浏览器无法保存偏好，请检查存储权限') }
   }
 
-  async function sendQuestion(text = input, selectedProposal?: string, selectedStep?: NextStep) {
+  async function sendQuestion(text = input, selectedProposal?: string, selectedStep?: NextStep, options?:WeekOptions) {
     let question = text.trim()
     if ((!question && !selectedStep) || flow.busy || sending || conversationLoading || clearLoading) return
     if (!cloudSession || !userId) { onLogin(); return }
@@ -912,8 +920,12 @@ export function AiAssistantPage({
     const queryRefs = flow.reader ? [...flow.reader.taskRefs.values()]
       : latestComplete?.agent?.taskRefs ?? latestComplete?.scheduleScope
     const scheduleSource = latestComplete?.operation?.state === 'pending' && latestComplete.operation.proposalId ? latestComplete : undefined
-    const team = canSuggest && !draft && !selectedStep && !nextStep && !flow.reader ? supervise(projects,today,question,preferences) : undefined
-    if(team?.error){ setSendError(team.error); return }
+    const weekly=mode==='auto'&&!selectedStep&&weekIntent(question)
+    if(weekly&&!canSuggest){ setSendError('周排程需要启用写入预览，请检查服务端状态。');return }
+    if(weekly&&!options){setWeekQuestion(question);return}
+    const team=weekly?supervise(projects,today,question,preferences,options):undefined
+    if(team?.error){setInput(question);setSendError(team.error);return}
+    if(team?.action) resetFlow()
     const schedule = !team && writeEnabled && !selectedStep && !draft && !nextStep
       ? scheduleSuggestion(projects, today, question, scheduleSource?.operation?.operation,
         queryRefs ?? [], preferences) : undefined
@@ -976,7 +988,7 @@ export function AiAssistantPage({
         step.window = scheduleRanges(previousQuestion).window || undefined
       }
     }
-    if (!batch && !step && nextStep && (canSuggest || scheduling)) {
+    if (!team && !batch && !step && nextStep && (canSuggest || scheduling)) {
       const details = nextStep.goal === 'tomorrow' && scheduleDetails(question, today)
       const choices = nextMenu && 'choices' in nextMenu ? nextMenu.choices : []
       const ordinal = question.match(/^第?([1-9一二三四五六七八九])(?:个|项)?$/)?.[1]
@@ -1119,6 +1131,7 @@ export function AiAssistantPage({
     const turn = flow.begin(question, route, plan)
     const { controller } = turn
     setSending(true)
+    const requestStart=performance.now()
     let token
     try {
       token = await getAccessToken()
@@ -1230,15 +1243,23 @@ export function AiAssistantPage({
       }
       const context = step?.goal === 'extend' || step?.goal === 'expand' ? stageContext(projects, step, preferences) : suggestedAction || planStep || (checkin && checkinReminderEdit(question)) ? null : buildChatContext(projects, checkin ? '创建打卡，' + question : question, { today, breaks: preferences?.breaks }).context
       let reviewed: { event: string; data: unknown } | undefined
-      if(team?.action){
-        const refined=await collaborate(team,controller.signal,(expert,content,signal)=>aiRequestJson<AgentReply>('/chat',token,{},{
+      if(team?.action && options?.expert && team.context.tasks.length){
+        const refined=await collaborate(team,controller.signal,async(expert,content,signal)=>{
+          const response=await aiRequestJson<AgentReply>('/chat',token,{timeoutMs:15000},{
           method:'POST',signal,headers:{'X-PlanFlow-Mode':'agent-read','X-PlanFlow-Expert':expert},
-          body:JSON.stringify({providerConfigId:configId,model:model||undefined,messages:[{role:'user',content}],maxOutputTokens:300})
-        }),rows=>{if(flow.connected(turn)&&isAiCacheEpochCurrent(epoch)) patchAssistant(assistantId,{team:rows})})
+          body:JSON.stringify({providerConfigId:configId,model:model||undefined,messages:[{role:'user',content}],maxOutputTokens:220})
+          })
+          return response
+        },rows=>{if(flow.connected(turn)&&isAiCacheEpochCurrent(epoch)) patchAssistant(assistantId,{team:rows})},expertCache.current,JSON.stringify([configId,model,epoch]))
         if(!flow.connected(turn)||!isAiCacheEpochCurrent(epoch)) return
         if(refined) suggestedAction=refined
       }
+      if(team?.action){
+        const key=JSON.stringify([question,suggestedAction])
+        if(weekRetry.current?.key!==key) weekRetry.current={key,id:crypto.randomUUID()}
+      }
       await streamAiChat(token, question, context, {
+        clientMessageId:team?.action?weekRetry.current?.id:undefined,
         planStep,
         suggestedAction,
         taskDestination: (step?.goal === 'extend' || step?.goal === 'expand') && step.projectId && step.stageId ? { projectId: step.projectId, stageId: step.stageId, ...(step.goal === 'expand' ? { expand: true } : {}) } : undefined,
@@ -1275,6 +1296,7 @@ export function AiAssistantPage({
           }
           if (!planStep && event.event === 'answer') turn.response += (event.data as { delta?: string }).delta ?? ''
           if (event.event === 'done') {
+            if(team?.action) weekRetry.current=undefined
             const replaced = schedule?.revised ? scheduleSource : reviewSource
             if (schedule?.revised && (!reviewed || (event.data as { persisted?: boolean }).persisted !== true)) throw new Error('新排程未确认保存，已保留原预览。')
             if (reviewed && replaced?.operation) {
@@ -1285,7 +1307,11 @@ export function AiAssistantPage({
             }
             outcome = 'complete'
           }
-          if (event.event === 'error') outcome = 'failed'
+          if (event.event === 'error') {
+            outcome = 'failed'
+            const code=(event.data as {code?:string}).code??'stream_error'
+            patchAssistant(assistantId,{diagnostic:'服务端响应 · '+code+' · '+Math.round(performance.now()-requestStart)+'ms'})
+          }
           handleStreamEvent(assistantId, event)
         },
       })
@@ -1296,7 +1322,12 @@ export function AiAssistantPage({
       if (controller.signal.aborted || code === 'aborted') {
         patchAssistant(assistantId, { status: 'cancelled', errorCode: 'provider_aborted' })
       } else {
-        const message = useAgent && error instanceof Error ? error.message : labErrorMessage(error)
+        const raw=useAgent && error instanceof Error ? error.message : labErrorMessage(error)
+        const message=code==='network_error'||/failed to fetch|load failed|networkerror/i.test(raw)
+          ? navigator.onLine?'无法连接 AI 服务，请检查网络后重试。':'当前离线，请联网后重试。':raw
+        const diagnostic=['阶段 '+(team?'保存周计划候选':'对话请求'),'错误 '+(code||'unknown'),'耗时 '+Math.round(performance.now()-requestStart)+'ms',
+          navigator.onLine?'浏览器在线':'浏览器离线',matchMedia('(display-mode: standalone)').matches?'PWA':'浏览器',team?weekRetry.current?.id:''].filter(Boolean).join(' · ')
+        patchAssistant(assistantId,{diagnostic})
         patchAssistant(assistantId, { status: 'error', errorMessage: message, errorCode: code || 'stream_error' })
         if (!useAgent) setSendError(message)
       }
@@ -1338,6 +1369,9 @@ export function AiAssistantPage({
       resetFlow()
       queryCache.clear()
       generation.current = cleared.generation
+      expertCache.current.clear()
+      weekRetry.current=undefined
+      lastWeek.current=undefined
       setMessages([])
       setInput('')
       setCachedConversation(userId, [])
@@ -1378,6 +1412,9 @@ export function AiAssistantPage({
   }
 
   return <div className="ai-assistant-page" style={style} data-ai-assistant>
+    {weekQuestion&&<WeekSetup projects={projects} today={today} question={weekQuestion} preferences={preferences} last={lastWeek.current} close={()=>setWeekQuestion('')} confirm={o=>{
+      lastWeek.current=o;setWeekQuestion('');void sendQuestion(weekQuestion,undefined,undefined,o)
+    }}/>}
     <header className="ai-assistant-head">
       <button type="button" className="icon-btn ai-assistant-back" onClick={onBack} aria-label="返回">
         <ChevronLeft size={20}/>
@@ -1447,8 +1484,10 @@ export function AiAssistantPage({
             </div>
           : messages.map((message, index) => <div key={message.id} id={`assistant-${message.id}`} className={`ai-assistant-message ${message.role} ${message.status}`}>
               {message.role === 'assistant' && <div className="ai-assistant-message-head"><AiAssistantMark size={13}/> <b>{message.analysis ? 'PlanFlow Agent' : 'AI 助手'}</b>{message.model && <span>{message.model}</span>}</div>}
-              {message.team && <details className="agent-team"><summary>本地规划 · {message.team.length} 个环节 · {message.team[message.team.length-1]?.result}</summary>
+              {message.team && <details className="agent-team"><summary>{message.team[message.team.length-1]?.role==='本地回退'?'AI 复核未完成，已保留本地方案':message.team[message.team.length-1]?.result==='正在分析…'?message.team[message.team.length-1].role+'中…':message.team.some(r=>r.role==='模型用量')?'AI 复核结束':'本地排程'} · 查看过程</summary>
                 {message.team.map(row=><div key={row.role}><b>{row.role}</b> {row.result}</div>)}</details>}
+              {message.team?.filter(r=>r.role==='未安排'||r.role==='容量提示').map(r=>
+                <div className="week-warning" key={r.role}>{r.result}</div>)}
               {message.agent && <AgentProgress answered={index < messages.length - 1} data={message.agent} running={message.status === 'streaming'}/>}
               <div className="ai-assistant-bubble">
                 {message.role === 'user'
@@ -1495,8 +1534,9 @@ export function AiAssistantPage({
                 onNotify={onNotify}
               />}
               {message.role === 'assistant' && <div className="ai-assistant-meta">
-                {message.status !== 'streaming' && <span className="ai-turn-cost">
-                  {message.usage?.local && '本地计算 · '}
+                {message.status !== 'streaming' && message.team?.some(r=>r.role==='模型用量') && <span className="ai-turn-cost">{message.team.find(r=>r.role==='模型用量')?.result} · 费用见用量明细</span>}
+                {message.status !== 'streaming' && !message.team?.some(r=>r.role==='模型用量') && <span className="ai-turn-cost">
+                  {message.usage?.local && ((message.operation?.operation as {changes?:{week?:boolean}})?.changes?.week?'保存候选 · ':'本地计算 · ')}
                   {message.usage?.totalTokens == null ? 'Token 未知' : `${message.usage.totalTokens} tokens`}
                   {' · '}{message.usage?.costCny == null ? '费用未知' : message.usage.costCny === 0 ? '¥0' :
                     message.usage.costCny < 0.00001 ? '< ¥0.00001' : '约 ¥' + message.usage.costCny.toFixed(5)}
@@ -1509,6 +1549,7 @@ export function AiAssistantPage({
               </div>}
               {message.role === 'assistant' && (message.content || message.status === 'error') && message.status !== 'streaming' && <div className="ai-assistant-message-actions">
                 {message.content && <button type="button" className="text-btn" onClick={() => copyAnswer(message.content)}><Copy size={13}/> 复制回答</button>}
+                {message.diagnostic&&<details><summary>查看诊断</summary><small>{message.diagnostic}</small><button type="button" className="text-btn" onClick={()=>navigator.clipboard.writeText(message.diagnostic!).then(()=>onNotify('诊断已复制'),()=>onNotify('请手动复制诊断'))}>复制诊断</button></details>}
                 {message.status === 'error' && <button type="button" className="text-btn" onClick={() => { void sendQuestion(message.retryText ?? previousUserContent(index), undefined, message.retryStep) }}><RotateCcw size={13}/> 重试</button>}
               </div>}
             </div>)}

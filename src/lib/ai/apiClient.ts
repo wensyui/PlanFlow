@@ -70,7 +70,7 @@ export async function aiRequestJson<T>(
     if (init.signal?.aborted) throw new AiApiError('请求已取消', 0, 'aborted')
     if (controller.signal.aborted) throw new AiApiError('AI 请求超时', 0, 'timeout')
     if (error instanceof AiApiError || error instanceof SyntaxError) throw error
-    throw new AiApiError(error instanceof Error ? error.message : '网络请求失败', 0, 'network_error')
+    throw new AiApiError('无法连接 AI 服务，请检查网络后重试。', 0, 'network_error')
   } finally {
     init.signal?.removeEventListener('abort', cancel)
     clearTimeout(timer)

@@ -1,0 +1,61 @@
+import { useState } from 'react'
+import { Modal } from '../../common'
+import type { Project } from '../../../types'
+import { getPlanMeta } from '../../../lib/meta'
+import { schedulableProjects } from '../../../lib/schedulePlan'
+import { taskSlots } from '../../../lib/plan'
+import { scheduleRanges } from '../../../lib/ai/agent/nextAction'
+import type { PlanningPreferences } from '../../../lib/ai/agent/preferences'
+import { weekStart,offset,type WeekOptions } from '../../../lib/ai/agent/week'
+import { isCheckinActive } from '../../../lib/checkin'
+
+export function WeekSetup({projects,today,question,preferences,last,close,confirm}:{projects:Project[];today:string;question:string;preferences?:PlanningPreferences;last?:WeekOptions;close:()=>void;confirm:(o:WeekOptions)=>void}){
+  const list=schedulableProjects(projects).filter(p=>['active','todo'].includes(p.status)&&p.stages.some(s=>s.tasks.some(t=>!t.checkinId&&['doing','todo'].includes(t.status)&&!taskSlots(t).length)))
+  const suggested=Object.fromEntries(list.map(p=>[p.id,p.priority==='high'?3:p.priority==='medium'?2:1]))
+  const [mode,setMode]=useState(last?'自定权重':'优先级推荐')
+  const [o,set]=useState<WeekOptions>(()=>({
+    date:weekStart(today,question),weights:last?.weights??suggested,habits:last?.habits??{},cap:last?.cap??180,reserve:last?.reserve??15,expert:false,
+    weekdays:last?.weekdays??!!preferences?.weekdays,
+    window:scheduleRanges(question).window||last?.window||(preferences?preferences.start+'-'+preferences.end:'09:00-12:00、14:00-18:00')
+  }))
+  const [error,setError]=useState('')
+  const habits=getPlanMeta(projects).checkinTasks.filter(h=>Array.from({length:7},(_,i)=>offset(o.date||today,i)).some(d=>isCheckinActive(h,d)))
+  const total=list.reduce((sum,p)=>sum+(o.weights[p.id]||0),0)
+  function update(patch:Partial<WeekOptions>){set({...o,...patch});setError('')}
+  function submit(){
+    const ranges=scheduleRanges(o.window)
+    if(!o.date||o.date<today||!ranges.count||ranges.count>8||ranges.rest.trim()||ranges.window.split('、').some(w=>w.slice(0,5)>=w.slice(6)||w.split('-').some(t=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))) return setError('请检查开始日期和可用时段，例如 09:00-12:00、14:00-18:00')
+    if(!total&&!habits.some(h=>o.habits[h.id]?.minutes)) return setError('至少选择一个项目或打卡')
+    confirm({...o,window:ranges.window})
+  }
+  return <Modal title="安排这一周" onClose={close}><div className="week-setup">
+    <label>从哪天开始<input type="date" min={today} value={o.date} onChange={e=>update({date:e.target.value})}/></label>
+    <label>每天可用时段<input value={o.window} onChange={e=>update({window:e.target.value})}/></label>
+    <small>保留已有排程{preferences?.breaks?.length?' · 固定休息 '+preferences.breaks.map(b=>b.start+'–'+b.end).join('、'): ' · 用顿号分隔多个时段，避开用餐和休息'}</small>
+    <label className="week-line">项目分配<select value={mode} onChange={e=>{
+      const v=e.target.value;setMode(v)
+      if(v==='优先级推荐') update({weights:suggested})
+      if(v==='均衡推进') update({weights:Object.fromEntries(list.map(p=>[p.id,1]))})
+      if(v==='单项目') update({weights:list.length?{[list[0].id]:1}:{}})
+    }}>{['优先级推荐','单项目','均衡推进','自定权重'].map(v=><option key={v}>{v}</option>)}</select></label>
+    <small>占比为目标，任务做完后空余时间可分给其他项目。</small>
+    {list.map(p=><div key={p.id} className="week-line"><label><input type={mode==='单项目'?'radio':'checkbox'} name="project" checked={!!o.weights[p.id]} onChange={e=>update({weights:mode==='单项目'?{[p.id]:1}:{...o.weights,[p.id]:e.target.checked?1:0}})}/> {p.title}</label>
+      {mode==='自定权重'&&!!o.weights[p.id]&&<input aria-label={p.title+'权重'} type="number" min="0" max="100" value={o.weights[p.id]} onChange={e=>update({weights:{...o.weights,[p.id]:Math.max(0,Math.min(100,Number(e.target.value)))}})}/>}
+      <b>{Math.round(100*(o.weights[p.id]||0)/(total||1))}%</b></div>)}
+    <label className="week-line">每天预留<select value={o.reserve} onChange={e=>update({reserve:+e.target.value})}>{[25,15,5,0].map(v=><option value={v} key={v}>{v}%</option>)}</select></label>
+    <label className="week-line">单任务每天最多<select value={o.cap} onChange={e=>update({cap:+e.target.value})}>{[90,180,240,360,540].map(v=><option key={v} value={v}>{v/60} 小时</option>)}</select></label>
+    <label><input type="checkbox" checked={o.weekdays} onChange={e=>update({weekdays:e.target.checked})}/> 周末不排项目任务</label>
+    {!!habits.length&&<><b>每日打卡</b><small>仅安排有效日期。确认排期时，未关联的打卡会各创建一个关联的收集箱任务，不会自动打卡。</small></>}
+    {habits.map(h=>{
+      const cfg=o.habits[h.id]??{minutes:0,start:''}
+      function change(minutes:number,start:string){update({habits:{...o.habits,[h.id]:{minutes,start}}})}
+      return <div className="week-line" key={h.id}><span>{h.title}</span><select aria-label={h.title+'时长'} value={cfg.minutes} onChange={e=>change(+e.target.value,cfg.start)}>
+        <option value="0">不占时间</option>{[15,30,45,60,90].map(n=><option key={n} value={n}>{n} 分钟</option>)}</select>
+        {!!cfg.minutes&&<select aria-label={h.title+'开始时间'} value={cfg.start} onChange={e=>change(cfg.minutes,e.target.value)}><option value="">灵活</option>{Array.from({length:96},(_,n)=>new Date(n*900000).toISOString().slice(11,16)).map(t=><option key={t}>{t}</option>)}</select>}</div>
+    })}
+    <label><input type="checkbox" checked={o.expert} onChange={e=>update({expert:e.target.checked})}/> 请 AI 复核重点任务（最多 3 次模型调用）</label>
+    <small>{o.expert?'仅发送匿名工时、优先级和日期摘要。':'本地排程不消耗 DeepSeek Token，候选会保存到云端对话。'}</small>
+    {error&&<span role="alert">{error}</span>}
+    <button type="button" className="primary-btn" onClick={submit}>生成七天预览</button>
+  </div></Modal>
+}

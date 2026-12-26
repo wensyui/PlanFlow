@@ -217,7 +217,8 @@ function readScheduleChanges(value: unknown): AiActionChanges {
   }
   const rawBlocks = value.blocks
   if (!Array.isArray(rawBlocks) || rawBlocks.length === 0) throw new Error('排期任务不能为空')
-  if (rawBlocks.length > SCHEDULE_MAX_BLOCKS) throw new Error(`一次最多排期 ${SCHEDULE_MAX_BLOCKS} 个时间块`)
+  const limit = value.week === true ? 84 : SCHEDULE_MAX_BLOCKS
+  if (rawBlocks.length > limit) throw new Error(`一次最多排期 ${limit} 个时间块`)
   const blocks: AiScheduleBlock[] = []
   for (const raw of rawBlocks) {
     if (!isPlainObject(raw)) throw new Error('排期时间块格式无效')

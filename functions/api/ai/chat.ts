@@ -93,7 +93,7 @@ export async function handleChat(
     }
     const role=request.headers.get('X-PlanFlow-Expert')
     if(!agentTurn && (role==='risk'||role==='planner'||role==='auditor')){
-      return json(await runAiChat(auth.userId,{...input,feature:'query',context:undefined,maxOutputTokens:300},
+      return json(await runAiChat(auth.userId,{...input,feature:'query',context:undefined,maxOutputTokens:220},
         {...deps,agentRead:true,expert:role}))
     }
     const question = typeof agentTurn?.question === 'string' ? agentTurn.question : ''

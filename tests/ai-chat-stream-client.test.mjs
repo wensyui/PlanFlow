@@ -62,6 +62,18 @@ try {
   const tests = []
   const test = (name, fn) => tests.push([name, fn])
 
+  test('mobile fetch failure and stalled response body have separate diagnostics', async () => {
+    await assert.rejects(streamAiChat('token','安排一周任务',null,{
+      fetcher:async()=>{throw new TypeError('Failed to fetch')},onEvent:()=>{}
+    }),e=>e.code==='network_error'&&!e.message.includes('Failed to fetch'))
+    await assert.rejects(streamAiChat('token','安排一周任务',null,{
+      timeoutMs:20,onEvent:()=>{},
+      fetcher:async(_,init)=>new Response(new ReadableStream({
+        start(controller){init.signal.addEventListener('abort',()=>controller.error(new Error('aborted')))}
+      }))
+    }),e=>e.code==='stream_timeout')
+  })
+
   test('parses split SSE chunks and dispatches all events in order', async () => {
     const seen = []
     const parts = [wire.slice(0, 13), wire.slice(13, 47), wire.slice(47, 101), wire.slice(101)]

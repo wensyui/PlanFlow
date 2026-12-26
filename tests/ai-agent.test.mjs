@@ -60,6 +60,41 @@ try {
     const shifted=scheduleSuggestion(projects,'2026-12-26','整体推迟半小时',refined,[])
     assert.equal(shifted.action.changes.blocks[3].start,'2026-12-30T09:30')
     assert.equal(shifted.action.changes.week,true)
+    const cache=new Map()
+    const hits=[]
+    const review=async role=>{
+      hits.push(role)
+      if(hits.length===2) throw new Error('offline')
+      return {usage:{totalTokens:100},reply:JSON.stringify({note:'ok',index:0,parts:[60,60],approve:true})}
+    }
+    for(let i=0;i<3;i++) await collaborate(team,new AbortController().signal,review,r=>rows=r,cache)
+    assert.deepEqual(hits,['risk','planner','planner','auditor'])
+    assert.ok(rows.some(r=>r.result.includes('0 Token')))
+    let attempts=0
+    await collaborate(team,new AbortController().signal,async()=>{attempts++;return {usage:{totalTokens:null},reply:'{}'}},r=>rows=r)
+    assert.equal(attempts,1)
+    assert.match(rows.at(-1).result,/用量未知/)
+    const {insights}=require(path.join(outDir,'src/lib/ai/agent/supervisor.js'))
+    assert.equal(insights(projects,'2026-12-26'),undefined)
+    const {upsertPlanMeta,defaultPlanMeta}=require(path.join(outDir,'src/lib/meta.js'))
+    const {buildSchedulePlan}=require(path.join(outDir,'src/lib/schedulePlan.js'))
+    const data=upsertPlanMeta(['a','b','c'].map(id=>({id,title:id,status:'active',stages:[{id:'s'+id,tasks:[1,2,3].map(i=>({
+      id:id+i,title:id+i,status:'todo',priority:'high',dueDate:'2026-12-26',estimatedHours:40
+    }))}]})),{...defaultPlanMeta(),checkinTasks:[{id:'read',title:'阅读',weekdaysOnly:true}]})
+    const options={date:'2026-12-28',window:'09:00-18:00',reserve:15,cap:180,weights:{a:2,b:1},habits:{read:{minutes:30,start:'09:00'}}}
+    const plan=supervise(data,'2026-12-26','帮我安排一周任务',undefined,options)
+    const blocks=plan.action.changes.blocks
+    assert.ok(blocks.length>20&&blocks.length<=84)
+    assert.equal(blocks.filter(b=>b.taskId==='@habit:read').length,5)
+    assert.ok(blocks.every(b=>b.projectId!=='c'))
+    const count=id=>blocks.filter(b=>b.projectId===id).length
+    assert.ok(count('a')>count('b'))
+    const built=buildSchedulePlan(data,plan.action.changes)
+    assert.ok(built.ok)
+    assert.equal(built.projects.flatMap(p=>p.stages.flatMap(s=>s.tasks)).filter(t=>t.checkinId==='read').length,1)
+    assert.equal(data.length,4)
+    assert.ok(insights(data,'2026-12-26'))
+    assert.equal(buildSchedulePlan(built.projects,plan.action.changes).ok,false)
     assert.equal(JSON.stringify(projects),before)
   }
   {

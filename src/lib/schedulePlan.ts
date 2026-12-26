@@ -1,4 +1,6 @@
-import { inboxId } from './inbox'
+import { isCheckinActive } from './checkin'
+import { getPlanMeta } from './meta'
+import { captureTask, inboxStage, inboxId } from './inbox'
 import type { PlannedSlot, Project, Task } from '../types'
 import { dateToDayNumber, isDateString, isDateTimeLocal } from '../date'
 import { samePlannedSlot, taskSlots, withTaskSlots } from './plan'
@@ -123,8 +125,9 @@ export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePl
   })
   if (windows.some(window => window === null)) return { ok: false, error: '可用时间格式无效，请使用 HH:mm 且结束晚于开始' }
   if (!Array.isArray(plan.blocks) || plan.blocks.length === 0) return { ok: false, error: '没有可排期的任务' }
-  if (plan.blocks.length > AI_SCHEDULE_MAX_BLOCKS) {
-    return { ok: false, error: `一次最多排期 ${AI_SCHEDULE_MAX_BLOCKS} 个任务块` }
+  const limit = plan.week ? 84 : AI_SCHEDULE_MAX_BLOCKS
+  if (plan.blocks.length > limit) {
+    return { ok: false, error: `一次最多排期 ${limit} 个任务块` }
   }
 
   const batchTaskIds = new Set<string>()
@@ -132,13 +135,38 @@ export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePl
   const views: ScheduleBlockView[] = []
 
   for (const block of plan.blocks) {
+    // A weekly check-in reservation creates one linked inbox task only in the proposed document.
+    if (plan.week && block.taskId.startsWith('@habit:') && !projects.some(p=>p.stages.some(s=>s.tasks.some(t=>t.id===block.taskId)))) {
+      const id = block.taskId.slice(7)
+      const date = block.start.slice(0,10)
+      const meta = getPlanMeta([...projects])
+      const habit = meta.checkinTasks.find(h=>h.id===id)
+      const linked = schedulableProjects(next).flatMap(p=>p.stages.flatMap(s=>s.tasks)).filter(t=>t.checkinId===id)
+      if (!habit || block.projectId!==inboxId || block.stageId!==inboxStage || !isCheckinActive(habit,date) ||
+        meta.checkinRecords.some(r=>r.taskId===id && r.date===date) ||
+        linked.some(t=>taskSlots(t).some(s=>s.start.startsWith(date)))) return {ok:false,error:'打卡日期无效、已完成或已安排'}
+      if(!batchTaskIds.has(block.taskId)){
+        if(projects.some(p=>p.stages.some(s=>s.tasks.some(t=>t.checkinId===id))) ||
+           next.some(p=>p.stages.some(s=>s.tasks.some(t=>t.id===block.taskId)))) return {ok:false,error:'请先检查已有的关联打卡任务'}
+        next=captureTask(next,{id:block.taskId,title:'打卡 · '+habit.title,checkinId:id,status:'todo',priority:'medium',
+          description:'',startDate:'',dueDate:'',estimatedHours:0,completionCriteria:'',steps:[],cautions:[],subtasks:[],notes:[],resources:[]})
+      }
+    }
     const currentLive = schedulableProjects(next)
     const ref = findTaskRef(currentLive, block)
     if (!ref) return { ok: false, error: '任务不存在或项目不可排期' }
     const { task } = ref
     if (task.status === 'done') return { ok: false, error: `任务「${task.title}」已完成，不能排期` }
     const alreadyPlanned = taskSlots(task).length > 0
-    if (!plan.append && alreadyPlanned && !batchTaskIds.has(task.id)) {
+    if(plan.week && task.checkinId){
+      const date=block.start.slice(0,10)
+      const meta=getPlanMeta([...projects])
+      const habit=meta.checkinTasks.find(h=>h.id===task.checkinId)
+      if(!habit || !isCheckinActive(habit,date) || task.startDate>date ||
+         meta.checkinRecords.some(r=>r.taskId===habit.id&&r.date===date) ||
+         taskSlots(task).some(s=>s.start.startsWith(date))) return {ok:false,error:'打卡日期不可用或已安排'}
+    }
+    if (!(plan.week && task.checkinId) && !plan.append && alreadyPlanned && !batchTaskIds.has(task.id)) {
       return { ok: false, error: `任务「${task.title}」已有排期，当前版本不覆盖已有计划` }
     }
     if (!isDateTimeLocal(block.start) || !isDateTimeLocal(block.end)) {
