@@ -1,3 +1,4 @@
+import { FocusTaskPicker } from './focusTaskPicker'
 import {WorkLog,type WorkProps} from './workLog'
 import { useState } from 'react'
 import { BellRing, Check, Clock, Pause, Play, RotateCcw, Settings2, SkipForward, Square, Timer, Trash2, Zap } from 'lucide-react'
@@ -7,7 +8,7 @@ import { fmt } from '../lib/plan'
 import { weekStartOf } from '../lib/reviews'
 import { formatDuration } from '../lib/meta'
 import { nextPhase, phaseLabel, phaseMinutes } from '../lib/pomodoro'
-import { Modal, Progress, Select } from './common'
+import { Modal, Progress } from './common'
 
 export interface FocusTaskRef { project: Project; stage: Stage; task: Task }
 
@@ -15,8 +16,11 @@ const modeLabel: Record<PomodoroMode, string> = { focus: '专注', short: '短�
 
 type PermissionState = NotificationPermission | 'unsupported'
 
-export function FocusCenter({work,activeTimer,timerTask,timerSeconds,activePomodoro,pomodoroRemaining,settings,timeEntries,focusSessions,tasks,taskLabel,notificationPermission,onStartTimer,onPauseTimer,onResumeTimer,onFinishTimer,onStartPomodoro,onPausePomodoro,onResumePomodoro,onFinishEarly,onSkipPomodoro,onResetPomodoro,onRequestNotifications,onSaveSettings,onOpenTask,onDeleteTimeEntry,onDeleteFocusSession,onClose}:{work:WorkProps;activeTimer:ActiveTimer|null;timerTask:FocusTaskRef|null;timerSeconds:number;activePomodoro:ActivePomodoro|null;pomodoroRemaining:number;settings:PomodoroSettings;timeEntries:TimeEntry[];focusSessions:FocusSession[];taskLabel:(taskId:string)=>string;notificationPermission:PermissionState;onStartTimer:(taskId:string)=>void;onPauseTimer:()=>void;onResumeTimer:()=>void;onFinishTimer:()=>void;onStartPomodoro:(taskId:string)=>void;onPausePomodoro:()=>void;onResumePomodoro:()=>void;onFinishEarly:()=>void;onSkipPomodoro:()=>void;onResetPomodoro:()=>void;onRequestNotifications:()=>void;onSaveSettings:(settings:PomodoroSettings)=>void;onOpenTask:(taskId:string)=>void;onDeleteTimeEntry:(entry:TimeEntry)=>void;onDeleteFocusSession:(session:FocusSession)=>void;onClose:()=>void;tasks:{id:string;title:string}[]}) {
-  const [selectedTask,setSelectedTask] = useState('')
+export function FocusCenter({work,activeTimer,timerTask,timerSeconds,activePomodoro,pomodoroRemaining,settings,timeEntries,focusSessions,projects,taskLabel,notificationPermission,onStartTimer,onPauseTimer,onResumeTimer,onFinishTimer,onStartPomodoro,onPausePomodoro,onResumePomodoro,onFinishEarly,onSkipPomodoro,onResetPomodoro,onRequestNotifications,onSaveSettings,onOpenTask,onDeleteTimeEntry,onDeleteFocusSession,onClose}:{work:WorkProps;activeTimer:ActiveTimer|null;timerTask:FocusTaskRef|null;timerSeconds:number;activePomodoro:ActivePomodoro|null;pomodoroRemaining:number;settings:PomodoroSettings;timeEntries:TimeEntry[];focusSessions:FocusSession[];taskLabel:(taskId:string)=>string;notificationPermission:PermissionState;onStartTimer:(taskId:string)=>void;onPauseTimer:()=>void;onResumeTimer:()=>void;onFinishTimer:()=>void;onStartPomodoro:(taskId:string)=>void;onPausePomodoro:()=>void;onResumePomodoro:()=>void;onFinishEarly:()=>void;onSkipPomodoro:()=>void;onResetPomodoro:()=>void;onRequestNotifications:()=>void;onSaveSettings:(settings:PomodoroSettings)=>void;onOpenTask:(taskId:string)=>void;onDeleteTimeEntry:(entry:TimeEntry)=>void;onDeleteFocusSession:(session:FocusSession)=>void;onClose:()=>void;projects:Project[]}) {
+  const [selection,setSelectedTask] = useState('')
+  const tasks = projects.flatMap(project=>project.stages.flatMap(stage=>stage.tasks.filter(task=>task.status!=='done').map(task=>({project,stage,task}))))
+  const selectedTask = tasks.some(row=>row.task.id===selection) ? selection : ''
+  const picker = {tasks,timeEntries,focusSessions,value:selectedTask,onChange:setSelectedTask}
   const [draft,setDraft] = useState(settings)
   const [settingsOpen,setSettingsOpen] = useState(false)
   const [tab,setTab] = useState<'timer'|'pomodoro'|'history'|'manual'>(work.initial?'manual':'timer')
@@ -51,7 +55,7 @@ export function FocusCenter({work,activeTimer,timerTask,timerSeconds,activePomod
         </div>}
         {!activeTimer&&<div className="focus-start">
           <p className="form-hint">选择一个未完成任务开始计时。同一账号同一时间只允许一个计时器。</p>
-          <label>任务<Select value={selectedTask} onChange={e=>setSelectedTask(e.target.value)}><option value="">选择任务…</option>{tasks.map(option=><option key={option.id} value={option.id}>{option.title}</option>)}</Select></label>
+          <FocusTaskPicker {...picker}/>
           <button className="primary-btn" disabled={!selectedTask} onClick={()=>onStartTimer(selectedTask)}><Play size={15}/> 开始计时</button>
         </div>}
         <div className="focus-stats"><span><Clock size={15}/> 最近计时 {timeEntries.length} 条</span><span><Timer size={15}/> 今日专注 {todayFocusMinutes} 分钟</span><span><Timer size={15}/> 本周 {weekFocusMinutes} 分钟</span></div>
@@ -74,7 +78,7 @@ export function FocusCenter({work,activeTimer,timerTask,timerSeconds,activePomod
           </div>
           <div className="timer-actions">{activePomodoro.endsAt?<button className="primary-btn" onClick={onPausePomodoro}><Pause size={15}/> 暂停</button>:<button className="primary-btn" onClick={onResumePomodoro}><Play size={15}/> 继续</button>}<button className="secondary-btn" onClick={onFinishEarly}><Square size={13}/> 提前结束</button><button className="secondary-btn" onClick={onSkipPomodoro}><SkipForward size={15}/> 跳过</button><button className="text-btn pomodoro-reset" onClick={onResetPomodoro}><RotateCcw size={13}/> 重置</button></div>
         </div>:<div className="focus-start">
-          <label>关联任务<Select value={selectedTask} onChange={e=>setSelectedTask(e.target.value)}><option value="">不关联任务</option>{tasks.map(option=><option key={option.id} value={option.id}>{option.title}</option>)}</Select></label>
+          <FocusTaskPicker {...picker} optional/>
           <button className="primary-btn pomodoro-start" onClick={()=>onStartPomodoro(selectedTask)}><Zap size={15}/> 开始专注（{settings.focusMinutes} 分钟）</button>
           <p className="pomodoro-cycle-summary">专注 {settings.focusMinutes} 分钟 · 短休息 {settings.shortBreakMinutes} 分钟 · 每 {settings.longBreakEvery} 轮长休息 {settings.longBreakMinutes} 分钟</p>
         </div>}

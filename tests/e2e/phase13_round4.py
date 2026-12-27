@@ -169,24 +169,24 @@ def test_desktop_long_select_uses_modal(browser, url):
         seed_local_projects(page, url, [project])
         page.locator('button[aria-label="打开计时与专注"]').click()
         page.wait_for_selector(".focus-center", timeout=5000)
-        page.locator(".focus-start .select-trigger").click()
-        page.wait_for_selector(".select-modal", timeout=3000)
+        page.locator(".focus-start .focus-choice").click()
+        page.wait_for_selector(".focus-options", timeout=3000)
         assert page.locator(".select-popover").count() == 0
-        modal = page.locator(".select-modal")
+        modal = page.locator(".focus-options")
         assert_inside(modal.bounding_box(), 1440, 900, "desktop long select")
-        assert modal.locator(".select-search input").is_visible()
-        options = modal.locator(".select-option")
+        assert modal.locator(".focus-search input").is_visible()
+        options = modal.locator("button[aria-pressed]")
         assert options.count() == 15, options.count()
-        scroll = modal.locator(".select-options").evaluate("el => { el.scrollTop = 80; return { scroll: el.scrollHeight, client: el.clientHeight, top: el.scrollTop } }")
+        scroll = modal.locator(".focus-results").evaluate("el => { el.scrollTop = 80; return { scroll: el.scrollHeight, client: el.clientHeight, top: el.scrollTop } }")
         assert scroll["scroll"] > scroll["client"] and scroll["top"] > 0, scroll
-        modal.locator(".select-search input").fill("任务 013")
+        modal.locator(".focus-search input").fill("任务 013")
         page.wait_for_timeout(100)
-        assert modal.locator(".select-option").count() == 1
+        assert modal.locator("button[aria-pressed]").count() == 1
         page.keyboard.press("Enter")
-        page.wait_for_selector(".select-modal", state="detached", timeout=3000)
+        page.wait_for_selector(".focus-options", state="detached", timeout=3000)
         page.wait_for_timeout(80)
-        assert "任务 013" in page.locator(".focus-start .select-trigger").inner_text()
-        assert page.locator(".focus-start select").input_value() == "r4-long-t13"
+        assert "任务 013" in page.locator(".focus-start .focus-choice").inner_text()
+        assert page.locator(".focus-start .focus-choice").get_attribute("data-task-id") == "r4-long-t13"
         assert not errors, errors
         print("PASS desktop long select uses a scrollable searchable modal and keyboard Enter")
     finally:
@@ -245,24 +245,24 @@ def test_mobile_select_modal(browser, url):
         # Long mobile list: search, inner scrolling, keyboard commit.
         page.locator('button[aria-label="打开计时与专注"]').click()
         page.wait_for_selector(".focus-center", timeout=5000)
-        trigger = page.locator(".focus-start .select-trigger")
+        trigger = page.locator(".focus-start .focus-choice")
         trigger.click()
-        page.wait_for_selector(".select-modal", timeout=3000)
-        modal = page.locator(".select-modal")
+        page.wait_for_selector(".focus-options", timeout=3000)
+        modal = page.locator(".focus-options")
         assert_inside(modal.bounding_box(), 390, 844, "mobile long select")
-        search = modal.locator(".select-search input")
+        search = modal.locator(".focus-search input")
         assert search.is_visible()
-        options = modal.locator(".select-options")
+        options = modal.locator(".focus-results")
         metrics = options.evaluate("el => { el.scrollTop = 60; return { scroll: el.scrollHeight, client: el.clientHeight, top: el.scrollTop } }")
         assert metrics["scroll"] > metrics["client"] and metrics["top"] > 0, metrics
         search.fill("任务 013")
         page.wait_for_timeout(100)
-        assert modal.locator(".select-option").count() == 1
+        assert modal.locator("button[aria-pressed]").count() == 1
         page.keyboard.press("Enter")
-        page.wait_for_selector(".select-modal", state="detached", timeout=3000)
+        page.wait_for_selector(".focus-options", state="detached", timeout=3000)
         page.wait_for_timeout(80)
         assert "任务 013" in trigger.inner_text()
-        assert page.locator(".focus-start select").input_value() == "r4-mobile-t13"
+        assert page.locator(".focus-start .focus-choice").get_attribute("data-task-id") == "r4-mobile-t13"
         assert overflow(page) <= 1
         assert not errors, errors
         print("PASS mobile select modal: sizing, backdrop/Esc, search, scroll, keyboard and native sync")
