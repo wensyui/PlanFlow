@@ -28,9 +28,11 @@ def week(browser, url, state):
         modal.get_by_role("button",name="生成七天预览").click()
         page.get_by_text("查看诊断").last.wait_for(timeout=8000)
         assert "Failed to fetch" not in page.locator("body").inner_text()
+        assert page.locator(".agenda-days").is_visible()
+        assert page.get_by_role("button",name="确认排期").count()==0
         page.get_by_role("button",name="重试",exact=True).last.click()
         modal.get_by_role("button",name="生成七天预览").click()
-        page.locator(".agenda-days").wait_for(timeout=12000)
+        page.get_by_role("button",name="确认排期").wait_for(timeout=12000)
         body=state["chat_requests"][-1]
         assert failed[0]["clientMessageId"]==body["clientMessageId"]
         assert "context" not in body and "messages" not in body

@@ -6,6 +6,7 @@ import type { ScheduleActionCandidate } from '../../../lib/ai/actions'
 import type { AiActionPreviewStatus } from './aiActionPreview'
 
 interface AiSchedulePreviewProps {
+  readOnly?:boolean
   shortfalls: string[]
   breaks?: import('../../../lib/ai/agent/preferences').DailyBreak[]
   candidate: ScheduleActionCandidate
@@ -23,6 +24,7 @@ function timeOf(value: string): string {
 }
 
 export function AiSchedulePreview({
+  readOnly,
   shortfalls,
   breaks,
   candidate,
@@ -62,7 +64,7 @@ export function AiSchedulePreview({
           <CalendarDays size={14}/> {candidate.date}{candidate.week?' 至 '+days[6].slice(5):''} · 可用 {candidate.windows.map(window => `${window.start}–${window.end}`).join('、')}
         </p>
       </div>
-      <span className={`ai-op-badge ${expired ? 'danger' : ''}`}>{expired?'已过期':status==='applied'?'已排期':status==='cancelled'?'已取消':'待确认'}</span>
+      <span className={`ai-op-badge ${expired ? 'danger' : ''}`}>{readOnly?'本地预览':expired?'已过期':status==='applied'?'已排期':status==='cancelled'?'已取消':'待确认'}</span>
     </div>
 
     <div className="agenda">
@@ -89,7 +91,7 @@ export function AiSchedulePreview({
       {candidate.week&&<button type="button" className="text-btn" onClick={()=>setAll(!all)}>{all?'只看选中日期':'查看全部七天'}</button>}
       {candidate.blocks.some(b=>b.taskId.startsWith('@habit:'))&&<p>未关联任务的打卡将创建关联的收集箱任务。</p>}
     </div>
-    {status==='preview'&&<p className="ai-op-note">确认后写入，预览 10 分钟内有效。</p>}
+    {!readOnly&&status==='preview'&&<p className="ai-op-note">确认后写入，预览 10 分钟内有效。</p>}
 
     {shortfalls.length > 0 && <details className="ai-op-note">
       <summary>未排入或未排满的任务（{shortfalls.length}）</summary>
@@ -105,7 +107,7 @@ export function AiSchedulePreview({
     {status === 'cancelled' && <div className="ai-op-result muted" role="status"><ShieldAlert size={15}/><span>已取消，不会写入任何数据。</span></div>}
     {status === 'applying' && <div className="ai-op-result muted" role="status"><Loader2 size={15} className="ai-spinner"/><span>正在应用并重新校验…</span></div>}
 
-    <div className="ai-op-actions">
+    {!readOnly&&<div className="ai-op-actions">
       {(status === 'applied' || status === 'cancelled' || expired) && <button type="button" className="secondary-btn small" onClick={onReset}>关闭候选</button>}
       {status === 'failed' && <>
         <button type="button" className="secondary-btn small" onClick={onCancel}>取消</button>
@@ -115,6 +117,6 @@ export function AiSchedulePreview({
         <button type="button" className="secondary-btn small" onClick={onCancel}>取消</button>
         <button type="button" className="primary-btn small" disabled={conflict} onClick={onConfirm}>确认排期</button>
       </>}
-    </div>
+    </div>}
   </section>
 }

@@ -110,7 +110,7 @@ try {
     assert.equal(dayPlan().blocks[0].taskId,'test')
     const fullExisting=weekly()
     assert.equal(fullExisting.blocks[0].taskId,'test')
-    assert.equal(fullExisting.blocks[0].start,'2026-12-28T12:00')
+    assert.equal(fullExisting.blocks[0].start,'2026-12-28T12:15')
     assert.equal(first.status,'doing')
     assert.equal(first.actualHours,1)
     assert.equal(first.completedAt,undefined)
@@ -137,10 +137,10 @@ try {
     workload[0].stages[0].tasks[0].estimatedHours=4
     workload[1].stages[0].tasks[0].estimatedHours=2.5
     const limited=schedule(180)
-    assert.deepEqual(totals(limited.action.changes.blocks),[240,150,810])
+    assert.deepEqual(totals(limited.action.changes.blocks),[240,150,840])
     assert.ok(limited.trace.some(r=>r.result.includes('达到单任务上限')))
     const filled=schedule(0)
-    assert.deepEqual(totals(filled.action.changes.blocks),[240,150,810])
+    assert.deepEqual(totals(filled.action.changes.blocks),[240,150,840])
     const {dailyLimit}=require(path.join(outDir,'src/lib/ai/agent/week.js'))
     assert.deepEqual([0.4,0.69,0.7,1].map(w=>dailyLimit(0,w)),[180,180,360,360])
     assert.equal(dailyLimit(90,1),90)
@@ -165,7 +165,43 @@ try {
     const paused=schedule(0)
     assert.ok(paused.action.changes.blocks.every(b=>b.projectId!=='b'))
     assert.ok(paused.trace.some(row=>row.result.includes('前序任务已暂停')))
-    assert.equal(totals(paused.action.changes.blocks)[2],450)
+    assert.equal(totals(paused.action.changes.blocks)[2],900)
+    // Wednesday: 30 min check-in, 3 h preparation, 1 h research. The remaining
+    // hour of preparation keeps the interview locked until Thursday.
+    const wednesday=upsertPlanMeta([
+      {id:'job',title:'求职',status:'active',stages:[{id:'s',tasks:[
+        {id:'prep',title:'技术准备',estimatedHours:4,status:'todo'},
+        {id:'mock',title:'模拟面试',estimatedHours:3,status:'todo'}]}]},
+      {id:'thesis',title:'毕设',status:'active',stages:[{id:'t',tasks:[
+        {id:'exp',title:'基线实验',estimatedHours:20,status:'todo'}]}]}
+    ],{...defaultPlanMeta(),checkinTasks:[{id:'apply',title:'提交申请'}]})
+    const wed=supervise(wednesday,'2026-12-29','安排一周任务',prefs,{...options,date:'2026-12-30',
+      weights:{job:6,thesis:1},cap:180,window:'10:00-23:30',habits:{apply:{minutes:30,start:'10:00'}}})
+    const wedBlocks=wed.action.changes.blocks.filter(b=>b.start.startsWith('2026-12-30'))
+    assert.equal(wedBlocks.reduce((n,b)=>n+minutes(b.end)-minutes(b.start),0),390)
+    assert.equal(wed.action.changes.blocks.find(b=>b.taskId==='mock').start.slice(0,10),'2026-12-31')
+    assert.ok(wed.trace.some(r=>r.result.includes('技术准备」达到单任务上限 3h')&&r.result.includes('12-30 1h')))
+    assert.ok(wed.trace.some(r=>r.result.includes('毕设补位 2h')))
+    const checkBreaks=blocks=>{
+      let end='',run=0
+      for(const block of blocks){
+        if(block.start!==end) run=0
+        run+=minutes(block.end)-minutes(block.start)
+        assert.ok(run<=90,JSON.stringify(block))
+        end=block.end
+      }
+    }
+    checkBreaks(wed.action.changes.blocks)
+    checkBreaks(withFollowups)
+    wednesday[0].stages[0].tasks.push({id:'extra',title:'独立资料收集',status:'todo',estimatedHours:3,allowParallel:true,
+      priority:'low',dueDate:'2027-01-05'})
+    const independent=supervise(wednesday,'2026-12-29','安排一周任务',prefs,{...options,date:'2026-12-30',
+      weights:{job:6,thesis:1},cap:180,window:'10:00-23:30',habits:{apply:{minutes:30,start:'10:00'}}})
+    const firstDay=independent.action.changes.blocks.filter(b=>b.start.startsWith('2026-12-30'))
+    assert.equal(firstDay.filter(b=>b.taskId==='extra').reduce((n,b)=>n+minutes(b.end)-minutes(b.start),0),180)
+    assert.equal(firstDay.filter(b=>b.taskId==='exp').reduce((n,b)=>n+minutes(b.end)-minutes(b.start),0),60)
+    assert.ok(!firstDay.some(b=>b.taskId==='mock'))
+    checkBreaks(firstDay)
     const plan=supervise(data,'2026-12-26','帮我安排一周任务',undefined,options)
     const blocks=plan.action.changes.blocks
     assert.ok(blocks.length>20&&blocks.length<=84)

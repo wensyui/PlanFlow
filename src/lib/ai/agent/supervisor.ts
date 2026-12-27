@@ -109,7 +109,7 @@ export function supervise(projects:Project[],today:string,text:string,prefs?:Pla
   const windows=window.split('、').map(w=>{const [start,end]=w.split('-');return {start,end}})
   if(performance.now()-start>250 || data.occupied.length+jobs.length>5000) return {error:"任务较多，请缩小项目范围后重试"}
   const {blocks,warnings}=allocate(projects,jobs,data.occupied,date,windows,prefs,options,today)
-  if(warnings.length) record('未安排',warnings.join('、'))
+  if(warnings.length) record('未安排',warnings.join('\n'))
   if(!blocks.length) return {error:warnings.join('、') || '没有可用空档或可排任务。请检查估时、开始日期与休息偏好，已有排程保持不变。'}
   record('时间管理',blocks.length+' 个时间块，保留已有安排和固定休息')
   const bookedIds=new Set(projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.filter(t=>taskSlots(t).length).map(t=>t.id))))

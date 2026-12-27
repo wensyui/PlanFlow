@@ -126,6 +126,7 @@ interface ChatMessage {
   createdAt: string
   errorCode?: string | null
   errorMessage?: string | null
+  weekDraft?:AiActionProposal
   diagnostic?:string
   retryText?: string
   scheduleScope?: NextStep['taskRefs']
@@ -381,7 +382,7 @@ function AssistantOperation({
   }
   if (built.kind === 'action' && built.candidate.kind === 'schedule') {
     const plan = built.candidate.candidate
-    return <AiSchedulePreview breaks={preferences?.breaks}
+    return <AiSchedulePreview readOnly={!!message.weekDraft} breaks={preferences?.breaks}
       shortfalls={message.scheduleScope && status === 'preview' ? scheduleShortfalls(projects, message.scheduleScope, plan.date, plan.blocks,today) : []}
       candidate={built.candidate.candidate}
       status={status}
@@ -1160,6 +1161,7 @@ export function AiAssistantPage({
       id: assistantId,
       role: 'assistant',
       team:team?.trace,
+      weekDraft:team?.action,
       retryText: flow.retryText(turn),
       scheduleScope,
       retryStep: step,
@@ -1177,7 +1179,7 @@ export function AiAssistantPage({
     nearBottomRef.current = true
     setNearBottom(true)
     localConversationChangedRef.current = true
-    setMessages(prev => [...prev, userMessage, assistantMessage])
+    setMessages(prev => [...prev.map(m=>team?.action&&m.weekDraft&&m.status==='error'?{...m,weekDraft:undefined}:m), userMessage, assistantMessage])
     try {
       if (useAgent) {
         const guard = () => {
@@ -1252,7 +1254,7 @@ export function AiAssistantPage({
           return response
         },rows=>{if(flow.connected(turn)&&isAiCacheEpochCurrent(epoch)) patchAssistant(assistantId,{team:rows})},expertCache.current,JSON.stringify([configId,model,epoch]))
         if(!flow.connected(turn)||!isAiCacheEpochCurrent(epoch)) return
-        if(refined) suggestedAction=refined
+        if(refined){suggestedAction=refined;patchAssistant(assistantId,{weekDraft:refined})}
       }
       if(team?.action){
         const key=JSON.stringify([question,suggestedAction])
@@ -1272,6 +1274,7 @@ export function AiAssistantPage({
         onEvent: event => {
           if (controller.signal.aborted) return
           if (event.event === 'operation') {
+            if(team?.action) patchAssistant(assistantId,{weekDraft:undefined})
             const data = event.data as { proposalId?: string; operation?: { type?: string } }
             if (schedule?.revised && scheduleSource?.operation) {
               if (!data.proposalId || data.proposalId === scheduleSource.operation.proposalId || data.operation?.type !== 'schedule.plan') throw new Error('排程更新失败，已保留原预览。')
@@ -1327,9 +1330,11 @@ export function AiAssistantPage({
           ? navigator.onLine?'无法连接 AI 服务，请检查网络后重试。':'当前离线，请联网后重试。':raw
         const diagnostic=['阶段 '+(team?'保存周计划候选':'对话请求'),'错误 '+(code||'unknown'),'耗时 '+Math.round(performance.now()-requestStart)+'ms',
           navigator.onLine?'浏览器在线':'浏览器离线',matchMedia('(display-mode: standalone)').matches?'PWA':'浏览器',team?weekRetry.current?.id:''].filter(Boolean).join(' · ')
-        patchAssistant(assistantId,{diagnostic})
+        if(team?.action && !useAgent){
+          patchAssistant(assistantId,{diagnostic,usage:turnUsage(),errorMessage:message})
+        }else patchAssistant(assistantId,{diagnostic})
         patchAssistant(assistantId, { status: 'error', errorMessage: message, errorCode: code || 'stream_error' })
-        if (!useAgent) setSendError(message)
+        if (!useAgent && !team) setSendError(message)
       }
     } finally {
       if (flow.owns(turn)) {
@@ -1485,13 +1490,17 @@ export function AiAssistantPage({
           : messages.map((message, index) => <div key={message.id} id={`assistant-${message.id}`} className={`ai-assistant-message ${message.role} ${message.status}`}>
               {message.role === 'assistant' && <div className="ai-assistant-message-head"><AiAssistantMark size={13}/> <b>{message.analysis ? 'PlanFlow Agent' : 'AI 助手'}</b>{message.model && <span>{message.model}</span>}</div>}
               {message.team && <details className="agent-team"><summary>{message.team[message.team.length-1]?.role==='本地回退'?'AI 复核未完成，已保留本地方案':message.team[message.team.length-1]?.result==='正在分析…'?message.team[message.team.length-1].role+'中…':message.team.some(r=>r.role==='模型用量')?'AI 复核结束':'本地排程'} · 查看过程</summary>
-                {message.team.map(row=><div key={row.role}><b>{row.role}</b> {row.result}</div>)}</details>}
+                {message.team.filter(r=>r.role!=='未安排'&&r.role!=='容量提示').map(row=><div key={row.role}><b>{row.role}</b> {row.result}</div>)}</details>}
               {message.team?.filter(r=>r.role==='未安排'||r.role==='容量提示').map(r=>
-                <div className="week-warning" key={r.role}>{r.result}</div>)}
+                <details className="week-warning" key={r.role}><summary>{r.role==='未安排'?'查看补位、空档和未安排原因':r.result}</summary>{r.role==='未安排'?r.result.split('\n').map((note,i)=><div key={i}>{note}</div>):'可调整期限或规划范围后再试。'}</details>)}
               {message.agent && <AgentProgress answered={index < messages.length - 1} data={message.agent} running={message.status === 'streaming'}/>}
               <div className="ai-assistant-bubble">
                 {message.role === 'user'
                   ? <p className="ai-assistant-user-text">{message.content}</p>
+                  : message.weekDraft&&message.status==='streaming'
+                    ? <span>本地排程已生成，正在保存候选…</span>
+                  : message.weekDraft&&message.status==='error'
+                    ? <span>候选保存未确认，已保留只读预览。{message.errorCode==='timeout'?'等待服务器响应超时。':message.errorMessage}</span>
                   : message.content
                     ? <AiMarkdown content={message.content}/>
                     : message.status === 'streaming'
@@ -1521,9 +1530,9 @@ export function AiAssistantPage({
                   {message.agent.choices.map(choice => <button key={choice} type="button" onClick={() => void sendQuestion(choice)}>{choice}</button>)}
                   <button type="button" onClick={() => void sendQuestion('结束追问')}>结束追问</button>
                 </div>}
-              {message.role === 'assistant' && message.operation && <AssistantOperation preferences={preferences} drafts={batchDrafts.current} sending={sending}
+              {message.role === 'assistant' && (message.operation || (message.weekDraft && ['streaming','error'].includes(message.status))) && <AssistantOperation preferences={preferences} drafts={batchDrafts.current} sending={sending}
                 onReview={canSuggest && !flow.reader && !draft ? step => void sendQuestion('', undefined, step) : undefined}
-                message={message}
+                message={message.weekDraft?{...message,operation:{proposalId:'local-'+message.id,operation:message.weekDraft,state:'pending'}}:message}
                 projects={projects}
                 today={today}
                 activeProjectId={activeProjectId}

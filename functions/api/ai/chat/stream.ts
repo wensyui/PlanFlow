@@ -64,6 +64,8 @@ function streamResponse(
   )
   const run = async () => {
     try {
+      // Flush the authenticated connection before conversation storage round trips.
+      if (input.suggestedAction) await writer.write(new TextEncoder().encode(': ready\n\n'))
       for await (const event of runAiChatStream(userId, input, deps)) {
         try {
           await writer.write(encodeAiChatSseEvent(event.event, event.data))
