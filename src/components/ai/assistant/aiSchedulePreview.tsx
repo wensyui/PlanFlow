@@ -47,6 +47,12 @@ export function AiSchedulePreview({
   const taskCount = new Set(candidate.blocks.map(block => block.taskId)).size
   const minuteOf = (value: string) => Number(value.slice(11, 13)) * 60 + Number(value.slice(14, 16))
   const duration = (block: ScheduleActionCandidate['blocks'][number]) => (minuteOf(block.end) - minuteOf(block.start)) / 60
+  const late = new Map<string,string>()
+  for (const block of groups.flat()) {
+    if (block.deadline && block.start.slice(0,10)>block.deadline) {
+      late.set(block.taskId, block.taskTitle+' · '+block.projectTitle+'，最早期限 '+block.deadline+'，安排至 '+block.end.slice(0,10))
+    }
+  }
   const allocation=new Map<string,{title:string;hours:number;color:string}>()
   for(const block of candidate.blocks){
     const entry=allocation.get(block.projectId)??{title:block.projectTitle,hours:0,color:block.projectColor||'var(--accent)'}
@@ -93,6 +99,10 @@ export function AiSchedulePreview({
     </div>
     {!readOnly&&status==='preview'&&<p className="ai-op-note">确认后写入，预览 10 分钟内有效。</p>}
 
+    {late.size > 0 && <details className="ai-op-note">
+      <summary>{late.size} 项任务晚于任务、阶段或项目期限</summary>
+      <ul>{Array.from(late,([id,note])=><li key={id}>{note}</li>)}</ul>
+    </details>}
     {shortfalls.length > 0 && <details className="ai-op-note">
       <summary>未排入或未排满的任务（{shortfalls.length}）</summary>
       <ul>{shortfalls.map((note, index) => <li key={index}>{note}</li>)}</ul>

@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import {weekReview} from '../../../lib/ai/agent/weekReview'
+import {loadWeekDefaults,saveWeekDefaults} from '../../../lib/ai/agent/preferences'
+import { useMemo, useState } from 'react'
 import { Modal, Select } from '../../common'
 import type { Project } from '../../../types'
 import { getPlanMeta } from '../../../lib/meta'
@@ -10,12 +12,16 @@ import {remainingMinutes} from '../../../lib/taskOrder'
 import { weekStart,offset,type WeekOptions } from '../../../lib/ai/agent/week'
 import { isCheckinActive } from '../../../lib/checkin'
 
-export function WeekSetup({projects,today,question,preferences,last,close,confirm}:{projects:Project[];today:string;question:string;preferences?:PlanningPreferences;last?:WeekOptions;close:()=>void;confirm:(o:WeekOptions)=>void}){
+export function WeekSetup({userId,projects,today,question,preferences,last,close,confirm}:{userId?:string|null;projects:Project[];today:string;question:string;preferences?:PlanningPreferences;last?:WeekOptions;close:()=>void;confirm:(o:WeekOptions)=>void}){
   const list=schedulableProjects(projects).filter(p=>['active','todo'].includes(p.status)&&p.stages.some(s=>s.tasks.some(t=>!t.checkinId&&['doing','todo'].includes(t.status)&&(!taskSlots(t).length||remainingMinutes(t,today)>0))))
   const suggested=Object.fromEntries(list.map(p=>[p.id,p.priority==='high'?3:p.priority==='medium'?2:1]))
-  const [mode,setMode]=useState(last?'自定权重':'优先级推荐')
+  const review=useMemo(()=>weekReview(projects,today),[projects,today])
+  const [saved]=useState(()=>userId?loadWeekDefaults(userId):undefined)
+  const [remember,setRemember]=useState(!!saved)
+  const defaults=last??saved
+  const [mode,setMode]=useState(defaults?'自定权重':'优先级推荐')
   const [o,set]=useState<WeekOptions>(()=>({
-    date:weekStart(today,question),weights:last?.weights??suggested,habits:last?.habits??{},cap:last?.cap??0,reserve:last?.reserve??15,expert:false,
+    date:weekStart(today,question),weights:defaults?.weights??suggested,habits:last?.habits??{},cap:defaults?.cap??0,reserve:defaults?.reserve??15,expert:false,
     weekdays:last?.weekdays??!!preferences?.weekdays,
     window:scheduleRanges(question).window||last?.window||(preferences?preferences.start+'-'+preferences.end:'09:00-12:00、14:00-18:00')
   }))
@@ -27,9 +33,22 @@ export function WeekSetup({projects,today,question,preferences,last,close,confir
     const ranges=scheduleRanges(o.window)
     if(!o.date||o.date<today||!ranges.count||ranges.count>8||ranges.rest.trim()||ranges.window.split('、').some(w=>w.slice(0,5)>=w.slice(6)||w.split('-').some(t=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))) return setError('请检查开始日期和可用时段，例如 09:00-12:00、14:00-18:00')
     if(!total&&!habits.some(h=>o.habits[h.id]?.minutes)) return setError('至少选择一个项目或打卡')
-    confirm({...o,window:ranges.window})
+    const weights=Object.fromEntries(list.map(p=>[p.id,o.weights[p.id]||0]))
+    const selected=Object.fromEntries(habits.filter(h=>o.habits[h.id]?.minutes).map(h=>[h.id,o.habits[h.id]]))
+    const options={...o,weights,habits:selected,window:ranges.window}
+    if(userId && (remember||saved)){
+      try{saveWeekDefaults(userId,remember?options:undefined)}
+      catch{return setError('无法保存周计划偏好，请检查浏览器存储权限')}
+    }
+    confirm(options)
   }
   return <Modal title="安排这一周" onClose={close}><div className="week-setup">
+    {(review.count>0||review.missed.length>0)&&<details className="ai-op-note" open={review.buffer||undefined}>
+      <summary>执行复盘 · 近 7 天完成 {review.count} 项{review.missed.length>0?' · '+review.missed.length+' 项过期未完成':''}</summary>
+      <p>{review.summary}。仅统计当前非暂停、非归档项目的普通任务。</p>
+      {review.missed.length>0&&<><b>最后一个排期已过，仍未完成</b><ul>{review.missed.map((item,i)=><li key={i}>{item}</li>)}</ul></>}
+      {review.buffer&&o.reserve<25&&<button type="button" className="text-btn" onClick={()=>update({reserve:25})}>过半实测任务超时，改为每天预留 25%</button>}
+    </details>}
     <label>从哪天开始<input type="date" min={today} value={o.date} onChange={e=>update({date:e.target.value})}/></label>
     <label>每天可用时段<input value={o.window} onChange={e=>update({window:e.target.value})}/></label>
     <small>保留已有排程{preferences?.breaks?.length?' · 固定休息 '+preferences.breaks.map(b=>b.start+'–'+b.end).join('、'): ' · 用顿号分隔多个时段，避开用餐和休息'}</small>
@@ -55,6 +74,8 @@ export function WeekSetup({projects,today,question,preferences,last,close,confir
         <option value="0">不占时间</option>{[15,30,45,60,90].map(n=><option key={n} value={n}>{n} 分钟</option>)}</Select>
         {!!cfg.minutes&&<Select aria-label={h.title+'开始时间'} value={cfg.start} onChange={e=>change(cfg.minutes,e.target.value)}><option value="">灵活</option>{Array.from({length:96},(_,n)=>new Date(n*900000).toISOString().slice(11,16)).map(t=><option key={t} value={t}>{t}</option>)}</Select>}</div>
     })}
+    {userId&&<label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/> 在此设备记住项目权重、每日预留和单任务上限</label>}
+    {saved&&!remember&&<small>生成预览时清除已保存的周计划偏好。</small>}
     <label><input type="checkbox" checked={o.expert} onChange={e=>update({expert:e.target.checked})}/> 请 AI 复核重点任务（最多 3 次模型调用）</label>
     <small>{o.expert?'仅发送匿名工时、优先级和日期摘要。':'本地排程不消耗 DeepSeek Token，候选会保存到云端对话。'}</small>
     {error&&<span role="alert">{error}</span>}

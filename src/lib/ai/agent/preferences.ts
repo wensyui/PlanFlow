@@ -37,7 +37,7 @@ export function loadPreferences(id: string | null): PlanningPreferences | undefi
 
 export function savePreferences(id: string, preferences?: PlanningPreferences) {
   if (preferences) localStorage.setItem(key(id), JSON.stringify(preferences))
-  else localStorage.removeItem(key(id))
+  else { localStorage.removeItem(key(id)); saveWeekDefaults(id) }
 }
 
 export type MemoryCommand = { kind: 'view' | 'clear' } | { kind: 'save'; value: PlanningPreferences } | { kind: 'help'; message: string }
@@ -106,4 +106,23 @@ export function memoryCommand(input: string, current?: PlanningPreferences): Mem
     fields.add('clock')
   }
   return validPreferences(value) ? {kind:'save',value} : help('请按 15 分钟设置同一天的时段，结束时间需晚于开始时间。')
+}
+
+type WeekDefaults = Pick<import('./week').WeekOptions,'weights'|'cap'|'reserve'>
+const weekKey=(id:string)=>'planflow-week-defaults-v1:'+id
+
+export function saveWeekDefaults(id:string,value?:WeekDefaults){
+  if(!value) return localStorage.removeItem(weekKey(id))
+  const {weights,cap,reserve}=value
+  localStorage.setItem(weekKey(id),JSON.stringify({weights,cap,reserve}))
+}
+
+export function loadWeekDefaults(id:string):WeekDefaults|undefined{
+  try{
+    const {weights,cap,reserve}=JSON.parse(localStorage.getItem(weekKey(id))||'null')
+    if(![0,90,180,240,360,540].includes(cap)||![0,5,15,25].includes(reserve)) return
+    if(!weights||typeof weights!=='object'||Array.isArray(weights)) return
+    if(!Object.values(weights).every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=100)) return
+    return {weights,cap,reserve}
+  }catch{return}
 }

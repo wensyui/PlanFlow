@@ -35,6 +35,28 @@ try {
       {id:'t',title:'private',status:'todo',priority:'high',estimatedHours:2},
       {id:'busy',status:'doing',plannedStart:'2026-12-28T09:00',plannedEnd:'2026-12-28T09:30'}
     ]}]}]
+    const {weekReview}=require(path.join(outDir,'src/lib/ai/agent/weekReview.js'))
+    const history=structuredClone(projects)
+    const tasksForReview=history[0].stages[0].tasks
+    for(const [date,actual] of [['20',2],['25',3],['26',1],['19',2],['27',2]]){
+      tasksForReview.push({status:'done',completedAt:'2026-12-'+date,actualHours:actual,estimatedHours:1})
+    }
+    tasksForReview.push({title:'missed',status:'todo',plannedStart:'2026-12-25T09:00',plannedEnd:'2026-12-25T10:00'})
+    const recap=weekReview(history,'2026-12-26')
+    assert.deepEqual([recap.count,recap.prior,recap.overruns,recap.buffer,recap.missed.length],[3,1,2,true,1])
+    tasksForReview.find(t=>t.completedAt==='2026-12-26').actualHours=0
+    assert.equal(weekReview(history,'2026-12-26').buffer,false)
+    const memory=require(path.join(outDir,'src/lib/ai/agent/preferences.js'))
+    const store=new Map()
+    globalThis.localStorage={setItem:(k,v)=>store.set(k,v),getItem:k=>store.get(k),removeItem:k=>store.delete(k)}
+    try{
+      const defaults={weights:{app:2,study:1},cap:180,reserve:25}
+      memory.saveWeekDefaults('a',{...defaults,expert:true,habits:{private:1}})
+      assert.deepEqual(memory.loadWeekDefaults('a'),defaults)
+      assert.equal(memory.loadWeekDefaults('b'),undefined)
+      memory.savePreferences('a')
+      assert.equal(memory.loadWeekDefaults('a'),undefined)
+    }finally{delete globalThis.localStorage}
     const before=JSON.stringify(projects)
     const team=supervise(projects,'2026-12-26','重新安排下周计划 09:00-11:00',{breaks:[{start:'10:00',end:'11:00'}]})
     assert.deepEqual(team.action.changes.blocks.map(b=>b.start),['2026-12-28T09:30','2026-12-29T09:00','2026-12-30T09:00'])
@@ -56,6 +78,15 @@ try {
       usage:{totalTokens:120},reply:JSON.stringify({note:'ok',index:0,parts:[60,60],approve:true})
     }),r=>rows=r)
     assert.deepEqual(refined.changes.blocks.map(b=>b.start),['2026-12-28T09:30','2026-12-29T09:00','2026-12-29T09:30','2026-12-30T09:00'])
+    assert.equal(team.action.changes.blocks.length,3)
+    for(const override of [{estimatedHours:100},{dueDate:'2026-12-27'}]){
+      const copy=structuredClone(projects)
+      Object.assign(copy[0].stages[0].tasks[0],override)
+      const local=supervise(copy,'2026-12-26','安排下周计划 09:00-11:00')
+      let calls=0
+      assert.equal(await collaborate(local,new AbortController().signal,async()=>{calls++},()=>{}),local.action)
+      assert.equal(calls,0)
+    }
     const {scheduleSuggestion}=require(path.join(outDir,'src/lib/ai/agent/nextAction.js'))
     const shifted=scheduleSuggestion(projects,'2026-12-26','整体推迟半小时',refined,[])
     assert.equal(shifted.action.changes.blocks[3].start,'2026-12-30T09:30')
@@ -86,6 +117,16 @@ try {
     const seq=weekly()
     assert.equal(seq.blocks[0].taskId,'dev')
     assert.equal(seq.blocks.find(b=>b.taskId==='test').start,'2026-12-29T10:00')
+    const reviewChain=structuredClone(chain)
+    const firstTask=reviewChain[0].stages[0].tasks[0]
+    assert.equal(buildSchedulePlan(chain,seq).blocks.at(-1).deadline,'2026-12-27')
+    firstTask.startDate='2026-12-29'
+    assert.match(buildSchedulePlan(reviewChain,seq).error,/最早可安排/)
+    firstTask.startDate=''
+    firstTask.estimatedHours=3.5
+    assert.match(buildSchedulePlan(reviewChain,seq).error,/剩余估时/)
+    firstTask.status='paused'
+    assert.match(buildSchedulePlan(reviewChain,seq).error,/暂停/)
     const reversed={...seq,blocks:seq.blocks.filter(b=>b.taskId==='test')}
     assert.match(buildSchedulePlan(chain,reversed).error,/3.4/)
     chain[0].stages[1].tasks[0].allowParallel=true

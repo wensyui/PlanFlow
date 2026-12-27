@@ -18,6 +18,9 @@ def week(browser, url, state):
         page.locator(".select-option").filter(has_text="自定权重").last.click()
         assert modal.locator('input[type="number"]').count()==2
         assert "按权重" in modal.inner_text()
+        remember=modal.get_by_label("在此设备记住项目权重",exact=False)
+        assert not remember.is_checked()
+        remember.check()
         assert modal.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         import json
         failed=[]
@@ -27,6 +30,7 @@ def week(browser, url, state):
         page.route("**/api/ai/chat/stream",offline,times=1)
         modal.get_by_role("button",name="生成七天预览").click()
         page.get_by_text("查看诊断").last.wait_for(timeout=8000)
+        assert page.evaluate("()=>Object.keys(localStorage).some(k=>k.startsWith('planflow-week-defaults-v1:'))")
         assert "Failed to fetch" not in page.locator("body").inner_text()
         assert page.locator(".agenda-days").is_visible()
         assert page.get_by_role("button",name="确认排期").count()==0

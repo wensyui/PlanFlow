@@ -872,6 +872,7 @@ export function AiAssistantPage({
     if (!userId) return
     try {
       savePreferences(userId, value)
+      lastWeek.current=undefined
       setPreferences(value)
       setOptions(false)
       setMemory(undefined)
@@ -1417,7 +1418,7 @@ export function AiAssistantPage({
   }
 
   return <div className="ai-assistant-page" style={style} data-ai-assistant>
-    {weekQuestion&&<WeekSetup projects={projects} today={today} question={weekQuestion} preferences={preferences} last={lastWeek.current} close={()=>setWeekQuestion('')} confirm={o=>{
+    {weekQuestion&&<WeekSetup userId={userId} projects={projects} today={today} question={weekQuestion} preferences={preferences} last={lastWeek.current} close={()=>setWeekQuestion('')} confirm={o=>{
       lastWeek.current=o;setWeekQuestion('');void sendQuestion(weekQuestion,undefined,undefined,o)
     }}/>}
     <header className="ai-assistant-head">

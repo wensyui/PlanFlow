@@ -1,3 +1,4 @@
+import {weekReview} from './weekReview'
 import {remainingMinutes} from '../../taskOrder'
 import {allocate,weekStart,type WeekOptions,type Job} from './week'
 import type { Project, PlannedSlot } from '../../../types'
@@ -16,13 +17,11 @@ type Trace = { role:string; result:string }[]
 
 function snapshot(projects:Project[],today:string,includeBooked=false) {
   const occupied:PlannedSlot[] = [], jobs:Job[] = []
-  const history:{date:string; estimated:number; actual:number}[]=[]
   let missed=0
   for(const p of schedulableProjects(projects)) for(const s of p.stages) for(const t of s.tasks){
     const slots=taskSlots(t)
     occupied.push(...slots)
     if(p.status!=='active' && p.status!=='todo') continue
-    if(t.status==='done' && t.completedAt) history.push({date:t.completedAt.slice(0,10),estimated:t.estimatedHours||0,actual:t.actualHours||0})
     if(t.status!=='todo' && t.status!=='doing') continue
     if(t.checkinId) continue
     if(slots.length){
@@ -36,7 +35,7 @@ function snapshot(projects:Project[],today:string,includeBooked=false) {
   const events=projects.flatMap(p=>p.isSystem?p.planflowMeta?.importantDays??[]:[])
     .filter(d=>!d.archived && d.mode!=='countup').map(d=>({projectId:d.projectId,date:occurrence(d,today)}))
     .filter(d=>d.date && d.date>=today && d.date<=offset(today,14))
-  return {occupied,jobs,history,events,missed}
+  return {occupied,jobs,events,missed}
 }
 
 type Data=ReturnType<typeof snapshot>
@@ -49,13 +48,6 @@ const agents={
   risk(jobs:Job[],deadlines:Map<string,string>){
     return jobs.map(j=>({...j,due:[j.due,deadlines.get(j.projectId)].filter(Boolean).sort()[0]||''}))
       .sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999')||a.priority-b.priority)
-  },
-  review(history:Data['history'],today:string){
-    const recent=history.filter(h=>h.date>=offset(today,-6)&&h.date<=today)
-    const measured=recent.filter(h=>h.actual>0&&h.estimated>0)
-    const overruns=measured.filter(h=>h.actual>h.estimated).length
-    return {count:recent.length,summary:'近 7 天完成 '+recent.length+' 项，'+measured.length+' 项有工时对照，'+overruns+' 项超出估时',
-      buffer:measured.length>=3 && overruns>measured.length/2}
   },
   planning(ranked:Job[]){
     return ranked.filter(j=>j.minutes).map(j=>({...j}))
@@ -100,10 +92,10 @@ export function supervise(projects:Project[],today:string,text:string,prefs?:Pla
   if(data.events.length) record('重要日',deadlines.size+' 个关联项目纳入截止日排序')
   const ranked=agents.risk(data.jobs.filter(j=>!options||options.weights[j.projectId]>0),deadlines)
   record('风险分析',ranked.length+' 项待排任务，按期限和优先级排序')
-  const review=agents.review(data.history,today)
+  const review=weekReview(projects,today)
   if(review.count) record('执行复盘',review.summary)
   const jobs=agents.planning(ranked)
-  record('项目规划',jobs.length+' 项有剩余估时'+(review.buffer?'，近期常超时，建议预留 20% 机动时间':''))
+  record('项目规划',jobs.length+' 项有剩余估时'+(review.buffer && (options?.reserve??0)<25?'，近期常超时，建议预留 25% 机动时间':''))
   const window=options?.window||ranges.window||(prefs && prefs.start+'-'+prefs.end)
   if(!window) return {error:'请补充每天的可用时段，例如「重新安排下周计划 09:00-12:00、14:00-17:00」。'}
   const windows=window.split('、').map(w=>{const [start,end]=w.split('-');return {start,end}})
@@ -121,7 +113,14 @@ export function supervise(projects:Project[],today:string,text:string,prefs?:Pla
   const partial=jobs.filter(j=>j.minutes).length
   record('方案审核','已检查时段冲突、任务状态和可用时间')
   if(late||partial||missing) record('容量提示',[late&&late+' 项排在期限后',partial&&partial+' 项未排完',missing&&missing+' 项缺少估时'].filter(Boolean).join('，'))
-  const ids=Array.from(new Set(blocks.map(b=>b.taskId))).filter(id=>ranked.some(j=>j.taskId===id)).slice(0,8)
+  // Only send tasks whose entire remaining estimate can actually be split before the deadline.
+  const eligible=new Set(jobs.filter(j=>!j.minutes).map(j=>j.taskId))
+  for(const block of blocks){
+    const due=ranked.find(j=>j.taskId===block.taskId)?.due
+    if(due && block.start.slice(0,10)>due) eligible.delete(block.taskId)
+  }
+  const ids=Array.from(new Set(blocks.map(b=>b.taskId))).filter(id=>eligible.has(id)).slice(0,8)
+  if(options?.expert && !ids.length) record('仲裁','没有在期限内排足工时的普通任务，跳过模型拆解，保留本地排程')
   const tasks=ids.map((id,index)=>{
     const j=ranked.find(j=>j.taskId===id)!
     return {index,due:j.due,priority:j.priority,minutes:j.minutes}
@@ -154,6 +153,8 @@ type ExpertCall=(role:Expert,input:string,signal:AbortSignal)=>Promise<AgentRepl
 
 export async function collaborate(team:NonNullable<ReturnType<typeof supervise>>,signal:AbortSignal,call:ExpertCall,show:(rows:Trace)=>void, cache=new Map<string,AgentReply>(), scope=''){
   if(!team.trace || !team.context) return
+  if(!team.context.tasks.length) return team.action
+  let selected=team.action
   const rows=team.trace.slice()
   const controller=new AbortController()
   const stop=()=>controller.abort()
@@ -201,9 +202,9 @@ export async function collaborate(team:NonNullable<ReturnType<typeof supervise>>
     const plan=await ask('planner','拆解建议',{focus,minutes:slots.filter(s=>s.index===risk.index).map(s=>s.minutes)})
     const audit=await ask('auditor','交叉审核',{focus,parts:plan.parts,slots:slots.filter(s=>s.index===risk.index)})
     const refined=audit.approve && team.split(risk.index,plan.parts)
-    if(refined) team.action=refined
+    if(refined) selected=refined
     if(refined) rows.push({role:'执行建议',result:'任务「'+team.labels[risk.index]+'」可分为 '+plan.parts.join(' + ')+' 分钟执行，时间块以预览为准'})
-    else rows.push({role:'仲裁',result:'拆解未通过，仅保留本地排程'})
+    else rows.push({role:'仲裁',result:audit.approve?'拆解不符合本地排程约束，保留原时段':'审核未通过，保留原时段'})
   }catch(error){
     signal.throwIfAborted()
     const code=controller.signal.aborted?'整体超时':error instanceof Error && 'code' in error?String(error.code):error instanceof Error&&error.message==='budget'?'预算不足':error instanceof Error&&error.message==='usage'?'用量未知，停止追加调用':'模型返回格式无效'
@@ -214,5 +215,5 @@ export async function collaborate(team:NonNullable<ReturnType<typeof supervise>>
   }
   rows.splice(team.trace.length,0,{role:'模型用量',result:requests+' 次调用 · '+(unknown?'部分用量未知，已记录 ':'')+tokens+' Token'})
   show(rows)
-  return team.action
+  return selected
 }

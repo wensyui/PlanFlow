@@ -1,9 +1,9 @@
-import { taskOrder } from './taskOrder'
+import { remainingMinutes, taskOrder } from './taskOrder'
 import { isCheckinActive } from './checkin'
 import { getPlanMeta } from './meta'
 import { captureTask, inboxStage, inboxId } from './inbox'
 import type { PlannedSlot, Project, Task } from '../types'
-import { dateToDayNumber, isDateString, isDateTimeLocal } from '../date'
+import { minutesOfDay, dateToDayNumber, isDateString, isDateTimeLocal } from '../date'
 import { samePlannedSlot, taskSlots, withTaskSlots } from './plan'
 import type { AiScheduleWindow } from './ai/actions/protocol'
 import { AI_SCHEDULE_MAX_BLOCKS } from './ai/actions/protocol'
@@ -25,6 +25,7 @@ export interface SchedulePlanInput {
 }
 
 export interface ScheduleBlockView extends ScheduleBlockInput {
+  deadline?: string
   projectColor?: string
   projectTitle: string
   stageTitle: string
@@ -182,6 +183,18 @@ export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePl
     if (!windows.some(window => block.start.slice(11) >= window!.start.slice(11) && block.end.slice(11) <= window!.end.slice(11))) {
       return { ok: false, error: `任务「${task.title}」超出可用时间窗口` }
     }
+    if (plan.week) {
+      const date = block.start.slice(0, 10)
+      if (ref.project.status === 'paused' || ref.project.status === 'done' || task.status === 'paused') {
+        return { ok: false, error: '「'+task.title+'」或所属项目已暂停或结束，不能排期' }
+      }
+      const earliest = [today, ref.project.startDate, ref.stage.startDate, task.startDate].filter(Boolean).sort().pop()!
+      if (date < earliest) return { ok: false, error: '「'+task.title+'」最早可安排在 '+earliest }
+      // next includes earlier slices in this proposal as well as existing reservations.
+      if (!task.checkinId && minutesOfDay(block.end)-minutesOfDay(block.start) > remainingMinutes(task,today)) {
+        return { ok: false, error: '「'+task.title+'」超出剩余估时，请缩短安排或更新估时' }
+      }
+    }
     if (taskSlots(task).some(slot => overlaps(slot, block))) {
       return { ok: false, error: `任务「${task.title}」的多个时间块不能重叠` }
     }
@@ -190,8 +203,10 @@ export function buildSchedulePlan(projects: readonly Project[], plan: SchedulePl
 
     batchTaskIds.add(task.id)
     next = replaceTaskPlan(next, ref, block.start, block.end)
+    const deadline = [task.dueDate, ref.stage.endDate, ref.project.endDate].filter(Boolean).sort()[0]
     views.push({
       ...block,
+      ...(plan.week && deadline ? {deadline} : {}),
       projectColor: ref.project.color,
       projectTitle: ref.project.title,
       stageTitle: ref.stage.title,
