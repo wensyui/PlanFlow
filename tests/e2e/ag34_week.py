@@ -8,14 +8,37 @@ def week(browser, url, state):
         open_assistant(page, url)
         login(page, USER_EMAIL)
         page.wait_for_selector("text=服务端已启用", state="attached", timeout=15000)
+        page.get_by_role("button",name="分析选项").click()
+        page.locator(".planning-preferences summary").click()
+        shares=page.locator(".planning-share input")
+        divider=page.locator(".share-divider").first
+        bar=page.locator(".share-bar").first.bounding_box()
+        divider.hover()
+        page.mouse.down()
+        page.mouse.move(bar["x"]+bar["width"]*.7,bar["y"]+5,steps=8)
+        page.mouse.up()
+        assert shares.nth(0).input_value()=="70"
+        shares.nth(0).fill("60")
+        assert shares.nth(1).input_value()=="40"
+        lock=page.locator(".share-row button").first
+        lock.click()
+        assert shares.nth(1).is_disabled()
+        lock.click()
+        page.get_by_role("button",name="保存记忆").click()
         page.set_viewport_size({"width": 375, "height": 820})
         page.locator(".ai-assistant-composer textarea").fill("重新安排未来七天计划 09:00-12:00、14:00-18:00")
         page.get_by_role("button", name="发送").click()
         modal=page.locator(".week-setup")
         modal.wait_for(timeout=8000)
         assert not state["chat_requests"]
+        assert modal.locator('input[type="number"]').evaluate_all("els=>els.map(e=>e.value)") == ["60","40"]
+        assert not modal.locator(".share-divider").first.is_visible()
+        slider=modal.locator('input[type="range"]').first
+        slider.press("ArrowRight")
+        assert modal.locator('input[type="number"]').last.input_value()=="35"
+        slider.press("ArrowLeft")
         modal.locator(".select-trigger").first.click()
-        page.locator(".select-option").filter(has_text="自定权重").last.click()
+        page.locator(".select-option").filter(has_text="自定占比").last.click()
         assert modal.locator('input[type="number"]').count()==2
         assert "按权重" in modal.inner_text()
         remember=modal.get_by_label("在此设备记住项目权重",exact=False)
@@ -37,6 +60,8 @@ def week(browser, url, state):
         page.get_by_role("button",name="重试",exact=True).last.click()
         modal.get_by_role("button",name="生成七天预览").click()
         page.get_by_role("button",name="确认排期").wait_for(timeout=12000)
+        page.get_by_text("目标与实际占比",exact=False).last.click()
+        assert "目标 60%" in page.locator("[data-ai-schedule-preview]").last.inner_text()
         body=state["chat_requests"][-1]
         assert failed[0]["clientMessageId"]==body["clientMessageId"]
         assert "context" not in body and "messages" not in body

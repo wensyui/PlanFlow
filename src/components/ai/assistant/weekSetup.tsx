@@ -1,3 +1,7 @@
+import {ShareEditor} from './shareEditor'
+import {projectShares} from '../../../lib/ai/agent/preferences'
+import {allocate} from '../../../lib/ai/agent/week'
+import {isDateString} from '../../../date'
 import {weekReview} from '../../../lib/ai/agent/weekReview'
 import {loadWeekDefaults,saveWeekDefaults} from '../../../lib/ai/agent/preferences'
 import { useMemo, useState } from 'react'
@@ -17,14 +21,23 @@ export function WeekSetup({userId,projects,today,question,preferences,last,close
   const suggested=Object.fromEntries(list.map(p=>[p.id,p.priority==='high'?3:p.priority==='medium'?2:1]))
   const review=useMemo(()=>weekReview(projects,today),[projects,today])
   const [saved]=useState(()=>userId?loadWeekDefaults(userId):undefined)
-  const [remember,setRemember]=useState(!!saved)
-  const defaults=last??saved
-  const [mode,setMode]=useState(defaults?'自定权重':'优先级推荐')
+  const [remember,setRemember]=useState(false)
+  const defaults=saved??last
+  const weights=defaults&&Object.values(defaults.weights).some(n=>n>0)?defaults.weights:suggested
+
   const [o,set]=useState<WeekOptions>(()=>({
-    date:weekStart(today,question),weights:defaults?.weights??suggested,habits:last?.habits??{},cap:defaults?.cap??0,reserve:defaults?.reserve??15,expert:false,
+    date:weekStart(today,question),weights:projectShares(list.map(p=>p.id),weights),habits:last?.habits??{},cap:defaults?.cap??0,reserve:defaults?.reserve??15,expert:false,
     weekdays:last?.weekdays??!!preferences?.weekdays,
     window:scheduleRanges(question).window||last?.window||(preferences?preferences.start+'-'+preferences.end:'09:00-12:00、14:00-18:00')
   }))
+  const hours=useMemo(()=>{
+    const ranges=scheduleRanges(o.window)
+    if(!isDateString(o.date)||!ranges.count||ranges.rest.trim()) return
+    const windows=ranges.window.split('、').map(range=>{const [start,end]=range.split('-');return {start,end}})
+    const occupied=schedulableProjects(projects).flatMap(p=>p.stages.flatMap(s=>s.tasks.flatMap(t=>taskSlots(t))))
+    // Empty weights run the same capacity and habit pass without allocating project work.
+    return allocate(projects,[],occupied,o.date,windows,preferences,{...o,weights:{}},today).capacitySoFar/60
+  },[projects,today,preferences,o.date,o.window,o.reserve,o.weekdays,o.habits])
   const [error,setError]=useState('')
   const habits=getPlanMeta(projects).checkinTasks.filter(h=>Array.from({length:7},(_,i)=>offset(o.date||today,i)).some(d=>isCheckinActive(h,d)))
   const total=list.reduce((sum,p)=>sum+(o.weights[p.id]||0),0)
@@ -36,8 +49,8 @@ export function WeekSetup({userId,projects,today,question,preferences,last,close
     const weights=Object.fromEntries(list.map(p=>[p.id,o.weights[p.id]||0]))
     const selected=Object.fromEntries(habits.filter(h=>o.habits[h.id]?.minutes).map(h=>[h.id,o.habits[h.id]]))
     const options={...o,weights,habits:selected,window:ranges.window}
-    if(userId && (remember||saved)){
-      try{saveWeekDefaults(userId,remember?options:undefined)}
+    if(userId && remember){
+      try{saveWeekDefaults(userId,options)}
       catch{return setError('无法保存周计划偏好，请检查浏览器存储权限')}
     }
     confirm(options)
@@ -49,19 +62,11 @@ export function WeekSetup({userId,projects,today,question,preferences,last,close
       {review.missed.length>0&&<><b>最后一个排期已过，仍未完成</b><ul>{review.missed.map((item,i)=><li key={i}>{item}</li>)}</ul></>}
       {review.buffer&&o.reserve<25&&<button type="button" className="text-btn" onClick={()=>update({reserve:25})}>过半实测任务超时，改为每天预留 25%</button>}
     </details>}
+    {weights!==suggested&&!total&&<small>暂无已选项目可排，请调整选择或切换到优先级推荐。</small>}
     <label>从哪天开始<input type="date" min={today} value={o.date} onChange={e=>update({date:e.target.value})}/></label>
     <label>每天可用时段<input value={o.window} onChange={e=>update({window:e.target.value})}/></label>
     <small>保留已有排程{preferences?.breaks?.length?' · 固定休息 '+preferences.breaks.map(b=>b.start+'–'+b.end).join('、'): ' · 用顿号分隔多个时段，避开用餐和休息'}</small>
-    <div className="week-line"><span>项目分配</span><Select aria-label="项目分配" value={mode} onChange={e=>{
-      const v=e.target.value;setMode(v)
-      if(v==='优先级推荐') update({weights:suggested})
-      if(v==='均衡推进') update({weights:Object.fromEntries(list.map(p=>[p.id,1]))})
-      if(v==='单项目') update({weights:list.length?{[list[0].id]:1}:{}})
-    }}>{['优先级推荐','单项目','均衡推进','自定权重'].map(v=><option key={v} value={v}>{v}</option>)}</Select></div>
-    <small>高权重项目先排，完成后优先把额度转给其他重点项目。保留已有时段，只补未排完的工时。</small>
-    {list.map(p=><div key={p.id} className="week-line"><label><input type={mode==='单项目'?'radio':'checkbox'} name="project" checked={!!o.weights[p.id]} onChange={e=>update({weights:mode==='单项目'?{[p.id]:1}:{...o.weights,[p.id]:e.target.checked?1:0}})}/> {p.title}</label>
-      {mode==='自定权重'&&!!o.weights[p.id]&&<input aria-label={p.title+'权重'} type="number" min="0" max="100" value={o.weights[p.id]} onChange={e=>update({weights:{...o.weights,[p.id]:Math.max(0,Math.min(100,Number(e.target.value)))}})}/>}
-      <b>{Math.round(100*(o.weights[p.id]||0)/(total||1))}%</b></div>)}
+    <ShareEditor list={list} weights={o.weights} hours={hours} initialMode={weights===suggested?'优先级推荐':'自定占比'} onChange={weights=>update({weights})}/>
     <div className="week-line"><span>每天预留</span><Select aria-label="每天预留" value={o.reserve} onChange={e=>update({reserve:+e.target.value})}>{[25,15,5,0].map(v=><option value={v} key={v}>{v}%</option>)}</Select></div>
     <div className="week-line"><span>单任务每天最多</span><Select aria-label="单任务每天最多" value={o.cap} onChange={e=>update({cap:+e.target.value})}><option value="0">按权重 · 3 / 6 小时</option>{[90,180,240,360,540].map(v=><option key={v} value={v}>{v/60} 小时</option>)}</Select></div>
     <small>{o.cap?'达到单任务上限后，后续任务仍须等待前序完成。':'每项每天最多 3 小时，单项目或权重占比达到 70% 的项目放宽到 6 小时。已有安排计入上限。'}</small>
@@ -75,7 +80,7 @@ export function WeekSetup({userId,projects,today,question,preferences,last,close
         {!!cfg.minutes&&<Select aria-label={h.title+'开始时间'} value={cfg.start} onChange={e=>change(cfg.minutes,e.target.value)}><option value="">灵活</option>{Array.from({length:96},(_,n)=>new Date(n*900000).toISOString().slice(11,16)).map(t=><option key={t} value={t}>{t}</option>)}</Select>}</div>
     })}
     {userId&&<label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/> 在此设备记住项目权重、每日预留和单任务上限</label>}
-    {saved&&!remember&&<small>生成预览时清除已保存的周计划偏好。</small>}
+    {saved&&!remember&&<small>本次调整不会覆盖已保存的占比和上限。可在规划记忆中清除。</small>}
     <label><input type="checkbox" checked={o.expert} onChange={e=>update({expert:e.target.checked})}/> 请 AI 复核重点任务（最多 3 次模型调用）</label>
     <small>{o.expert?'仅发送匿名工时、优先级和日期摘要。':'本地排程不消耗 DeepSeek Token，候选会保存到云端对话。'}</small>
     {error&&<span role="alert">{error}</span>}

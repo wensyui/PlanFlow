@@ -1,3 +1,4 @@
+import {loadWeekDefaults,saveWeekDefaults} from '../../../lib/ai/agent/preferences'
 import { reviseItem, transferSuggestion } from '../../../lib/ai/agent/reviseItem'
 import { turnUsage, type AiChatStreamUsage } from '../../../lib/ai/chat/protocol'
 import { actionGoal, scheduleDetails, scheduleShortfalls, scheduleRanges, scheduleSuggestion, nextAction, stageContext, type NextStep } from '../../../lib/ai/agent/nextAction'
@@ -126,6 +127,7 @@ interface ChatMessage {
   createdAt: string
   errorCode?: string | null
   errorMessage?: string | null
+  weekTargets?:Record<string,number>
   weekDraft?:AiActionProposal
   diagnostic?:string
   retryText?: string
@@ -382,7 +384,7 @@ function AssistantOperation({
   }
   if (built.kind === 'action' && built.candidate.kind === 'schedule') {
     const plan = built.candidate.candidate
-    return <AiSchedulePreview readOnly={!!message.weekDraft} breaks={preferences?.breaks}
+    return <AiSchedulePreview targets={message.weekTargets} projects={projects} readOnly={!!message.weekDraft} breaks={preferences?.breaks}
       shortfalls={message.scheduleScope && status === 'preview' ? scheduleShortfalls(projects, message.scheduleScope, plan.date, plan.blocks,today) : []}
       candidate={built.candidate.candidate}
       status={status}
@@ -868,9 +870,13 @@ export function AiAssistantPage({
     }
   }
 
-  function commitPreferences(value?: PlanningPreferences) {
+  function commitPreferences(value?: PlanningPreferences, shares?:Record<string,number>) {
     if (!userId) return
     try {
+      if(shares){
+        const saved=loadWeekDefaults(userId)
+        saveWeekDefaults(userId,{weights:shares,cap:saved?.cap??0,reserve:saved?.reserve??15})
+      }
       savePreferences(userId, value)
       lastWeek.current=undefined
       setPreferences(value)
@@ -1163,6 +1169,7 @@ export function AiAssistantPage({
       role: 'assistant',
       team:team?.trace,
       weekDraft:team?.action,
+      weekTargets:team?.action?options?.weights:undefined,
       retryText: flow.retryText(turn),
       scheduleScope,
       retryStep: step,
@@ -1645,7 +1652,7 @@ export function AiAssistantPage({
           <option value="native">原生优先</option><option value="json">JSON 兼容</option></Select></label>
         <label>费用提醒（元）<input type="number" min="0.01" step="0.01" placeholder="不限" value={budget} onChange={e => setBudget(e.target.value)}/></label>
         <small>设置对新分析生效。每轮结束后检查，达到额度或价格未知时停止后续调用，单轮可能超额。</small>
-        {userId && <PreferenceEditor current={preferences} onSave={commitPreferences}/>}
+        {userId && <PreferenceEditor userId={userId} projects={projects} current={preferences} onSave={commitPreferences}/>}
         <button className="primary-btn" onClick={() => setOptions(false)}>完成</button>
       </div></Modal>}
     {confirmClearOpen && <Modal title="新建会话" onClose={() => { if (!clearLoading) setConfirmClearOpen(false) }}>

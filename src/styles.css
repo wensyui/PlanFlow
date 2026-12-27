@@ -3901,3 +3901,32 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
   .focus-picker button {min-height:44px;font-size:14px}
   .focus-search input {font-size:16px}
 }
+
+.share-editor{display:grid;gap:8px;min-width:0;grid-template-columns:minmax(0,1fr);padding:12px 0}
+.share-editor .week-line{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.share-bar{position:relative;margin:8px 0 12px}
+.share-track{display:flex;overflow:hidden;height:12px;border-radius:99px;background:var(--line)}
+.share-track i{display:block;border-radius:3px}
+.share-track i+i{box-shadow:-2px 0 var(--panel)}
+.share-bar .share-divider{position:absolute;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:26px;height:32px;min-height:0;min-width:0;padding:0;border:0;background:transparent;cursor:ew-resize;touch-action:none;box-shadow:none}
+.share-divider::before{content:"";width:12px;height:22px;border-radius:6px;background:var(--panel);box-shadow:0 1px 4px #17244535,0 0 0 1px #17244515}
+.share-divider::after{content:"";position:absolute;width:2px;height:10px;background:var(--ink);opacity:.45;border-radius:4px}
+.share-divider:hover::after,.share-divider:active::after{opacity:1}
+.share-row{display:flex;align-items:center;column-gap:6px;flex-wrap:wrap;min-width:0;font-variant-numeric:tabular-nums}
+.share-editor .share-row label{display:flex;justify-content:flex-start;align-items:center;gap:8px;flex:1 1 80px;min-width:0;overflow-wrap:anywhere;margin:0;font-weight:550}
+.share-row input[type=checkbox],.share-row input[type=radio]{flex:none;width:16px;height:16px;margin:0}
+.share-editor .share-row small{margin:0;color:var(--night-hint,#666e84);font-size:12px}
+.share-row button{border-radius:8px;background:transparent;border:0;color:var(--night-hint,#747e94);width:32px;height:32px;padding:0;display:grid;place-items:center}
+.share-row button:hover,.share-row button[aria-pressed=true]{color:var(--ink);background:color-mix(in srgb,var(--project-tone) 13%,transparent)}
+.share-row .planning-share{display:flex;align-items:center;justify-content:center;gap:2px;padding:0 10px 0 2px;border-radius:9px;background:color-mix(in srgb,var(--project-tone) 9%,var(--panel));color:var(--ink);font-size:12px}
+.share-editor .share-row .planning-share input[type=number]{width:34px;padding:0;text-align:right;font-size:14px;min-height:32px;height:32px;border:0;background:transparent;font-weight:650;color:inherit;appearance:textfield;box-shadow:none}
+.planning-share input::-webkit-inner-spin-button{appearance:none}
+.share-editor .share-row input[type=range]{appearance:none;flex:1 0 100%;width:100%;min-height:28px;height:28px;margin:0;padding:0;border:0;box-shadow:none;background:transparent;cursor:pointer;touch-action:pan-y;--rail:linear-gradient(to right,var(--project-tone) var(--portion),color-mix(in srgb,var(--project-tone) 9%,var(--soft)) var(--portion))}
+.share-row input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:8px;background:var(--rail)}
+.share-row input[type=range]::-moz-range-track{height:6px;border-radius:8px;background:var(--rail)}
+.share-row input[type=range]::-webkit-slider-thumb{appearance:none;width:16px;height:16px;margin-top:-5px;background:var(--panel);border:3px solid var(--project-tone);box-shadow:0 1px 4px #15214224;border-radius:50%}
+.share-row input[type=range]::-moz-range-thumb{width:10px;height:10px;background:var(--panel);border:3px solid var(--project-tone);box-shadow:0 1px 4px #15214224;border-radius:50%}
+.share-row input[type=range]:enabled:is(:hover,:active)::-webkit-slider-thumb{box-shadow:0 0 0 5px color-mix(in srgb,var(--project-tone) 13%,transparent)}
+.share-editor :is(button,input):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.share-row :disabled{opacity:.65;cursor:default}
+@media(max-width:767px){.share-bar .share-divider{display:none}.share-track{height:10px}.share-row button{width:36px;height:36px}.share-editor .share-row input[type=range]{min-height:34px}.share-editor .share-row .planning-share input[type=number]{font-size:16px}}

@@ -350,7 +350,11 @@ def run_desktop(browser, url, state):
         page.get_by_role("button", name="分析选项").click()
         page.locator(".agent-settings .select-control").wait_for()
         page.locator(".planning-preferences summary").click()
-        page.get_by_label("近期目标").fill("准备实习")
+        shares=page.locator(".planning-share input")
+        if shares.count()>1:
+            shares.first.fill("100")
+        assert shares.first.input_value()=="100"
+        page.get_by_label("周计划和阶段排程跳过周末").check()
         page.get_by_label("可用时间从").fill("10:00")
         page.get_by_role("button", name="保存记忆").click()
         for question, answer in [("感觉最近总在忙，能帮我理理吗", "每天有几小时？"), ("两小时", "已分析项目工作量"), ("那我应该先做哪个？", "优先推进测试项目"), ("今天 09:00 到 18:00 有哪些空档？", "已核对今天的空档")]:
@@ -369,7 +373,7 @@ def run_desktop(browser, url, state):
         page.reload()
         page.wait_for_selector("text=优先推进测试项目", timeout=15000)
         page.get_by_role("button", name="分析选项").click()
-        assert page.get_by_label("近期目标").input_value() == "准备实习"
+        assert page.locator(".planning-share input").first.input_value() == "100"
         page.locator(".agent-settings button.primary-btn").click()
         assert page.locator(".ai-assistant-message").count() == 10
         page.get_by_label("AI 助手输入框").fill("把刚才第二个任务延期三天")
@@ -692,19 +696,19 @@ def run_desktop(browser, url, state):
         assert state["chat_requests"][-1]["suggestedAction"]["type"] == "schedule.plan"
         original = state["chat_requests"][-1]["suggestedAction"]["changes"]["blocks"]
         state["error_mode"] = True
-        submit_goal("第一项改到晚上7点到7点半")
+        submit_goal("第二项改到晚上7点到7点半")
         page.locator(".ai-assistant-message.assistant").last.get_by_text("AI 服务请求失败", exact=False).wait_for(timeout=8000)
         assert schedule.is_visible()
         state["error_mode"] = False
-        submit_goal("第一项改到 19:00-19:30，其他不变")
+        submit_goal("第二项改到 19:00-19:30，其他不变")
         schedule.get_by_text("19:00", exact=False).first.wait_for(timeout=8000)
         changed = state["chat_requests"][-1]["suggestedAction"]["changes"]["blocks"]
-        assert changed[0]["taskId"] == original[0]["taskId"] and changed[0]["start"].endswith("T19:00")
-        assert changed[1:] == original[1:]
+        assert changed[1]["taskId"] == original[1]["taskId"] and changed[1]["start"].endswith("T19:00")
+        assert changed[:1] == original[:1]
         submit_goal("晚上推迟半小时")
         schedule.get_by_text("19:30–20:00", exact=True).first.wait_for(timeout=8000)
         shifted = state["chat_requests"][-1]["suggestedAction"]["changes"]["blocks"]
-        assert shifted[0]["start"].endswith("T19:30") and shifted[1:] == changed[1:]
+        assert shifted[1]["start"].endswith("T19:30") and shifted[:1] == changed[:1]
         schedule.get_by_role("button", name="取消").click()
         page.get_by_role("button", name="深度分析", exact=True).click()
         submit_goal("分析未完成任务")
@@ -799,7 +803,7 @@ def run_desktop(browser, url, state):
         assert preview.get_by_label("截止日期").input_value() >= state["tomorrow"]
         page.locator(".stage-options input").nth(1).uncheck()
         assert page.get_by_label("每日开始").input_value() == "10:00"
-        assert state["chat_requests"][-1]["context"]["commands"][0]["data"]["planningPreferences"]["goal"] == "准备实习"
+        assert state["chat_requests"][-1]["context"]["commands"][0]["data"]["planningPreferences"]["start"] == "10:00"
         page.get_by_label("每日结束").fill("10:15")
         assert page.get_by_role("button", name="确认新增 2 项").is_disabled()
         assert "还差" in page.locator(".stage-review[role=alert]").inner_text()

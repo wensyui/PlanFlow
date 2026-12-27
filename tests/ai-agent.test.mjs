@@ -259,11 +259,23 @@ try {
     assert.equal(JSON.stringify(projects),before)
   }
   {
-    const {memoryCommand} = require(path.join(outDir,'src/lib/ai/agent/preferences.js'))
+    const {memoryCommand,projectShares,balanceShares} = require(path.join(outDir,'src/lib/ai/agent/preferences.js'))
     const first = memoryCommand('记住我以后晚上七点到十点学习，周末休息')
-    assert.deepEqual(first.value,{start:'19:00',end:'22:00',weekdays:true,goal:''})
-    const update = memoryCommand('记住我的近期目标是准备暑期实习，周末也安排任务',first.value)
-    assert.deepEqual(update.value,{...first.value,goal:'准备暑期实习',weekdays:false})
+    assert.deepEqual(first.value,{start:'19:00',end:'22:00',weekdays:true})
+    assert.equal(memoryCommand('记住我的近期目标是准备实习',first.value).kind,'help')
+    assert.deepEqual(projectShares(['a','b','c'],{a:2,b:2,c:1}),{a:40,b:40,c:20})
+    const weights={a:50,b:30,c:20}
+    assert.deepEqual(balanceShares(weights,new Set(),'a',60),{a:60,b:24,c:16})
+    assert.deepEqual(balanceShares(weights,new Set(['c']),'a',60),{a:60,b:20,c:20})
+    for(let n=0;n<=105;n++){
+      const adjusted=balanceShares(weights,new Set(['c']),'b',n)
+      assert.equal(adjusted.c,20)
+      assert.equal(adjusted.a+adjusted.b,80)
+      assert.ok(adjusted.a>=0)
+    }
+    assert.deepEqual(balanceShares({a:100,b:0,c:0},new Set(),'a',51),{a:51,b:25,c:24})
+    const update = memoryCommand('记住我周末也安排任务',first.value)
+    assert.deepEqual(update.value,{...first.value,weekdays:false})
     assert.equal(memoryCommand('记住每天19:12到22:00').kind,'help')
     assert.equal(memoryCommand('记住晚上十点到凌晨一点').kind,'help')
     assert.equal(memoryCommand('记住我每天上午九点半到十一点学习').value.start,'09:30')

@@ -80,6 +80,7 @@ export function allocate(projects:Project[],jobs:Job[],occupied:PlannedSlot[],da
     if((options?.weekdays??prefs?.weekdays)&&(dateToDayNumber(d)!+3)%7>=5) continue
     let budget=Math.max(0,capacity-before+free.size)*15
     capacitySoFar+=budget
+    if(!ids.length) continue
     // Count work across task switches, including existing slots and check-ins.
     const work=new Set<number>()
     for(const slot of [...occupied,...blocks]){
@@ -213,5 +214,5 @@ export function allocate(projects:Project[],jobs:Job[],occupied:PlannedSlot[],da
   }
   blocks.sort((a,b)=>a.start.localeCompare(b.start))
   if(blocks.length===84) warnings.push('已达 84 个时间块上限')
-  return {blocks,warnings}
+  return {blocks,warnings,capacitySoFar}
 }

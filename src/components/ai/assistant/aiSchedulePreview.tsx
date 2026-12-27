@@ -1,3 +1,5 @@
+import type {Project} from '../../../types'
+import {projectShares} from '../../../lib/ai/agent/preferences'
 import {useState} from 'react'
 import {offset} from '../../../lib/ai/agent/week'
 import { CalendarDays, CheckCircle2, Loader2, ShieldAlert, AlertTriangle } from 'lucide-react'
@@ -6,6 +8,8 @@ import type { ScheduleActionCandidate } from '../../../lib/ai/actions'
 import type { AiActionPreviewStatus } from './aiActionPreview'
 
 interface AiSchedulePreviewProps {
+  targets?:Record<string,number>
+  projects:Project[]
   readOnly?:boolean
   shortfalls: string[]
   breaks?: import('../../../lib/ai/agent/preferences').DailyBreak[]
@@ -24,7 +28,7 @@ function timeOf(value: string): string {
 }
 
 export function AiSchedulePreview({
-  readOnly,
+  targets,projects,readOnly,
   shortfalls,
   breaks,
   candidate,
@@ -61,6 +65,15 @@ export function AiSchedulePreview({
   }
   const totalHours = candidate.blocks.reduce((sum, block) => sum + duration(block), 0)
 
+  const ids=Object.keys(targets??{}).filter(id=>targets![id]>0)
+  const actual:Record<string,number>={}
+  for(const block of candidate.blocks){
+    if(!ids.includes(block.projectId)||block.taskId.startsWith('@habit:')) continue
+    const project=projects.find(p=>p.id===block.projectId)
+    if(project?.stages.some(s=>s.tasks.some(t=>t.id===block.taskId&&t.checkinId))) continue
+    actual[block.projectId]=(actual[block.projectId]||0)+duration(block)
+  }
+  const percentages=projectShares(ids,actual)
   return <section className="panel ai-op-preview" data-ai-schedule-preview data-week={candidate.week||undefined}>
     <div className="ai-op-head">
       <div>
@@ -82,6 +95,11 @@ export function AiSchedulePreview({
           <span className="week-desktop">{Math.round(p.hours/totalHours*100)}%</span>
         </div>)}</div>
       </div>}
+      {candidate.week&&ids.length>0&&<details className="ai-op-note">
+        <summary>目标与实际占比 · 不含打卡</summary>
+        {ids.map(id=><div key={id}>{projects.find(p=>p.id===id)?.title??'项目'} · 目标 {targets![id]}% · 实际 {percentages[id]}%</div>)}
+        {ids.some(id=>percentages[id]!==targets![id])&&<small>可用时段、任务顺序、每日上限和剩余工时会影响实际占比。具体限制见排程说明。</small>}
+      </details>}
       {candidate.week&&<div className="agenda-days">{days.map((date,i)=><button type="button" key={date} aria-pressed={!all&&selected===i}
         aria-label={date+' 周'+weekday(date)} onClick={()=>{setSelected(i);setAll(false)}}>
         <small>{weekday(date)}</small><b>{date.slice(-2)}</b><small>{formatHours(groups[i].reduce((n,b)=>n+duration(b),0))}h</small></button>)}</div>}
