@@ -58,8 +58,27 @@
       @keyframes breathe{to{opacity:.25}}
       @media(prefers-reduced-motion:reduce){#launch footer:before{animation:none}#launch{transition:none}}
     html{color-scheme:light}html[data-theme=dark]{color-scheme:dark;background:#121622}html[data-theme=dark] #launch{background:radial-gradient(ellipse at top left,#262f52,transparent 65%),#121622;color:#eef1ff}html[data-theme=dark] #launch footer{color:#bbc4df}
-    html[data-style=sketch][data-theme] #launch{background:#faf6ec;color:#36342f}
-    html[data-style=sketch][data-theme=dark] #launch{background:#242621;color:#faf6ec}
+      #launch {grid-template-rows:auto auto auto;align-content:center;gap:clamp(20px,6vh,64px);overflow:auto}
+      #launch b {font-size:24px;letter-spacing:-.03em}
+      #launch p {line-height:1.75}
+      #launch footer {gap:8px}
+      #launch footer:before {content:"";width:44px;height:4px;margin:0 auto 10px;background:currentColor;border-radius:5px}
+      html[data-style=sketch] #launch {
+        --stock:#faf6ec;--leaf:#536d3c;--glow:#dfe6c87a;
+        background:url('/sketch-paper.svg'),radial-gradient(ellipse at 50% 45%,var(--glow),transparent 56%),var(--stock);
+        color:#383328;gap:clamp(14px,4vh,36px);
+      }
+      html[data-style=sketch][data-theme=dark] #launch {--stock:#242621;--leaf:#c9dda5;--glow:#636c4638;color:#faf6ec}
+      html[data-style=sketch] #launch b {flex-direction:column;gap:8px;font:italic bold clamp(25px,4vh,36px) Georgia,serif;letter-spacing:-.04em}
+      html[data-style=sketch] #launch b::before {
+        content:"";width:min(58vw,32vh,300px);aspect-ratio:5/4;
+        background:url('/sketch-plant.webp') center/contain no-repeat;
+      }
+      html[data-style=sketch] #launch img {display:none}
+      html[data-style=sketch] #launch p {font:500 clamp(17px,min(5vw,3.3vh),26px)/1.8 KaiTi,STKaiti,FangSong,serif}
+      html[data-style=sketch] #launch footer {color:var(--leaf);letter-spacing:.06em}
+      html[data-style=sketch] #launch footer:before {width:112px;height:7px;background:url('/sketch-rule.svg') center/100% 100%}
+      @media(max-height:480px){#launch{gap:10px}html[data-style=sketch] #launch b{flex-direction:row}#launch footer{gap:3px}}
   </style>
     <div id="root"></div>
     <div id="launch" role="status">
