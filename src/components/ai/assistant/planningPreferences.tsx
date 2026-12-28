@@ -4,7 +4,7 @@ import type {Project} from '../../../types'
 import {schedulableProjects} from '../../../lib/schedulePlan'
 import {loadWeekDefaults,projectShares} from '../../../lib/ai/agent/preferences'
 import { Modal } from '../../common'
-import { type MemoryCommand, validPreferences, type PlanningPreferences } from '../../../lib/ai/agent/preferences'
+import { breakLabels, type DailyBreak, type MemoryCommand, validPreferences, type PlanningPreferences } from '../../../lib/ai/agent/preferences'
 
 export function PreferenceEditor({ current, onSave, projects, userId }: {
   projects:Project[]; userId:string
@@ -25,11 +25,18 @@ export function PreferenceEditor({ current, onSave, projects, userId }: {
     <label>可用时间从<input type="time" step={900} value={draft.start} onChange={e => setDraft({...draft, start:e.target.value})}/></label>
     <label>可用时间至<input type="time" step={900} value={draft.end} onChange={e => setDraft({...draft, end:e.target.value})}/></label>
     <strong>每日固定休息</strong>
-    <small>可分别添加用餐和午休。也可发送“记住每天 12:00 到 13:30 午休，18:00 到 19:00 吃饭”。</small>
+    <small>指定用餐时段后，单日排程可以用它安排对应餐食。未指定用途的休息需逐次确认。</small>
     {draft.breaks?.map((b,i) => <div className="planning-break" key={i}>
       {(['start','end'] as const).map(field => <input key={field} type="time" step={900}
         aria-label={'休息 ' + (i+1) + (field === 'start' ? ' 开始' : ' 结束')} value={b[field]}
         onChange={e => setDraft({...draft, breaks:draft.breaks?.map((row,j) => i === j ? {...row,[field]:e.target.value} : row)})}/>)}
+      <select aria-label={'休息 '+(i+1)+' 用途'} value={b.purpose??''} onChange={e=>{
+        const purpose=(e.target.value||undefined) as DailyBreak['purpose']
+        setDraft({...draft,breaks:draft.breaks?.map((row,j)=>i===j?{...row,purpose}:row)})
+      }}>
+        <option value="">未指定用途</option>
+        {Object.entries(breakLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+      </select>
       <button type="button" className="text-btn" onClick={() => setDraft({...draft, breaks:draft.breaks?.filter((_,j)=>i!==j)})}>移除</button>
     </div>)}
     <button type="button" className="secondary-btn small" disabled={(draft.breaks?.length ?? 0)>=16}
@@ -52,7 +59,7 @@ export function MemoryPreview({ command, current, onClose, onSave }: {
   const next = command.kind === 'save' ? command.value : undefined
   const view = command.kind === 'view'
   const describe = (p?: PlanningPreferences) => p
-    ? [p.start + ' – ' + p.end, p.weekdays ? '跳过周末' : '包含周末', p.breaks?.map(b=>b.start+'–'+b.end).join('、') || '无']
+    ? [p.start + ' – ' + p.end, p.weekdays ? '跳过周末' : '包含周末', p.breaks?.map(b=>b.start+'–'+b.end+(b.purpose?' '+breakLabels[b.purpose]:'')).join('、') || '无']
     : ['—','—','—']
   const before = describe(current), after = describe(next)
   const changed = !view && before.some((v,i) => v !== after[i])

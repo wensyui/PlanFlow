@@ -314,6 +314,25 @@ try {
     assert.equal(store.events.length, 0)
   })
 
+  test('intent extraction is read-only and has no tools', async () => {
+    const store = new MockStore()
+    const owner = nextUserId()
+    store.addConfig(await makeConfig({ owner }))
+    authUsers.set(owner, owner)
+    const provider = new MockProvider()
+    const response = await callChat(
+      makeRequest(owner, { feature: 'mutate', messages: [{ role: 'user', content: 'test' }] },
+        { headers: { 'X-PlanFlow-Mode': 'agent-read', 'X-PlanFlow-Expert': 'intent' } }),
+      makeDeps(store, provider, { writeEnabled: false }),
+    )
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.readOnly, true)
+    assert.equal(body.usageRecorded, true)
+    assert.match(provider.calls[0].request.messages[0].content, /removeFromSchedule/)
+    assert.equal(provider.calls[0].request.tools, undefined)
+  })
+
   test('agent requests force query mode even with a mutation feature', async () => {
     const store = new MockStore()
     const owner = nextUserId()

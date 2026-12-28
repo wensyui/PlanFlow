@@ -26,7 +26,7 @@ export function autoRoute(text: string, followup: boolean) {
 }
 
 export function agentSnapshot(run: ReadAgent) {
-  return { taskRefs: [...run.taskRefs.values()], choices: run.choices, rounds: run.rounds, tokens: run.tokens, cost: run.missingCost ? null : run.cost, fallback: run.fallback,
+  return { requestMs:run.requestMs,requestChars:run.requestChars,cacheHits:run.cacheHits,failureStage:run.failureStage,taskRefs: [...run.taskRefs.values()], choices: run.choices, rounds: run.rounds, tokens: run.tokens, cost: run.missingCost ? null : run.cost, fallback: run.fallback,
     trace: run.trace.map(line => line.replace(/^\w+/, key => names[key] ?? key)),
     remaining: run.remaining.map(key => names[key] ?? key), waiting: run.waiting, missing: run.missingUsage }
 }
@@ -45,6 +45,7 @@ export function AgentProgress({ data, running, answered }: { data: AgentSnapshot
     </summary>
     <div>{data.trace.map((row, i) => <div key={i}><CheckCircle2 size={13}/>{row}</div>)}
       {data.remaining.length > 0 && <div>待查 · {data.remaining.join('、')}</div>}
+      <div>请求耗时 {data.requestMs} ms · 输入 {data.requestChars} 字符 · 查询复用 {data.cacheHits} 次{data.failureStage?' · 降级阶段 '+data.failureStage:''}</div>
       <small>本次分析累计 {data.tokens} tokens · {data.cost == null ? '费用未知' : '约 ¥' + data.cost.toFixed(5)}
         {data.fallback && ' · 已切换 JSON'}{data.missing && ' · 用量记录不完整'}</small>
     </div>

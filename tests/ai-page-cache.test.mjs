@@ -63,7 +63,11 @@ try {
   const epochBeforeClear = cache.getAiCacheEpoch('user-a')
   const epochOtherUser = cache.getAiCacheEpoch('user-b')
   assert.equal(cache.isAiCacheEpochCurrent(epochBeforeClear), true)
+  cache.planningSessions.set('user-a',{})
+  cache.planningSessions.set('user-b',{})
   cache.clearAiPageCache('user-a')
+  assert.equal(cache.planningSessions.has('user-a'),false)
+  assert.equal(cache.planningSessions.has('user-b'),true)
   assert.equal(cache.isAiCacheEpochCurrent(epochBeforeClear), false)
   assert.equal(cache.isAiCacheEpochCurrent(epochOtherUser), true)
   if (cache.isAiCacheEpochCurrent(epochBeforeClear)) {
@@ -78,6 +82,7 @@ try {
 
   const epochBeforeGlobalClear = cache.getAiCacheEpoch('user-b')
   cache.clearAiPageCache()
+  assert.equal(cache.planningSessions.size,0)
   assert.equal(cache.isAiCacheEpochCurrent(epochBeforeGlobalClear), false)
   assert.equal(cache.getCachedAiConfigs('user-b'), null)
   assert.equal(cache.getCachedConversation('user-b'), null)

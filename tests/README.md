@@ -159,6 +159,8 @@ python tests/e2e/phase31_ai_config.py
 python tests/e2e/phase32_ai_usage.py
 python tests/e2e/phase33_ai_demo.py
 python tests/e2e/phase36_ai_assistant.py
+python tests/e2e/ag34_week.py
+python tests/e2e/ag35_intent.py
 python tests/e2e/phase37_p1_4_mobile.py
 python tests/e2e/phase38_p1_4_1_mobile.py
 python tests/e2e/phase39_p1_4_2_fixes.py

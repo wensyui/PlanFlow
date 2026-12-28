@@ -1,4 +1,5 @@
-export interface DailyBreak { start: string; end: string }
+export const breakLabels={lunch:'午餐与午休',dinner:'晚餐',free:'自由休息',other:'其他固定安排'}
+export interface DailyBreak { start: string; end: string; purpose?: keyof typeof breakLabels }
 
 export function dailyBreaks(date: string, breaks: DailyBreak[] = []) {
   return breaks.map(b => ({ start: date + 'T' + b.start, end: date + 'T' + b.end }))
@@ -17,6 +18,7 @@ export function validPreferences(value: unknown): value is PlanningPreferences {
   return !!p && typeof p.weekdays === 'boolean' &&
     (p.breaks === undefined || (Array.isArray(p.breaks) && p.breaks.length <= 16 &&
       p.breaks.every(b => b && typeof b.start === 'string' && typeof b.end === 'string' &&
+        (b.purpose===undefined || Object.prototype.hasOwnProperty.call(breakLabels,b.purpose)) &&
         clock.test(b.start) && clock.test(b.end) && b.start < b.end))) &&
     typeof p.start === 'string' && clock.test(p.start) && typeof p.end === 'string' && clock.test(p.end) && p.start < p.end
 }
@@ -29,7 +31,7 @@ export function loadPreferences(id: string | null): PlanningPreferences | undefi
     const stored = JSON.parse(localStorage.getItem(key(id)) || 'null')
     if (validPreferences(stored)) {
       const { start, end, weekdays } = stored
-      return { start, end, weekdays, breaks: stored.breaks?.map(({ start, end }) => ({ start, end })) }
+      return { start, end, weekdays, breaks: stored.breaks?.map(({ start, end, purpose }) => purpose?{start,end,purpose}:{start,end}) }
     }
   } catch { return }
 }
@@ -87,9 +89,13 @@ export function memoryCommand(input: string, current?: PlanningPreferences): Mem
     const end = parseClock(range[1],start?.period)
     if (!start || !end) return help('请写明起止时间，例如“记住每天 19:00 到 22:00 学习”。')
     if (blocked) {
-      if (!value.breaks?.some(b => b.start === start.time && b.end === end.time)) {
+      const purpose:DailyBreak['purpose']=/晚餐|晚饭/.test(compact)?'dinner':/午餐|午饭/.test(compact)?'lunch':undefined
+      const same=(b:DailyBreak)=>b.start===start.time&&b.end===end.time
+      if(value.breaks?.some(same)){
+        if(purpose) value.breaks=value.breaks.map(b=>same(b)?{...b,purpose}:b)
+      }else{
         if ((value.breaks?.length ?? 0) >= 16) return help('最多可设置 16 个休息时段。')
-        value.breaks = [...(value.breaks ?? []), {start:start.time,end:end.time}]
+        value.breaks = [...(value.breaks ?? []), {start:start.time,end:end.time,...(purpose?{purpose}:{})}]
       }
       continue
     }

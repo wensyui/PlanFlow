@@ -16,7 +16,7 @@ const extra: AiCommandMetadata[] = [
   { name: 'project_load', description: '汇总未完成任务、剩余估时和逾期数，按项目任务与临时任务分别统计；不指定项目时包含收集箱', permission: 'plan:read', parameters: [project] },
   { name: 'history_hours', description: '周期内已结束计时、专注和实际工时，包含归档历史', permission: 'plan:read', parameters: [...dates, project] },
   { name: 'review_history', description: '按周起始日查询复盘摘要，最近五条', permission: 'plan:read', parameters: [...dates, project] },
-  { name: 'available_time', description: '每日指定连续时间窗内扣除未完成项目任务和临时任务排程，重要日本身不占时间，计算空闲分钟和区间，含周末，结束时间允许24:00，不知道时间窗时先追问',
+  { name: 'available_time', description: '每日指定连续时间窗内扣除未完成项目任务、临时任务排程和固定休息，重要日本身不占时间，计算空闲分钟和区间，含周末，结束时间允许24:00，不知道时间窗时先追问',
     permission: 'plan:read', parameters: [...dates, ...['start', 'end'].map((name, i) => ({
       name, type: 'string' as const, required: true, description: (i ? '结束' : '开始') + '时间 HH:mm',
     }))] },

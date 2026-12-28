@@ -16,7 +16,9 @@ import {
 import type { ActivePomodoro, ActiveTimer, CheckinRecord, CheckinTask, FocusSession, PlanMeta, PlannedSlot, PomodoroMode, PomodoroSettings, Priority, Project, ProjectStatus, QuadrantLevel, Review, Stage, Status, Task, TimeEntry } from './types'
 import { PLAN_META_PROJECT_ID } from './types'
 import { cloneDemo } from './data'
-import { isDateString, isDateTimeLocal, localDateString } from './date'
+import { isDateString, isDateTimeLocal, localDateString, localDateTimeString } from './date'
+import { confirmDay, type ApplyDay } from './lib/ai/agent/dayCandidate'
+import { loadPreferences } from './lib/ai/agent/preferences'
 import { watchAndroidClose, consumeMobileBackPop, armMobileExit, nativeExitPending, prepareMobilePageNavigation, resetMobileRootExitArm, useMobileBackLayer, useMobileInputBackGuard } from './lib/mobileBackGuard'
 import { androidStandaloneInfo, isAndroidStandalonePwa, isMobileUi } from './lib/mobileUi'
 import { historyBoot, historyLog } from './lib/historyDebug'
@@ -2647,6 +2649,17 @@ function App() {
     const { data } = await supabase.auth.getSession()
     return data.session?.access_token ?? null
   }
+  const applyAiDay:ApplyDay=candidate=>{
+    const session=aiActionSessionRef.current
+    const userId=userRef.current.id
+    if(!session||!userId||cloudLoadStatusRef.current!=='ready'||conflict||tabConflict||localSourceConflict||savePausedRef.current){
+      return {ok:false,error:'请先完成账号加载或处理同步冲突，再确认排程。'}
+    }
+    return confirmDay(candidate,projectsRef.current,{
+      session,userId,writeEnabled:AI_WRITE_UI_ENABLED,preferences:loadPreferences(userId),
+      now:localDateTimeString(),idFactory:uid,apply:next=>updateProjects(()=>next)
+    })
+  }
   function applyAiOperation(candidate: AiWriteCandidate): { ok: boolean; error?: string; code?: string; cloud?: 'local' | 'pending' } {
     if (!AI_WRITE_UI_ENABLED) return { ok: false, error: 'AI 写操作未在当前环境启用' }
     const session = aiWriteSessionRef.current
@@ -4487,7 +4500,7 @@ function App() {
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
         {page === 'ai' && <AiManagementPage key={`ai-management-${cloudUserId || 'guest'}`} userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>}
         {page === 'assistant' && (AI_ASSISTANT_UI_ENABLED
-          ? <AiAssistantPage initialPrompt={planningPrompt} onWorkCommand={handleWorkCommand} key={`ai-assistant-${cloudUserId || 'guest'}`} projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_UI_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onBack={goBack} onApplyWrite={applyAiOperation} onApplyAction={applyAiAction} activeProjectId={activeProjectId}/>
+          ? <AiAssistantPage initialPrompt={planningPrompt} onWorkCommand={handleWorkCommand} key={`ai-assistant-${cloudUserId || 'guest'}`} projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_UI_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onBack={goBack} onApplyWrite={applyAiOperation} onApplyAction={applyAiAction} onApplyDay={applyAiDay} activeProjectId={activeProjectId}/>
           : <section className="panel"><h3>AI 助手未启用</h3><p className="muted-paragraph">当前构建未开启 AI 助手入口。</p></section>)}
         {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} webPush={<><WebPushSettings projects={projects} today={today} minute={localMinute} userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/><ReminderPreferences value={planMeta.reminderSettings} save={reminderSettings=>updateProjects(prev=>updatePlanMeta(prev,meta=>({...meta,reminderSettings})))}/></>} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
         {page === 'data-management' && <DataManagementPage projects={projects} planMeta={planMeta} protectedKeys={protectedStorageKeys} userEmail={userEmail} cloudSession={cloudSession} offline={offline} syncLabel={syncLabelText} pending={cloudSession ? draftUnsynced : false} onBack={()=>setPage('settings')} onRestoreProject={project=>archiveProject(project,false)} onPermanentDeleteProject={permanentlyDeleteArchivedProject} onCleanup={cleanupHistory} onExportJson={(value,filename)=>downloadJson(value,filename)} onExportStorageKey={exportStorageKey} onDeleteStorageKey={deleteStorageKey} onRestoreStorageKey={restoreStorageKey}/>}

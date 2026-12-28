@@ -16,13 +16,15 @@ import { checkinReminderEdit, isScheduleRequest } from '../../../lib/ai/intent'
 import { getPlanMeta } from '../../../lib/meta'
 import { AgentFlow } from '../../../lib/ai/agent/flow'
 import { clarification, goalSummary, newTopic, planInput, planPrompt, resolveReference, type ReferenceChoice } from '../../../lib/ai/agent/clarification'
-import { AgentQueryCache, ReadAgent, type AgentReply } from '../../../lib/ai/agent/runtime'
+import { IntentResolver } from '../../../lib/ai/agent/intentResolver'
+import { AgentQueryCache, ReadAgent, type AgentReply, compactHistory } from '../../../lib/ai/agent/runtime'
 import { dateFromDayNumber, dateToDayNumber } from '../../../date'
 import { projectTaskRefs, readProjects } from '../../../lib/ai/commands/selectors'
 import { createCommandContext } from '../../../lib/ai/commands'
 import { aiRequestJson } from '../../../lib/ai/apiClient'
 import { ThinkingDots, AgentProgress, agentSnapshot, autoRoute, type AgentSnapshot } from './agentPanel'
-import { assistantDrafts } from '../../../lib/ai/aiPageCache'
+import { planningChanges, revisePlanning, selectPlanningMatches, startPlanning, type PlanningSession } from '../../../lib/ai/agent/planningSession'
+import { planningSessions, assistantDrafts } from '../../../lib/ai/aiPageCache'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import {
   AlertTriangle, ArrowDown, ChevronLeft, Copy, Loader2, Lock, MoreHorizontal, Plus, RotateCcw,
@@ -30,6 +32,10 @@ import {
 } from 'lucide-react'
 import type { Project } from '../../../types'
 import { Modal, Select } from '../../common'
+import { IntentReview } from './intentReview'
+import { localDateTimeString } from '../../../date'
+import { assessPlanning, queryScope, planFromQuery } from '../../../lib/ai/agent/planningAdvice'
+import { parseCompoundPlan, type PlanningIntent } from '../../../lib/ai/agent/compoundPlan'
 import { useMobileBackLayer } from '../../../lib/mobileBackGuard'
 import { AiAssistantMark } from '../aiAssistantMark'
 import { AiManagementMark } from '../aiManagementMark'
@@ -76,6 +82,7 @@ import {WeekSetup} from './weekSetup'
 import type {WeekOptions} from '../../../lib/ai/agent/week'
 import { collaborate, supervise, weekIntent } from '../../../lib/ai/agent/supervisor'
 interface AiAssistantPageProps {
+  onApplyDay: import('../../../lib/ai/agent/dayCandidate').ApplyDay
   initialPrompt?:string
   onWorkCommand:(text:string)=>boolean
   projects: Project[]
@@ -432,6 +439,7 @@ function AssistantOperation({
 }
 
 export function AiAssistantPage({
+  onApplyDay,
   initialPrompt,
   onWorkCommand,
   projects,
@@ -480,6 +488,13 @@ export function AiAssistantPage({
   }
   const [sending, setSending] = useState(false)
   const [weekQuestion,setWeekQuestion]=useState('')
+  const [compound,setCompound]=useState<PlanningIntent>()
+  const reviewOnOpen=useRef(false)
+  function openPlanning(plan:PlanningIntent,review=false){
+    reviewOnOpen.current=review
+    setCompound(plan)
+  }
+
   const lastWeek=useRef<WeekOptions>()
   const expertCache=useRef(new Map<string,AgentReply>())
   const weekRetry=useRef<{key:string;id:string}>()
@@ -500,10 +515,30 @@ export function AiAssistantPage({
   const [deferral, setDeferral] = useState<{ days: number; ids: string[] } | null>(null)
   const [references, setReferences] = useState<(ReferenceChoice & { proposalId?: string })[]>([])
   const cacheEpoch = getAiCacheEpoch(userId)
-  useEffect(()=>{expertCache.current.clear();weekRetry.current=undefined;lastWeek.current=undefined;setWeekQuestion('')},[userId,cacheEpoch.all,cacheEpoch.user])
+  const intentResolver=useMemo(()=>new IntentResolver(),[userId,configId,model,today,cacheEpoch.all,cacheEpoch.user])
+  useEffect(()=>{expertCache.current.clear();weekRetry.current=undefined;lastWeek.current=undefined;setCompound(undefined);setWeekQuestion('')},[userId,cacheEpoch.all,cacheEpoch.user])
   const queryCache = useMemo(() => new AgentQueryCache(projects), [projects, today, userId, cloudSession, preferences, cacheEpoch.all, cacheEpoch.user])
   const [flow] = useState(() => new AgentFlow())
   const [, renderFlow] = useState(0)
+  const planning=userId&&cloudSession?planningSessions.get(userId):undefined
+  const [planningClock,setPlanningClock]=useState(()=>localDateTimeString())
+  useEffect(()=>{
+    if(!planning) return
+    setPlanningClock(localDateTimeString())
+    const timer=window.setInterval(()=>setPlanningClock(localDateTimeString()),15000)
+    return ()=>window.clearInterval(timer)
+  },[planning])
+  const dataChanges=useMemo(()=>planning?planningChanges(planning,projects):[],[planning,projects])
+  const assessment=useMemo(()=>planning&&mode==='auto'?assessPlanning(planning.plan,projects,preferences,planningClock):undefined,
+    [planning,projects,preferences,planningClock,mode])
+  function savePlanning(value?:PlanningSession){
+    if(!userId || !isAiCacheEpochCurrent(cacheEpoch)) return
+    if(value) planningSessions.set(userId,value)
+    else {planningSessions.delete(userId);intentResolver.clear()}
+    reviewOnOpen.current=false
+    setCompound(undefined)
+    renderFlow(n=>n+1)
+  }
   const draft = flow.draft
   const prompt = draft && clarification(draft)
   function resetFlow() {
@@ -673,6 +708,9 @@ export function AiAssistantPage({
         }))
         if (!localConversationChangedRef.current) {
           if (generation.current !== view.conversation.generation) queryCache.clear()
+          const saved=planningSessions.get(userId)
+          if(saved?.generation===null) planningSessions.set(userId,{...saved,generation:view.conversation.generation})
+          else if(saved && saved.generation!==view.conversation.generation) savePlanning()
           generation.current = view.conversation.generation
           setCachedConversation(userId, next)
           setMessages(next)
@@ -886,11 +924,34 @@ export function AiAssistantPage({
     } catch { onNotify('浏览器无法保存偏好，请检查存储权限') }
   }
 
-  async function sendQuestion(text = input, selectedProposal?: string, selectedStep?: NextStep, options?:WeekOptions) {
+  async function sendQuestion(text = input, selectedProposal?: string, selectedStep?: NextStep, options?:WeekOptions, skipExtraction=false) {
     let question = text.trim()
     if ((!question && !selectedStep) || flow.busy || sending || conversationLoading || clearLoading) return
     if (!cloudSession || !userId) { onLogin(); return }
     if (!selectedStep && !selectedProposal) {
+      if (!skipExtraction && mode==='auto' && !options && !draft && !nextStep && !weekIntent(question) && question.length<=MAX_QUESTION_CHARS) {
+        if(planning){
+          if(/^(?:算了|取消|结束规划|取消规划|不改了|不用了|结束追问)[。！!]*$/.test(question)){
+            savePlanning();setInput('');setSendError('');onNotify('已结束本次规划');return
+          }
+          if(/^(?:完全重新来|全部重新来|从头开始|重新开始规划)$/.test(question)){
+            savePlanning();setInput('');setSendError('');onNotify('已清除规划草稿，请输入新的安排');return
+          }
+          if(/^(?:生成候选|核对全部变更|确认全部|确认执行|确认写入|就按这个来|执行吧|生成时间表|继续规划)[。！!]*$/.test(question)){
+            openPlanning(planning.plan,!dataChanges.length&&assessment?.advice.step==='ready'&&!/继续规划|生成时间表/.test(question));setInput('');setSendError('');return
+          }
+          const revised=revisePlanning(planning,question,projects,today,assessment)
+          if(revised){
+            savePlanning(revised)
+            setCompound(revised.plan)
+            setInput('')
+            setSendError('')
+            return
+          }
+        }
+        const plan=parseCompoundPlan(question,today)
+        if(plan){openPlanning(plan);setSendError('');return}
+      }
       if (writeEnabled && text === input && onWorkCommand(question)) { setInput(''); setSendError(''); return }
       const current = loadPreferences(userId)
       const command = memoryCommand(question, current)
@@ -1194,15 +1255,15 @@ export function AiAssistantPage({
           controller.signal.throwIfAborted()
           if (!isAiCacheEpochCurrent(epoch)) throw new Error('账号状态已改变。')
         }
-        const recent = messages.filter(m => m.status === 'complete' && !m.operation && m.content)
-          .slice(-4).map(m => [m.role, m.content.slice(0, 240)])
+        const recent = switching||turn.reader?[]:compactHistory(messages)
+
         if (generation.current == null) {
           const current = await timedRead('conversation', getAiConversation(token))
           guard()
           generation.current = current.conversation.generation
         }
         const run = turn.reader ?? new ReadAgent(createCommandContext(projects, { today, permissions: ['plan:read'] }),
-          native, budget ? Number(budget) : undefined, JSON.stringify(switching ? [] : recent), mode === 'auto' && route === 'semantic')
+          native, budget ? Number(budget) : undefined, JSON.stringify(recent), mode === 'auto' && route === 'semantic')
         run.cache = queryCache
         run.preferences = preferences
         turn.reader = run
@@ -1232,6 +1293,7 @@ export function AiAssistantPage({
             return result
           }, guard, () => patchAssistant(assistantId, { analysis: true, agent: agentSnapshot(run) }))
           guard()
+          if(run.failedRequest) usage=turnUsage(usage,{usage:{totalTokens:null},costCny:null,usageRecorded:false})
           if (run.partialAnswer && !persisted) {
             const saved = await aiRequestJson<{ persisted: boolean }>('/chat', token, {}, {
               method:'POST', signal:controller.signal, headers:{ 'X-PlanFlow-Mode':'agent-read' },
@@ -1381,6 +1443,7 @@ export function AiAssistantPage({
       const cleared = await clearAiConversation(token)
       resetFlow()
       queryCache.clear()
+      savePlanning()
       generation.current = cleared.generation
       expertCache.current.clear()
       weekRetry.current=undefined
@@ -1424,7 +1487,30 @@ export function AiAssistantPage({
     </div>
   }
 
+  const suggestedScope=queryScope(previousUserContent(messages.length),today)
   return <div className="ai-assistant-page" style={style} data-ai-assistant>
+    {compound && <IntentReview resolver={intentResolver} reviewOnOpen={reviewOnOpen.current} userId={userId} canWrite={canSuggest} apply={candidate=>{
+        if(!isAiCacheEpochCurrent(cacheEpoch)) return {ok:false,error:'账号已变化'}
+        const result=onApplyDay(candidate)
+        if(result.ok){
+          savePlanning()
+          resetFlow()
+          setInput('')
+          queryCache.clear()
+          onNotify('已应用全部排程变更，等待云端同步')
+        }
+        return result
+      }} preferences={preferences} projects={projects} initial={compound} session={planning?.plan===compound?planning:undefined}
+      resume={(plan,usage)=>{
+        if(planning && compound===planning.plan){
+          savePlanning(selectPlanningMatches(planning,plan,projects))
+        }else{
+          resetFlow()
+          savePlanning({...startPlanning(plan,projects,generation.current),usage})
+          setInput('')
+        }
+      }} today={today} configId={configId} model={model} getAccessToken={getAccessToken}
+      send={()=>{setCompound(undefined);void sendQuestion(compound.source,undefined,undefined,undefined,true)}} close={()=>setCompound(undefined)} edit={()=>{setInput(compound.source);setCompound(undefined)}}/>}
     {weekQuestion&&<WeekSetup userId={userId} projects={projects} today={today} question={weekQuestion} preferences={preferences} last={lastWeek.current} close={()=>setWeekQuestion('')} confirm={o=>{
       lastWeek.current=o;setWeekQuestion('');void sendQuestion(weekQuestion,undefined,undefined,o)
     }}/>}
@@ -1463,7 +1549,7 @@ export function AiAssistantPage({
             {serverChatEnabled === true ? '服务端已启用' : serverChatEnabled === false ? '服务端未启用' : '服务端状态未知'}
           </span>
           {statusFailed && <button type="button" className="text-btn" disabled={sending} onClick={() => { setSendError(''); setStatusRetry(n => n + 1) }}>权限获取失败，重试</button>}
-          <button type="button" className="secondary-btn small" onClick={() => setConfirmClearOpen(true)} disabled={messages.length === 0 && !sending && !conversationError}>
+          <button type="button" className="secondary-btn small" onClick={() => setConfirmClearOpen(true)} disabled={!planning && messages.length === 0 && !sending && !conversationError}>
             <Plus size={14}/> 新建会话
           </button>
         </div>
@@ -1520,14 +1606,19 @@ export function AiAssistantPage({
                           : <span className="muted-paragraph">没有文本回答。</span>}
                 {message.status === 'streaming' && message.content && <span className="ai-stream-cursor" aria-hidden="true"/>}
               </div>
-              {canSchedule && !sending && !nextStep && !flow.reader && !!message.agent?.taskRefs.length && message.status === 'complete' && index === messages.length - 1 &&
-                <button type="button" className="text-btn" onClick={() => void sendQuestion('把这些任务安排到明天')}>安排查询到的任务（明天）</button>}
-              {canSuggest && !sending && !nextStep && !flow.reader && message.analysis && message.status === 'complete' && index === messages.length - 1 &&
+              {!assessment && !suggestedScope && canSchedule && !sending && !nextStep && !flow.reader && !!message.agent?.taskRefs.length && message.status === 'complete' && index === messages.length - 1 &&
+                <button type="button" className="text-btn" onClick={() => void sendQuestion('安排这些任务')}>安排查询到的任务</button>}
+              {!assessment && suggestedScope && canSchedule && !sending && !nextStep && !flow.reader && message.status==='complete' && index===messages.length-1 && (message.analysis || message.agent?.taskRefs.length) &&
+                <div className="agent-choices" aria-label="按查询时段继续">
+                  {!!message.agent?.taskRefs.length&&<button type="button" onClick={()=>openPlanning(planFromQuery(suggestedScope,projects,message.agent?.taskRefs))}>安排查询到的任务（{suggestedScope.label}）</button>}
+                  {canSuggest&&<button type="button" onClick={()=>openPlanning(planFromQuery(suggestedScope,projects))}>重新安排{suggestedScope.label}</button>}
+                </div>}
+              {!assessment && !suggestedScope && canSuggest && !sending && !nextStep && !flow.reader && message.analysis && message.status === 'complete' && index === messages.length - 1 &&
                 <div className="agent-choices" aria-label="根据分析继续">
                   {/风险|危险|建议先检查/.test(message.content) && <button type="button" onClick={() => void sendQuestion('调整最危险的项目')}>调整高风险项目</button>}
                   {/逾期/.test(message.content) && <button type="button" onClick={() => void sendQuestion('处理逾期任务')}>处理逾期</button>}
                   <button type="button" onClick={() => void sendQuestion('批量调整任务')}>批量调整任务</button>
-                  <button type="button" onClick={() => void sendQuestion('安排明天的任务')}>安排明天</button>
+
                   <button type="button" onClick={() => void sendQuestion('帮我减负')}>找可延期任务</button>
                   <button type="button" onClick={() => void sendQuestion('继续完善这个项目')}>补充项目任务</button>
                   <button type="button" onClick={() => void sendQuestion('规划阶段任务')}>规划阶段任务</button>
@@ -1576,6 +1667,18 @@ export function AiAssistantPage({
     {!nearBottom && messages.length > 0 && <button type="button" className="ai-assistant-jump" onClick={scrollToBottom}><ArrowDown size={15}/> 回到最新</button>}
 
     <div className="ai-assistant-composer-wrap">
+      {planning && assessment && !flow.reader && !draft && !nextStep && <div className="planning-session">
+        <div className="planning-guidance" role="status">{dataChanges.length?'检测到 '+dataChanges.length+' 项变化，请刷新数据后核对。':planning.clarification??assessment.advice.prompt}</div>
+        {assessment.advice.step==='duration'&&!input.trim()&&[15,30,45,60].map(n=><button type="button" className="secondary-btn small" key={n} disabled={sending||conversationLoading} onClick={()=>void sendQuestion(n+'分钟')}>{n} 分钟</button>)}
+        {assessment.advice.step==='adjust'&&assessment.day?.shortfall&&assessment.day.choices.length===1&&!input.trim()?<button type="button" className="secondary-btn small" onClick={()=>void sendQuestion('复用固定休息')}>{assessment.day.choices[0].label}</button>:null}
+        <button type="button" className="text-btn" disabled={sending||conversationLoading} onClick={()=>openPlanning(planning.plan)}>继续规划 · {planning.plan.scope.date}</button>
+        {!dataChanges.length&&<button type="button" className="secondary-btn small" disabled={sending||conversationLoading} onClick={()=>openPlanning(planning.plan,assessment.advice.step==='ready')}>{assessment.advice.step==='ready'&&!canSuggest?'查看时间表':assessment.advice.action}</button>}
+        <button type="button" className="text-btn" disabled={sending||conversationLoading} onClick={()=>{
+          const next=revisePlanning(planning,'刷新数据',projects,today)
+          if(next){savePlanning(next);openPlanning(next.plan)}
+        }}>刷新数据</button>
+        <button type="button" className="text-btn" onClick={()=>savePlanning()}>结束规划</button>
+      </div>}
       {sendError && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{sendError}</span></div>}
       {nextMenu && 'choices' in nextMenu && <div className="agent-clarify" aria-live="polite">
         <b>{nextMenu.title}</b>
@@ -1629,7 +1732,7 @@ export function AiAssistantPage({
             }}
             maxLength={MAX_QUESTION_CHARS}
             rows={1}
-            placeholder={sending ? '正在生成…' : draft ? '补充或修改要求，例如每天两小时，持续八周' : flow.reader ? '补充信息，继续分析…' : mode === 'agent' ? '输入分析目标或指定排程时段…' : '问项目进度、分析工时，或描述要改的内容'}
+            placeholder={sending ? '正在生成…' : planning && mode==='auto' && !draft && !nextStep ? '补充本次规划，例如投简历给45分钟' : draft ? '补充或修改要求，例如每天两小时，持续八周' : flow.reader ? '补充信息，继续分析…' : mode === 'agent' ? '输入分析目标或指定排程时段…' : '问项目进度、分析工时，或描述要改的内容'}
             disabled={sending}
             aria-label="AI 助手输入框"
           />
@@ -1657,7 +1760,7 @@ export function AiAssistantPage({
       </div></Modal>}
     {confirmClearOpen && <Modal title="新建会话" onClose={() => { if (!clearLoading) setConfirmClearOpen(false) }}>
       <div className="ai-assistant-confirm">
-        <p>将清除当前会话的 <b>{messages.length}</b> 条消息，并开始一个新会话。</p>
+        <p>{planning&&'当前规划将同时结束。'}将清除当前会话的 <b>{messages.length}</b> 条消息，并开始一个新会话。</p>
         <p className="muted-paragraph">已执行的业务操作、任务和打卡记录不会受到影响。此操作不可撤销。</p>
         <div className="modal-actions">
           <button type="button" className="secondary-btn" onClick={() => setConfirmClearOpen(false)} disabled={clearLoading}>取消</button>

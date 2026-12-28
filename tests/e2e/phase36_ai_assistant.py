@@ -348,7 +348,7 @@ def run_desktop(browser, url, state):
         page.wait_for_selector("text=历史回答", timeout=15000)
         print(f"PASS assistant first data load completed in {round((time.monotonic() - data_load_started) * 1000)}ms")
         page.get_by_role("button", name="分析选项").click()
-        page.locator(".agent-settings .select-control").wait_for()
+        page.locator(".agent-settings .select-control").filter(has_text="原生优先").wait_for()
         page.locator(".planning-preferences summary").click()
         shares=page.locator(".planning-share input")
         if shares.count()>1:
@@ -367,7 +367,12 @@ def run_desktop(browser, url, state):
         assert "¥0.0" in page.locator(".ai-turn-cost").last.inner_text()
         assert "40 tokens" in page.locator(".agent-progress").nth(1).text_content()
         assert page.locator(".ai-assistant-message").count() == 10
-        page.get_by_role("button", name="安排明天", exact=True).click(timeout=5000)
+        page.get_by_role("button", name="重新安排今天 09:00–18:00", exact=True).click(timeout=5000)
+        assert "09:00–18:00" in page.locator(".planning-intent").inner_text()
+        page.locator(".planning-intent").get_by_text("返回修改").click()
+        assert not page.get_by_role("button", name="安排明天", exact=True).count()
+        page.get_by_label("AI 助手输入框").fill("安排明天的任务")
+        page.get_by_role("button",name="发送",exact=True).click()
         page.locator(".agent-clarify").get_by_text("09:00-12:00", exact=True).wait_for()
         page.locator(".agent-clarify").get_by_text("取消", exact=True).click()
         page.reload()
@@ -575,6 +580,12 @@ def run_desktop(browser, url, state):
         page.locator(".ai-op-preview").last.get_by_text("已应用到本地").first.wait_for(timeout=10000)
         wait_operation_state(state, "applied")
         assert wait_cloud(has_task(NEW_TITLE)), "confirmed task did not reach updateProjects"
+        # The later stage-plan scenario needs these independent fixture tasks
+        # outside the serial predecessor chain. Reload the mock document below.
+        for task in STATE["data"]["ai-user"][0]["stages"][0]["tasks"]:
+            if task["title"] in (TASK_TITLE, NEW_TITLE):
+                task["allowParallel"] = True
+        STATE["versions"]["ai-user"] += 1
 
         page.reload(wait_until="domcontentloaded")
         wait_app(page)
@@ -713,8 +724,7 @@ def run_desktop(browser, url, state):
         page.get_by_role("button", name="深度分析", exact=True).click()
         submit_goal("分析未完成任务")
         page.get_by_text("已查询待排程任务", exact=True).wait_for(timeout=8000)
-        page.get_by_role("button", name="安排查询到的任务（明天）").wait_for()
-        submit_goal("安排这些任务")
+        page.get_by_role("button", name="安排查询到的任务", exact=True).click()
         page.get_by_text("把查询到的任务安排在哪一天？", exact=True).wait_for(timeout=5000)
         page.locator(".agent-clarify").get_by_text("明天", exact=True).click()
         page.get_by_role("button", name="09:00-12:00", exact=True).wait_for()

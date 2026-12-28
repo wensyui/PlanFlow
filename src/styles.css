@@ -3475,6 +3475,9 @@ label.reminder-check input[type=checkbox] { width:17px; height:17px; margin:0; a
 .theme-setting button { flex:auto; padding:9px 14px; background:transparent; border:0; border-radius:9px; color:var(--ink); font-size:13px; }
 .theme-setting button[aria-pressed=true] { background:var(--panel); color:var(--night-link,#5058c6); font-weight:600; box-shadow:0 2px 6px #11152c18; }
 .ai-assistant-page .ai-assistant-message.assistant:has(.ai-batch) { width:min(620px,100%); }
+@media(max-width:767px){
+  .ai-assistant-page .ai-assistant-message.assistant:has(.ai-batch) { width:min(620px,98%); }
+}
 .ai-assistant-message .ai-op-preview.ai-batch { min-width:0; gap:6px; }
 .ai-batch .ai-batch-row { margin:1px 0; grid-template-columns:minmax(0,1fr) minmax(165px,24%) minmax(124px,18%); }
 @container (max-width: 560px) {
@@ -4647,8 +4650,27 @@ html[data-style=flow] :is(.avatar,.mobile-account-avatar) {border:2px solid var(
   [data-style=sketch] .ai-assistant-message.user {padding-right:35px}
   [data-style=sketch] .ai-assistant-message.user::before {width:26px;height:26px}
 }
+.planning-session,.planning-intent .modal-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center } .planning-session { justify-content:space-between }
+.planning-matches { padding-left:22px } .planning-matches li { margin:10px 0; line-height:1.6 } .planning-matches li div,.planning-matches small { color:var(--muted); font-size:12px } .planning-matches button { margin:4px 4px 0 0; height:auto; min-height:32px; max-width:100%; white-space:normal; overflow-wrap:anywhere }
+.release-preview { background:var(--soft); padding:12px; border-radius:10px; line-height:1.7; font-size:12px } .release-preview details { margin:6px 0 } .release-preview summary { cursor:pointer } .release-preview small { color:var(--muted) }
 
 .focus-history-row {gap:5px}
 .focus-history-row > span {flex:1;min-width:0;overflow-wrap:anywhere}
 .focus-history-row > button {flex:none}
 .focus-history-row > .secondary-btn.small {padding-inline:8px;gap:4px;font-size:12px;white-space:nowrap}
+.planning-break { grid-template-columns:repeat(2,minmax(0,1fr)) minmax(90px,1fr) auto }
+.planning-break select,.day-preview input:not([type=checkbox]) { min-width:0; color:inherit; background:var(--panel); border:1px solid var(--line); padding:6px; border-radius:6px; font:inherit }
+.day-preview { border:1px solid var(--line); border-radius:10px; margin:12px 0; padding:12px; font-size:12px; line-height:1.65 }
+.day-preview strong { font-size:14px }
+.day-preview-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:10px; align-items:baseline; border-top:1px solid var(--line); padding:6px 0 }
+.day-preview-row time { font-variant-numeric:tabular-nums; color:var(--accent) }
+.day-preview details { margin:10px 0 }
+.day-preview summary { cursor:pointer; font-weight:600 }
+.day-preview .secondary-btn { white-space:normal; height:auto; min-height:36px; margin-top:6px }
+.day-preview-edit,.day-preview label { display:flex; gap:8px; align-items:center; margin:5px 0 }
+.day-preview-edit label { flex:1; justify-content:space-between }
+.day-preview input[type=number] { width:68px; flex:none }
+.day-preview-edit button { flex:none }
+@media(max-width:500px){ .planning-break { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+.day-confirm section { background:var(--soft); padding:12px; border-radius:10px; line-height:1.85; font-size:13px; margin:10px 0 } .day-confirm .modal-actions { flex-wrap:wrap }
+.planning-guidance { color:var(--ink); font-size:13px; line-height:1.5; overflow-wrap:anywhere } .planning-session .planning-guidance { flex-basis:100% } .planning-intent .planning-guidance,.planning-matches li[data-current=true] { padding:8px; background:var(--soft); border-radius:8px } .planning-intent .planning-guidance { margin-bottom:10px } .planning-session .secondary-btn { white-space:normal; height:auto; min-height:30px }

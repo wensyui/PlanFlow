@@ -92,8 +92,8 @@ export async function handleChat(
       return json({ reply: JSON.stringify({ type: 'finish', text: answer }), persisted, usage: { totalTokens: 0 }, costCny: 0, usageRecorded: true })
     }
     const role=request.headers.get('X-PlanFlow-Expert')
-    if(!agentTurn && (role==='risk'||role==='planner'||role==='auditor')){
-      return json(await runAiChat(auth.userId,{...input,feature:'query',context:undefined,maxOutputTokens:220},
+    if(!agentTurn && (role==='intent'||role==='risk'||role==='planner'||role==='auditor')){
+      return json(await runAiChat(auth.userId,{...input,feature:'query',context:undefined,maxOutputTokens:role==='intent'?900:220},
         {...deps,agentRead:true,expert:role}))
     }
     const question = typeof agentTurn?.question === 'string' ? agentTurn.question : ''
