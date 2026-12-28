@@ -77,7 +77,8 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=str(root /
         page.reload()
         row=page.locator('.task-line').filter(has_text='临时测试一').first
         row.get_by_text('转入项目').click()
-        page.locator('.modal select').select_option(index=4)
+        page.get_by_role('button', name='目标项目与阶段').click()
+        page.locator('.select-option').nth(4).click()
         page.get_by_text('确认转入',exact=True).click()
         row.wait_for(state='hidden')
         page.goto(origin+'/#stats')

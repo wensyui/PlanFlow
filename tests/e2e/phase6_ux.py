@@ -600,7 +600,10 @@ def test_nested_checklist(browser, url):
         assert stored["status"] == "done"
 
         page.get_by_role("button", name="编辑子任务 三级清单").click()
-        page.locator('input[aria-label="编辑子任务 三级清单"]').fill("三级清单改名")
+        editor = page.locator('input[aria-label="编辑子任务 三级清单"]')
+        assert editor.evaluate("el => getComputedStyle(el).opacity === '1'")
+        editor.click()
+        editor.fill("三级清单改名")
         page.get_by_role("button", name="保存", exact=True).click()
         page.wait_for_timeout(300)
         assert find_subtask(stored_task(page, task_id)["subtasks"], "三级清单改名") is not None

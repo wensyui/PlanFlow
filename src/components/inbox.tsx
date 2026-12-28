@@ -4,7 +4,7 @@ import { localDateTimeString } from '../date'
 import { emptyTask, taskSlots, withTaskSlots } from '../lib/plan'
 import { agendaKey, planInsert, type Shift } from '../lib/interrupt'
 import { formatHours } from '../lib/actualHours'
-import { Modal } from './common'
+import { Modal, Select } from './common'
 
 export function CaptureModal({projects,close,save}:{projects:Project[];close:()=>void;save:(task:Task,changes?:Shift[])=>void}) {
   const [mode,setMode] = useState('稍后处理')
@@ -36,7 +36,7 @@ export function CaptureModal({projects,close,save}:{projects:Project[];close:()=
     <label>任务名称<input autoFocus required name="title" placeholder="例如，去取快递"/></label>
     <div className="project-switcher">{['立即处理','今天安排','稍后处理'].map(item=><button type="button" key={item} aria-pressed={mode===item} className={mode===item?'primary-btn':'secondary-btn'} onClick={()=>{setMode(item);setError('');setPreview(null)}}>{item}</button>)}</div>
     <p className="form-hint">{mode==='立即处理'?'从现在起安排时间并标为进行中，可在详情中启动计时。':mode==='今天安排'?'今天截止，具体时间留待安排。':'先放入收集箱，不设截止日期。'}</p>
-    <div className="form-two"><label>预计分钟<input name="minutes" type="number" min="1" max="1440" required defaultValue="30"/></label><label>优先级<select name="priority" defaultValue="medium"><option value="high">高</option><option value="medium">中</option><option value="low">低</option></select></label></div>
+    <div className="form-two"><label>预计分钟<input name="minutes" type="number" min="1" max="1440" required defaultValue="30"/></label><label>优先级<Select aria-label="优先级" name="priority" defaultValue="medium"><option value="high">高</option><option value="medium">中</option><option value="low">低</option></Select></label></div>
     {preview&&<div className="criteria-box shift-preview" aria-live="polite">
       <b>插入预览 · {preview.task.plannedStart?.slice(11)} – {preview.task.plannedEnd?.replace('T',' ')}</b>
       {preview.changes.length===0?<p>不影响其他时间段。</p>:preview.changes.map(c=><p key={c.id}>与「{c.title}」时间冲突<br/>{c.before.map(s=>s.start.slice(11)+'–'+s.end.slice(11)).join('、')} → {c.after.map(s=>s.start.slice(11)+'–'+s.end.slice(11)).join('、')}</p>)}
@@ -69,10 +69,10 @@ export function InboxPage({tasks,today,add,open,plan,projects,move,assistant}:{p
   return <><div className="page-heading section-heading"><h1>临时任务</h1><button className="primary-btn" onClick={add}>＋ 新建临时任务</button></div>
     {source&&<Modal title="转入项目" onClose={()=>setMoving('')}><div className="form-stack">
       <p className="criteria-box">「{source.title}」将移出收集箱，保留原时间段、子任务和执行记录。</p>
-      <label>目标项目与阶段<select value={target} onChange={e=>{setTarget(e.target.value);setError('')}}>
+      <label>目标项目与阶段<Select aria-label="目标项目与阶段" value={target} onChange={e=>{setTarget(e.target.value);setError('')}}>
         <option value="">{choices.length?'选择项目和阶段':'请先创建可用的项目阶段'}</option>
         {choices.map(({p,s,key})=><option key={key} value={key}>{p.title} / {s.title}</option>)}
-      </select></label>
+      </Select></label>
       {error&&<p role="alert" className="overdue">{error}</p>}
       <div className="modal-actions"><button className="secondary-btn" onClick={()=>setMoving('')}>取消</button><button className="primary-btn" disabled={!selected} onClick={()=>{
         if(!selected)return
