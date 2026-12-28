@@ -184,6 +184,34 @@ def test_no_session_hides_demo_until_auth_check(browser, cloud_url):
         context.close()
 
 
+def test_empty_login(browser, cloud_url):
+    reset_state()
+    uid = "sg-empty"
+    STATE["missing_rows"].add(uid)
+    errors = []
+    context, page = new_page(browser, errors, [])
+    try:
+        page.goto(cloud_url, wait_until="domcontentloaded")
+        wait_app(page)
+        login(page, f"{uid}@test.com")
+        for attempt in range(2):
+            if attempt:
+                # Simulate a restored session without a local project snapshot.
+                page.evaluate("localStorage.removeItem('planflow-v1-projects')")
+                page.reload(wait_until="domcontentloaded")
+                wait_app(page)
+            wait_synced(page)
+            page.wait_for_timeout(1200)
+            assert not page.get_by_text(DEMO_TITLE).count()
+            assert not STATE["posts"], (attempt, len(STATE["posts"]))
+            assert not page.evaluate("uid => localStorage.getItem('planflow-v2-cloud-draft:' + uid)", uid)
+            assert not page.get_by_text("检测到同步冲突").count()
+        assert not errors, errors
+        print("PASS empty account never saves demo on login or reload")
+    finally:
+        context.close()
+
+
 def test_first_interactive_login(browser, cloud_url):
     reset_state()
     uid = "sg-login"
@@ -545,6 +573,7 @@ def main():
                 test_offline_pending_draft_restores(browser, cloud_url)
                 test_no_session_hides_demo_until_auth_check(browser, cloud_url)
                 test_first_interactive_login(browser, cloud_url)
+                test_empty_login(browser, cloud_url)
                 test_logout_returns_to_demo(browser, cloud_url)
                 test_account_switch_does_not_show_previous_data(browser, cloud_url)
                 test_local_source_conflict_is_not_hidden(browser, cloud_url)

@@ -2143,6 +2143,14 @@ function App() {
         restoreLocalSource(candidate, ack)
         if (candidate.kind !== 'main') queueCloudSave(projectsRef.current, 0, { bumpRev: false, delay: 0 })
         else setCloudStatus('idle')
+      } else if (isPristineDemoProjects(projectsRef.current)) {
+        // An absent row has no ACK. Drop the preview before overdue tracking
+        // or the first user edit can persist it as part of the account.
+        const empty: Project[] = []
+        lastObservedRef.current = JSON.stringify(empty)
+        projectsRef.current = empty
+        setProjects(empty)
+        setCloudStatus('saved')
       }
       return
     }
