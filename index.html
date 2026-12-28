@@ -11,16 +11,24 @@
         const key = 'planflow-theme'
         const media = matchMedia('(prefers-color-scheme: dark)')
         const root = document.documentElement
-        function apply(value) {
+        const styleKey = 'planflow-style'
+        function apply(value, style = root.dataset.style) {
+          const sketch = style === 'sketch'
+          root.dataset.style = sketch ? 'sketch' : 'flow'
           const mode = ['dark','light'].includes(value) ? value : 'system'
           const dark = mode === 'system' ? media.matches : mode === 'dark'
           root.dataset.preference = mode
           root.dataset.theme = dark ? 'dark' : 'light'
-          document.querySelector('meta[name="theme-color"]').content = dark ? '#121622' : '#f7f8fc'
+          document.querySelector('meta[name="theme-color"]').content = sketch
+            ? (dark ? '#242621' : '#faf6ec') : (dark ? '#121622' : '#f7f8fc')
         }
-        let saved
-        try { saved = localStorage.getItem(key) } catch {}
-        apply(saved)
+        let saved, style
+        try { saved = localStorage.getItem(key); style = localStorage.getItem(styleKey) } catch {}
+        apply(saved, style)
+        window.addEventListener(styleKey, event => {
+          apply(root.dataset.preference, event.detail)
+          try { localStorage.setItem(styleKey, root.dataset.style) } catch {}
+        })
         media.addEventListener('change', () => apply(root.dataset.preference))
         window.addEventListener(key, event => {
           apply(event.detail)
@@ -50,7 +58,9 @@
       @keyframes breathe{to{opacity:.25}}
       @media(prefers-reduced-motion:reduce){#launch footer:before{animation:none}#launch{transition:none}}
     html{color-scheme:light}html[data-theme=dark]{color-scheme:dark;background:#121622}html[data-theme=dark] #launch{background:radial-gradient(ellipse at top left,#262f52,transparent 65%),#121622;color:#eef1ff}html[data-theme=dark] #launch footer{color:#bbc4df}
-    </style>
+    html[data-style=sketch][data-theme] #launch{background:#faf6ec;color:#36342f}
+    html[data-style=sketch][data-theme=dark] #launch{background:#242621;color:#faf6ec}
+  </style>
     <div id="root"></div>
     <div id="launch" role="status">
       <b><img src="/icon.svg" width="36" height="36" alt="">PlanFlow</b>

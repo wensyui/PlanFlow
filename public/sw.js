@@ -1,5 +1,5 @@
 const CACHE = 'planflow-static-v2'
-const CORE = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png']
+const CORE = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/sketch-cat.webp', '/sketch-icons.webp', '/sketch-paper.svg', '/sketch-edge.svg', '/sketch-rule.svg', '/sketch-date.svg', '/sketch-days.webp', '/sketch-avatar.webp', '/sketch-plant.webp']
 
 async function cacheBuildAssets(cache) {
   try {

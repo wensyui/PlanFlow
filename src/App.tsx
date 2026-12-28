@@ -61,7 +61,7 @@ import {
 } from './lib/plan'
 import { findScheduleConflict } from './lib/schedulePlan'
 import { loadStoredReviews, sanitizeReviews, weekStartOf, weeklyReviewSummary } from './lib/reviews'
-import { checkinDayInfo, isCheckinActive } from './lib/checkin'
+import { checkinDayInfo, checkinLimitReached, isCheckinActive } from './lib/checkin'
 import { type SubtaskDrop, relocateSubtask, addSubtaskNode, allSubtasksDone, countSubtasks, findSubtaskNode, moveSubtaskNode, removeSubtaskNode, subtaskSearchText, toggleSubtaskTree, updateSubtaskTitle } from './lib/checklist'
 import { resolveActiveTimers } from './lib/timer'
 import { moveItemBy, moveItemTo } from './lib/reorder'
@@ -2942,7 +2942,7 @@ function App() {
       const now = new Date().toISOString()
       let createdOk = false
       updateProjects(prev => {
-        const created = createCheckinTaskInDocument(prev, { title: t.title, description: '', startDate: '', endDate: '' }, checkinId, now)
+        const created = createCheckinTaskInDocument(prev, { title: t.title, description: '', startDate: '', endDate: '' }, checkinId, now, fd.has('allowMultiplePerDay'))
         if (created.ok === false) return prev
         createdOk = true
         return withTask(created.value.projects)
@@ -3927,7 +3927,12 @@ function App() {
   function checkIn(task: CheckinTask) {
     const now = new Date()
     const day = checkinDayInfo(now)
-    if (!isCheckinActive(task, day.date)) { notify('今天不在该任务的有效日期范围'); return }
+    const meta = getPlanMeta(projectsRef.current)
+    const current = meta.checkinTasks.find(item => item.id === task.id)
+    if (!current) { notify('该打卡任务已删除'); return }
+    const todayCount = meta.checkinRecords.filter(record => record.taskId === current.id && record.date === day.date).length
+    if (checkinLimitReached(current, todayCount)) { notify('今日已打卡'); return }
+    if (!isCheckinActive(current, day.date)) { notify('今天不在该任务的有效日期范围'); return }
     updateProjects(prev => updatePlanMeta(prev, meta => ({ ...meta, checkinRecords: [{ id: uid(), taskId: task.id, ...day, checkedAt: now.toISOString() }, ...meta.checkinRecords] })))
     notify(`已打卡：${task.title}`)
   }
@@ -4015,8 +4020,8 @@ function App() {
   function dayLink(d:ImportantDay, label:string) {
     return <button key={d.id} className="id-link" onClick={e=>{e.stopPropagation();openDay({id:d.id,view:'detail'})}}><span>{d.icon} {d.title}</span><strong>{label}</strong></button>
   }
-  function calendarDays(date:string,display?:'marker'|'multiple',onMarker?:(multiple:boolean)=>void) {
-    const matches=activeDays.filter(d=>d.showOnCalendar&&occurrence(d,date)===date)
+  function calendarDays(includeHidden:boolean,date:string,display?:'marker'|'multiple',onMarker?:(multiple:boolean)=>void) {
+    const matches=activeDays.filter(d=>(includeHidden||d.showOnCalendar)&&occurrence(d,date)===date)
     if(!matches.length) return null
     if (display==='multiple') return matches.length>1?matches.map(d=>dayLink(d,timing(d,today).label)):null
     if (!display) return matches.map(d=>dayLink(d,date===today?'今天':date.slice(5)))
@@ -4426,7 +4431,7 @@ function App() {
     return <div className="boot-screen" aria-busy="true"/>
   }
 
-  return <div className={`app-shell ${secondaryPage ? 'mobile-secondary' : ''} ${page === 'assistant' ? 'ai-assistant-shell' : ''}`}>
+  return <div data-primary-page={isPrimaryPage(page)} className={`app-shell ${secondaryPage ? 'mobile-secondary' : ''} ${page === 'assistant' ? 'ai-assistant-shell' : ''}`}>
     <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
       <div className="brand"><div className="brand-mark"><Target size={19}/></div>{!collapsed && <div><b>PlanFlow</b><span>把计划变成进度</span></div>}</div>
       <div className="nav-label">工作空间</div>
@@ -4459,7 +4464,7 @@ function App() {
         {page === 'home' && <HomePage dayStrip={<>{advice && <PriorityNotice key={advice.key} notice={advice} today={today} user={cloudUserId} plan={cloudUserId&&AI_ASSISTANT_UI_ENABLED&&AI_WRITE_UI_ENABLED?()=>{setPlanningPrompt('重新安排未来七天计划 ');setPage('assistant')}:undefined}/>}<DayStrip days={days} today={today} open={openDay} more={()=>setPage('important-days')}/></>} today={today} liveProjects={liveProjects} sortedLiveProjects={sortedLiveProjects} totals={totals} todayTasks={todayTasks} upcoming={upcoming} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onSeeAll={()=>setPage('project-list')} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} onDoneTask={ref=>patchTask(ref.p.id,ref.s.id,ref.t.id,t=>applyTaskStatus(t,'done'))} onDuplicate={duplicateDemo} onPin={togglePinned} onEditProject={setEditingProject} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onOpenDailyPlan={()=>{setScheduleDate(today);setPage('schedule')}}/>}
         {page === 'project-list' && <ProjectListPage projects={workProjects} onNewProject={()=>setShowProjectModal(true)} onOpenProject={id=>{setActiveProjectId(id);setPage('projects')}} onEditProject={setEditingProject} onDuplicate={duplicateDemo} onPin={togglePinned} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)}/>}
         {page === 'projects' && <ProjectPage dayLinks={linkedDays.length>0&&<div>{dayLink(linkedDays[0],timing(linkedDays[0],today).label)}{linkedDays.length>1&&<details><summary>另有 {linkedDays.length-1} 个重要日</summary>{linkedDays.slice(1).map(d=>dayLink(d,timing(d,today).label))}</details>}</div>} activeProject={activeProject} workProjects={workProjects} displayStages={displayStages} filteredActiveTasks={filteredActiveTasks} projectView={projectView} taskFilter={taskFilter} expandedStages={expandedStages} today={today} onNewProject={()=>setShowProjectModal(true)} onBack={()=>setPage('project-list')} onEditProject={setEditingProject} onAddStage={()=>{if(activeProject)setShowStageModal({projectId:activeProject.id})}} onPin={togglePinned} onStatusChange={status=>{if(!activeProject)return;if(status==='archived')archiveProject(activeProject,true);else setProjectStatus(activeProject.id,status)}} onSaveTemplate={saveAsTemplate} onDuplicate={duplicateDemo} onDeleteProject={deleteProject} onArchiveProject={project=>archiveProject(project)} onViewChange={setProjectView} onFilterChange={setTaskFilter} onToggleStage={toggleStage} onEditStage={stage=>{if(activeProject)setShowStageModal({projectId:activeProject.id,stage})}} onDeleteStage={stageId=>{if(activeProject)removeStage(activeProject.id,stageId)}} onMoveStage={(stageId,direction)=>{if(activeProject)reorderStage(activeProject.id,stageId,direction)}} onReorderStage={(draggedId,targetId,after)=>{if(activeProject)reorderStageTo(activeProject.id,draggedId,targetId,after)}} onReorderTask={(stageId,draggedId,targetId,after)=>{if(activeProject)reorderTaskTo(activeProject.id,stageId,draggedId,targetId,after)}} onMoveTask={(stageId,taskId,direction)=>{if(activeProject)moveTask(activeProject.id,stageId,taskId,direction)}} onToggleStageDone={stage=>{const original=activeProject?.stages.find(item=>item.id===stage.id);if(original&&activeProject)toggleStageDone(activeProject.id,original)}} onAddTask={stageId=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId})}} onOpenTask={(stageId,taskId)=>{if(activeProject)setSelectedTask({projectId:activeProject.id,stageId,taskId})}} onEditTask={(stage,task)=>{if(activeProject)setShowTaskModal({projectId:activeProject.id,stageId:stage.id,task})}} onDeleteTask={(stage,task)=>{if(activeProject)deleteTask(activeProject.id,stage.id,task.id)}} onTaskStatus={(stage,task,status)=>{if(activeProject)patchTask(activeProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))}} onToggleTaskStatus={(_,task)=>toggleLiveTask(task)} onSelectProject={setActiveProjectId}/>}
-        {page === 'calendar' && <CalendarPage renderDays={calendarDays} projects={liveProjects} today={today} view={calendarView} cursor={calendarCursor} selected={calendarSelected} onViewChange={setCalendarView} onCursorChange={setCalendarCursor} onSelectedChange={setCalendarSelected} onReschedule={(p,s,t,date)=>rescheduleTaskDueDate({p,s,t},date)} onOpen={(p,s,t)=>{setActiveProjectId(p.id);setSelectedTask({projectId:p.id,stageId:s.id,taskId:t.id})}}/>}
+        {page === 'calendar' && <CalendarPage hiddenDayCount={activeDays.filter(d=>!d.showOnCalendar).length} renderDays={calendarDays} projects={liveProjects} today={today} view={calendarView} cursor={calendarCursor} selected={calendarSelected} onViewChange={setCalendarView} onCursorChange={setCalendarCursor} onSelectedChange={setCalendarSelected} onReschedule={(p,s,t,date)=>rescheduleTaskDueDate({p,s,t},date)} onOpen={(p,s,t)=>{setActiveProjectId(p.id);setSelectedTask({projectId:p.id,stageId:s.id,taskId:t.id})}}/>}
         {page==='inbox' && <InboxPage projects={workProjects} assistant={AI_ASSISTANT_UI_ENABLED&&AI_WRITE_UI_ENABLED?()=>setPage('assistant'):undefined} move={(id,p,s)=>{
           const result=transferInboxTask(projectsRef.current,id,p,s)
           if(!result.projects)return result.error
@@ -4512,7 +4517,7 @@ function App() {
     {pendingImport && <Modal title="确认导入数据" onClose={cancelImport}><div className="form-stack"><p className="form-hint">导入将覆盖当前全部项目和任务。确认前会自动备份当前数据；任一备份失败都会取消导入。</p><div className="criteria-box">将导入：{pendingImport.stats.projects} 个项目 · {pendingImport.stats.stages} 个阶段 · {pendingImport.stats.tasks} 个任务</div>{pendingImport.report.changed && <div className="conflict-warning">数据校验：补全 {pendingImport.report.repaired} 处，忽略 {pendingImport.report.dropped} 条无效条目。原始文件建议保留。</div>}{pendingImport.dateIssues && pendingImport.dateIssues.length > 0 && <div className="conflict-warning">检测到 {pendingImport.dateIssues.length} 处日期范围异常；导入会保留原值，请在项目中修正：{pendingImport.dateIssues.slice(0, 4).join('；')}{pendingImport.dateIssues.length > 4 ? '…' : ''}</div>}<div className="modal-actions"><button type="button" className="secondary-btn" onClick={cancelImport}>取消</button><button type="button" className="primary-btn" onClick={confirmImport}><Check size={15}/> 确认导入</button></div></div></Modal>}
     {swUpdateReady && <div className="update-banner" role="status"><span>新版</span><button type="button" className="primary-btn small" onClick={()=>void applyServiceWorkerUpdate()}>立即更新</button><button type="button" className="text-btn" onClick={()=>setSwUpdateReady(false)}>稍后</button></div>}
     {toast && <div className="toast"><CheckCircle2 size={17}/>{toast}{undoTask.current&&<button type="button" onClick={()=>undoTask.current?.()}>撤销</button>}</div>}
-    {!secondaryPage && <nav className="mobile-bottom-nav" aria-label="手机端主导航"><button data-page="home" className={page==='home'?'active':''} onClick={()=>setPage('home')}><LayoutDashboard size={18}/><span>首页</span></button><button data-page="projects" className={page==='project-list'||page==='projects'?'active':''} onClick={()=>setPage('project-list')}><FolderKanban size={18}/><span>项目</span></button><button data-page="calendar" className={page==='calendar'?'active':''} onClick={()=>setPage('calendar')}><CalendarDays size={18}/><span>日历</span></button><button data-page="checkin" className={page==='checkin'?'active':''} onClick={()=>setPage('checkin')}><CalendarCheck size={18}/><span>打卡</span></button><button data-page="more" className={page==='more'?'active':''} onClick={()=>setPage('more')}><UserRound size={18}/><span>我的</span></button></nav>}
+    {!secondaryPage && <nav className="mobile-bottom-nav" aria-label="手机端主导航"><button data-page="home" aria-current={page==='home'?'page':undefined} className={page==='home'?'active':''} onClick={()=>setPage('home')}><LayoutDashboard size={18}/><span>首页</span></button><button data-page="projects" aria-current={page==='project-list'||page==='projects'?'page':undefined} className={page==='project-list'||page==='projects'?'active':''} onClick={()=>setPage('project-list')}><FolderKanban size={18}/><span>项目</span></button><button data-page="calendar" aria-current={page==='calendar'?'page':undefined} className={page==='calendar'?'active':''} onClick={()=>setPage('calendar')}><CalendarDays size={18}/><span>日历</span></button><button data-page="checkin" aria-current={page==='checkin'?'page':undefined} className={page==='checkin'?'active':''} onClick={()=>setPage('checkin')}><CalendarCheck size={18}/><span>打卡</span></button><button data-page="more" aria-current={page==='more'?'page':undefined} className={page==='more'?'active':''} onClick={()=>setPage('more')}><UserRound size={18}/><span>我的</span></button></nav>}
   </div>
 }
 

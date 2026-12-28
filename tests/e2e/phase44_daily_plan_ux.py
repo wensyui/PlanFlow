@@ -308,12 +308,12 @@ def test_mobile_layout(browser, url):
         assert title_metrics["inside"], title_metrics
         assert not title_metrics["overlaps"], title_metrics
 
-        # The pending board no longer renders a check-in button or its text.
+        # Linked check-ins sit below the pending task details on mobile.
         panel = page.locator(".unscheduled-panel")
         board_checkin = panel.locator(".unscheduled-task", has_text="待排打卡任务").first
         assert board_checkin.count() == 1
-        assert board_checkin.locator(".schedule-checkin-btn, .schedule-checkin-missing").count() == 0
-        assert "今日打卡" not in board_checkin.inner_text()
+        assert board_checkin.locator(".schedule-task-main .schedule-checkin-btn").is_visible()
+        assert "打卡" in board_checkin.locator(".schedule-checkin-btn").inner_text()
 
         # Pending task names wrap naturally; the mobile menu is gone and tapping opens exact scheduling.
         long_pending = panel.locator(".unscheduled-task", has_text="这是一个很长的待安排任务名称用于验证自然换行").first

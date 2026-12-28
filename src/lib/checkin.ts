@@ -10,6 +10,10 @@ export function isCheckinActive(task: CheckinTask, date: string): boolean {
   return true
 }
 
+export function checkinLimitReached(task: CheckinTask, todayCount: number): boolean {
+  return task.allowMultiplePerDay !== true && todayCount > 0
+}
+
 export function checkinRange(date: string, mode: 'day' | 'week'): { start: string; end: string } {
   if (mode === 'day') return { start: date, end: date }
   const start = weekStartOf(date)

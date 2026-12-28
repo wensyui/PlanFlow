@@ -145,7 +145,7 @@ def test_links(browser, url):
         page.get_by_role("button", name="打开 任务A").click()
         page.wait_for_selector(".task-drawer", timeout=10000)
         drawer_text = page.locator(".task-checkin-section").inner_text()
-        assert "阅读" in drawer_text and "打卡 +1" in drawer_text
+        assert "阅读" in drawer_text and page.locator(".task-checkin-row button").inner_text().strip() == "打卡"
         page.get_by_role("button", name="关闭任务详情").click()
         page.wait_for_selector(".task-drawer", state="detached", timeout=10000)
 
@@ -156,9 +156,11 @@ def test_links(browser, url):
         block = page.locator('.schedule-block[data-schedule-task="link-p1-t1"]').first
         button = block.locator(".schedule-checkin-btn")
         assert button.count() == 1, "linked check-in button missing in daily plan"
-        assert "今日打卡" in button.inner_text(), button.inner_text()
+        assert button.inner_text().strip() == "打卡", button.inner_text()
+        assert button.get_attribute("data-checked") == "false"
         records_before = len(next(p for p in STATE["data"]["link"] if p.get("isSystem"))["planflowMeta"]["checkinRecords"])
         button.click()
+        assert button.is_disabled() and button.get_attribute("data-checked") == "true"
         assert wait_link_cloud(lambda projects: len(next(p for p in projects if p.get("isSystem"))["planflowMeta"]["checkinRecords"]) > records_before)
         assert wait_link_cloud(lambda projects: task_by_id("link-p1-t1")(projects).get("status") == "todo")
 

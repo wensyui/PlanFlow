@@ -51,10 +51,12 @@ export function DayPage({days,today,open}:Props) {
       <Select aria-label="重要日排序" value={sort} onChange={e=>setSort(e.target.value)}>{options(['默认排序','由近到远','由远到近','创建时间','自定义排序'])}</Select></div>
     {!rows.length&&<p className="muted-paragraph">{active.length?'没有符合条件的重要日':'暂无重要日'}</p>}
     {[...new Set(rows.map(section))].map(s=><div key={s}>{s&&<h3>{s}</h3>}<div className={list?'id-grid id-list':'id-grid'}>
-      {rows.filter(d=>section(d)===s).map(d=><div className="id-item" key={d.id}>
-        <button className="id-main" onClick={()=>open({id:d.id,view:'detail'})}><span><i style={{borderColor:d.color}}>{d.icon||'●'}</i>{d.title}</span><strong>{timing(d,today).label}</strong><small>{timing(d,today).date} {d.category}</small></button>
+      {rows.filter(d=>section(d)===s).map(d=>{
+        const {label,date}=timing(d,today)
+        return <div className="id-item" key={d.id} data-category={d.category}>
+        <button className="id-main" onClick={()=>open({id:d.id,view:'detail'})}><span><i data-empty={!d.icon} style={{borderColor:d.color}}>{d.icon||'●'}</i>{d.title}</span><strong>{label.split(/(\d+)/).map((part,i)=>i%2?<b key={i}>{part}</b>:part)}</strong><small>{date} {d.category}</small></button>
         <button aria-label={d.title+'更多操作'} onClick={()=>open({id:d.id,view:'menu'})}><MoreHorizontal size={18}/></button>
-      </div>)}
+      </div>})}
     </div></div>)}
   </section>
 }
@@ -103,7 +105,7 @@ function DayForm({day,today,projects,close,save,newId}:{day?:Day,today:string,pr
   const custom='__custom_category__'
   const guard=useMobileFormGuard(close)
   const [error,setError]=useState('')
-  const flag=(k:Flag)=><label key={k}>{flags[k]}<input type="checkbox" name={k} defaultChecked={day?.[k]}/></label>
+  const flag=(k:Flag)=><label key={k}>{flags[k]}<input type="checkbox" name={k} defaultChecked={day ? day[k] : k==='showOnCalendar'}/></label>
   const submit=(form:HTMLFormElement)=>{
     const data=new FormData(form)
     const value=(k:string)=>String(data.get(k)||'').trim()

@@ -53,10 +53,11 @@ export function createCheckinTaskInDocument(
   fields: CheckinTaskFields,
   id: string,
   now = new Date().toISOString(),
+  allowMultiplePerDay = false,
 ): CheckinWriteResult<{ projects: Project[]; task: CheckinTask }> {
   const normalized = normalizeFields(fields)
   if (isCheckinWriteFailure(normalized)) return fail(normalized.error)
-  const task: CheckinTask = { id, ...normalized.value, createdAt: now }
+  const task: CheckinTask = { id, ...normalized.value, createdAt: now, ...(allowMultiplePerDay ? { allowMultiplePerDay } : {}) }
   return {
     ok: true,
     value: {

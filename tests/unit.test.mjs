@@ -89,7 +89,7 @@ try {
   const { readDraft, writeDraft, clearDraft, readAck, writeAck, readEmergencyDraft, writeEmergencyDraft, CLOUD_DRAFT_PREFIX } = require(path.join(outDir, 'cloudDraft.js'))
   const { effectiveQuadrant, greetingForHour, intervalError, safeResourceHref, taskSlots, taskTimeError, addTaskSlot, removeTaskSlot, replaceTaskSlot, withTaskSlots, pickTodayFocus } = require(path.join(outDir, 'lib', 'plan.js'))
   const { findScheduleConflict } = require(path.join(outDir, 'lib', 'schedulePlan.js'))
-  const { checkinDayInfo, checkinRange, countRecords, isCheckinActive } = require(path.join(outDir, 'lib', 'checkin.js'))
+  const { checkinDayInfo, checkinLimitReached, checkinRange, countRecords, isCheckinActive } = require(path.join(outDir, 'lib', 'checkin.js'))
   const { createCheckinTaskInDocument, deleteCheckinTaskFromDocument } = require(path.join(outDir, 'lib', 'ai', 'checkinWrites.js'))
   const { addSubtaskNode, allSubtasksDone, countSubtasks, moveSubtaskNode, relocateSubtask, removeSubtaskNode, subtaskBoxState, taskBoxState, toggleSubtaskTree, updateSubtaskTitle } = require(path.join(outDir, 'lib', 'checklist.js'))
   const { moveItemBy, moveItemTo } = require(path.join(outDir, 'lib', 'reorder.js'))
@@ -922,6 +922,17 @@ try {
       assert.equal(info.date, localDateString(now))
       assert.equal(info.timezoneOffsetMinutes, -now.getTimezoneOffset())
       assert.equal(typeof info.timeZone, 'string')
+    }],
+    ['daily check-in limit defaults to one and multiple opt-in survives normalization', () => {
+      const task = { id: 'habit', title: '阅读', description: '', startDate: '', endDate: '', createdAt: '2026-12-01T00:00:00.000Z' }
+      assert.equal(checkinLimitReached(task, 0), false)
+      assert.equal(checkinLimitReached(task, 1), true)
+      for (const allowMultiplePerDay of [true, false]) {
+        const input = upsertPlanMeta(demo(), { ...defaultPlanMeta(), checkinTasks: [{ ...task, allowMultiplePerDay }] })
+        const restored = getPlanMeta(normalizeProjects(JSON.parse(JSON.stringify(input))).projects).checkinTasks[0]
+        assert.equal(restored.allowMultiplePerDay, allowMultiplePerDay)
+        assert.equal(checkinLimitReached(restored, 2), !allowMultiplePerDay)
+      }
     }],
     ['check-in validity and counts honor optional ranges', () => {
       const task = { id: 'c1', title: '阅读', description: '', startDate: '2026-12-01', endDate: '2026-12-31', createdAt: '' }

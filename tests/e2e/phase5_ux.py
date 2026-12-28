@@ -252,6 +252,9 @@ def test_checkin_multiple_records_and_management(browser, url):
         page.locator(".page-actions").get_by_role("button", name="新建常驻任务").click()
         page.wait_for_selector(".checkin-form", timeout=5000)
         page.locator(".checkin-form input").first.fill("每日阅读")
+        multiple = page.locator('.checkin-form [name=allowMultiplePerDay]')
+        assert not multiple.is_checked()
+        multiple.check()
         page.locator(".checkin-form textarea").fill("这是一段很长的说明，用来验证卡片不会因为描述长度改变高度，说明只在详情中展示。")
         page.get_by_role("button", name="创建任务").click()
         page.wait_for_timeout(400)
@@ -526,11 +529,13 @@ def test_mobile_navigation_all_pages(browser, url):
         page.wait_for_timeout(300)
         mobile_card = page.locator(".checkin-card", has_text="手机端打卡")
         assert mobile_card.locator(".checkin-count-number").inner_text() == "0"
-        mobile_card.get_by_role("button", name="打卡 +1").click()
+        mobile_card.get_by_role("button", name="打卡", exact=True).click()
         page.wait_for_timeout(300)
         assert mobile_card.locator(".checkin-count-number").inner_text() == "1"
         count_size = page.evaluate("(el) => parseFloat(getComputedStyle(el).fontSize)", mobile_card.locator(".checkin-count-number").element_handle())
-        button_box = mobile_card.get_by_role("button", name="打卡 +1").bounding_box()
+        checked_button = mobile_card.get_by_role("button", name="今日已打卡")
+        assert checked_button.is_disabled()
+        button_box = checked_button.bounding_box()
         assert count_size >= 40, count_size
         assert button_box and button_box["height"] >= 44, button_box
         assert no_overflow(page)
