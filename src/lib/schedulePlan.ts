@@ -64,8 +64,8 @@ function overlaps(a: { start: string; end: string }, b: { start: string; end: st
 }
 
 /**
- * Shared conflict rule for manual scheduling and AI batch scheduling. Every
- * slot participates, including other slots of the target task. A manual move
+ * Manual and AI scheduling only reserve slots visible on the timeline
+ * for unfinished tasks, including other slots of the target task. A manual move
  * may ignore only the slot being moved.
  */
 export function findScheduleConflict(
@@ -78,6 +78,7 @@ export function findScheduleConflict(
   for (const project of projects) {
     for (const stage of project.stages) {
       for (const task of stage.tasks) {
+        if (task.status === 'done') continue
         const isTarget = task.id === target.id
         for (const slot of taskSlots(task)) {
           if (isTarget && ignoreSlot && samePlannedSlot(slot, ignoreSlot)) continue

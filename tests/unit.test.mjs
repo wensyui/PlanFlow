@@ -851,6 +851,18 @@ try {
       const stale = withTaskSlots({ ...task, plannedSlots: multi.plannedSlots, plannedStart: '2026-12-12T18:00', plannedEnd: '2026-12-12T19:00' }, multi.plannedSlots)
       assert.equal(stale.plannedStart, '2026-12-12T09:00')
     }],
+    ['completed tasks release their slots until reopened', () => {
+      const task = statsTask('completed-slot')
+      const target = statsTask('new-slot')
+      const start = '2026-12-29T21:15'
+      const end = '2026-12-29T21:30'
+      task.plannedSlots = [{ start, end }]
+      const project = statsProject('release-slot', [task, target])
+      task.status = 'done'
+      assert.equal(findScheduleConflict([project], target, start, end), null)
+      task.status = 'doing'
+      assert.match(findScheduleConflict([project], target, start, end), /时间冲突/)
+    }],
     ['schedule conflicts include other slots of the same task', () => {
       const taskA = statsTask('multi-conflict-a')
       taskA.plannedSlots = [
