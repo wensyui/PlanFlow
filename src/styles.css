@@ -4896,3 +4896,14 @@ html[data-style] .share-row input[type=checkbox]:checked {box-shadow:0 0 0 3px c
   html[data-style] input[type=checkbox]:not(.check-row input) {appearance:auto}
   html[data-style] input[type=checkbox]:not(.check-row input)::before {display:none}
 }
+.traffic-help{font-size:12px;color:var(--muted)}
+.traffic-actions [data-planflow-traffic]:disabled svg{animation:traffic-rotate 1s linear infinite}
+@keyframes traffic-rotate{to{transform:rotate(360deg)}}
+@media(max-width:767px){
+  .traffic-actions [data-planflow-traffic]{display:none}
+  .traffic-help{margin-left:auto}
+}
+.traffic-stamp{display:none}
+@media(max-width:767px){
+  .traffic-stamp{display:block;max-width:63px;text-align:right;color:var(--muted);font-size:11px}
+}

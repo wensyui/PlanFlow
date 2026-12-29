@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "PlanFlow 流量助手",
+  "description": "在 PlanFlow 首页手动查询 V2free 流量。",
+  "version": "1.0.0",
+  "permissions": ["scripting"],
+  "host_permissions": ["https://cdn.maxo.top/*"],
+  "background": {"service_worker":"worker.js"},
+  "content_scripts": [{
+    "matches":["https://planflow-c6a.pages.dev/*"],
+    "js":["bridge.js"],
+    "run_at":"document_start"
+  }]
+}

@@ -2,10 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, RefreshCw, Wifi } from 'lucide-react'
 
 const errors:Record<string,string> = {
-  challenge:'V2free 要求浏览器验证', redirect:'V2free 登录跳转异常', markup:'未识别到 V2free 登录表单',
-  login:'V2free 登录失败，已暂停刷新', form:'无法读取登录页', submit:'登录接口响应异常',
-  session:'登录会话未生效', user:'无法读取用户中心', balance:'未识别到完整的流量余额',
-  traffic:'连接 V2free 失败', busy:'正在查询流量…'
+  login:'请在 V2free 登录后再点查询', page:'未读到余额，请检查 V2free 用户中心',
+  busy:'已有查询正在进行', extension:'请安装或重新加载流量助手扩展，再刷新首页'
 }
 type Traffic = { main:string; pack:string; today:string; reset:string; updated:number }
 function bytes(size:string) {
@@ -22,61 +20,65 @@ export function TrafficCard({token}:{token:()=>Promise<string|null>}) {
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
   const [open,setOpen] = useState(false)
-  const refresh = useRef(()=>{})
+  const [visible,setVisible]=useState(false)
+  const button=useRef<HTMLButtonElement>(null)
+  const submit=useRef<(value:unknown)=>void>(()=>{})
   useEffect(()=>{
-    let live=true, pending=false, stopped=false
+    let live=true
     const controller=new AbortController()
-    let retry:number|undefined
-    async function load(manual=false, attempt=0) {
-      if(pending || (!manual && stopped)) return
-      window.clearTimeout(retry)
-      pending=true
-      setBusy(true)
+    async function sync(value?:unknown) {
       try {
         const key=await token()
         if(!key || !live) return
-        const res=await fetch('/api/traffic',{method:'POST',signal:controller.signal,headers:{Authorization:'Bearer '+key,'X-Refresh':manual?'1':'0'}})
-        if(!live) return
-        if([401,403,404].includes(res.status)){
-          stopped=true
-          setData(undefined)
-          setError('')
-          return
-        }
+        const res=await fetch('/api/traffic',{method:'POST',signal:controller.signal,
+          headers:{Authorization:'Bearer '+key,...(value?{'X-Traffic-Write':'1','Content-Type':'application/json'}:{})},
+          body:value?JSON.stringify(value):undefined})
+        if(!res.ok) throw Error()
         const body=await res.json()
-        if(!live) return
-        if(!res.ok){
-          stopped=body?.error==='login'
-          if(body?.error==='busy' && attempt<5){
-            retry=window.setTimeout(()=>void load(false,attempt+1),3000)
-          }
-          const status=body?.upstreamStatus ? '（HTTP '+body.upstreamStatus+'）' : ''
-          const hint=body?.retryAfter>Date.now() ? '，可在 '+new Date(body.retryAfter).toLocaleTimeString()+' 重试' : ''
-          setError(body?.error==='busy' && attempt>=5 ? '查询超时，请重新刷新' : (errors[body?.error] || '查询失败')+status+hint)
-          return
-        }
-        if(body?.updated && body.main && body.pack){
-          stopped=false
-          setData(body)
-          setError('')
-        }
-      } catch { if(live) setError('更新失败') }
-      finally { pending=false; if(live) setBusy(false) }
+        if(!live || !body || !('snapshot' in body)) return
+        setVisible(true)
+        setData(body.snapshot || undefined)
+        setError('')
+      } catch { if(live && value) setError('同步失败，请重新查询') }
+      finally { if(live) setBusy(false) }
     }
-    refresh.current=()=>void load(true)
-    void load()
-    const timer=setInterval(()=>{if(!document.hidden) void load()},1800000)
-    return ()=>{live=false; controller.abort(); window.clearTimeout(retry); clearInterval(timer)}
+    submit.current=value=>void sync(value)
+    void sync()
+    return ()=>{live=false;controller.abort()}
   },[token])
-  if(!data && !error) return null
+  useEffect(()=>{
+    const target=button.current
+    if(!target) return
+    let timeout:number|undefined
+    function receive(event:Event) {
+      const result=(event as CustomEvent).detail
+      window.clearTimeout(timeout)
+      if(result?.state==='started'){
+        setBusy(true)
+        setError('')
+        timeout=window.setTimeout(()=>{setBusy(false);setError('查询超时')},30000)
+      } else if(result?.main && result?.pack) {
+        const {main,pack,today,reset}=result
+        submit.current({main,pack,today,reset})
+      } else {
+        setBusy(false)
+        setError(errors[result?.error] || errors.page)
+      }
+    }
+    target.addEventListener('pf-traffic',receive)
+    return ()=>{target.removeEventListener('pf-traffic',receive);window.clearTimeout(timeout)}
+  },[visible])
+  if(!visible) return null
   const [value,unit]=data?balance(data):['—','']
   return <section className="traffic-card panel" aria-label="V2free 剩余流量">
     <div className="traffic-name"><Wifi size={18}/><span>V2free<small>剩余流量</small></span></div>
     <strong className="traffic-number">{value} <small>{unit}</small></strong>
+    {data && <time className="traffic-stamp" dateTime={new Date(data.updated).toISOString()}>{new Date(data.updated).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</time>}
     <div className="traffic-actions">
-      <button type="button" aria-label="刷新流量" disabled={busy} onClick={()=>refresh.current()}><RefreshCw size={16}/></button>
+      <button type="button" ref={button} data-planflow-traffic="" aria-label="查询流量" title="查询 V2free 流量" disabled={busy} onClick={event=>{if(!event.defaultPrevented) setError(errors.extension)}}><RefreshCw size={16}/></button>
       {data && <button type="button" aria-label="流量详情" aria-expanded={open} onClick={()=>setOpen(!open)}><ChevronDown size={18}/></button>}
     </div>
+    {!data && !error && <span className="traffic-help">{busy?'正在查询…':'请在电脑端点击查询'}</span>}
     {error && <span className="traffic-error" role="status">{error}{data?' · 上次记录':''}</span>}
     {data && <div className="traffic-details" data-open={open}>
       <span>主套餐<b>{data.main}</b></span><span>流量包<b>{data.pack}</b></span>
