@@ -1,16 +1,20 @@
-import { dateFromDayNumber, dateToDayNumber, isDateString } from '../../../date'
+import { minutesOfDay, dateFromDayNumber, dateToDayNumber, isDateString } from '../../../date'
 
 export interface PlanningIntent {
+  conversational?:boolean
+  moveFrom?:string
+  operation?:'move'|'overwrite'|'replan'|'supplement'
   source: string
   mode: 'append' | 'adjust' | 'replace'
   scope: {date?:string; period?:'morning'|'afternoon'|'evening'|'day'; start?:string; end?:string}
   taskSource: 'specified' | 'existing' | 'mixed'
-  items: {title:string; minutes:number|null; preferTemporary?:boolean; ref?:import('./planningMatch').PlanningRef}[]
+  items: {title:string; minutes:number|null; fixedStart?:string; preferTemporary?:boolean; ref?:import('./planningMatch').PlanningRef}[]
   preserve: string[]
   removeFromSchedule: string[]
   constraints: string[]
   missing: string[]
   ordered: boolean
+  anchor?: {taskId:string; title:string; end:string; rest:number}
   simulate: boolean
   timing?: {meal?:string; split?:boolean; extendTo?:string; durations?:Record<string,number>; defer?:string[]}
 }
@@ -39,7 +43,7 @@ const replace = /重排|重新(?:来|排|安排|规划|制定)|全部重来|原�
 const adjust = /(?:改|调|挪|移|换|推迟|提前)(?:到|至|为)|去掉|移除|取消.+排程/
 const add = /新增|(?:再|补|增|添)加|加一个|加一项|加上|插入|补充/
 const time = /(?:今晚|明晚|今早|明早|早上|上午|下午|晚上|晚)?(?:\d{1,2}[:：]\d{2}|[一二三四五六七八九十\d]{1,3}点半?)/g
-function clock(raw:string) {
+export function clock(raw:string) {
   const [h,m] = raw.replace(/今晚|明晚|今早|明早|早上|上午|下午|晚上|晚/,'').split(/[:：点]/)
   let hour = minutesOf(h+'分钟')
   const minute = m==='半'?30:Number(m)
@@ -55,6 +59,69 @@ function check(plan:PlanningIntent) {
   if (preserve.some(t=>removeFromSchedule.includes(t))) missing.push('同一事项同时要求保留和移除，请核对')
   if (!items.length && plan.taskSource!=='existing') missing.push('请补充事项名称')
   return plan
+}
+
+// Restrict implicit writes to a dated time window and a stated activity.
+export function conversationalPlan(source:string,today:string):PlanningIntent|undefined {
+  const text=source.trim().replace(/[。！!]+$/,'').replace(/^(?:嗯[，,。]?\s*)?我(?:想要?|准备|打算|计划)(?=(?:今天|明天)?(?:上午|下午|晚上)|今晚|明晚)/,'')
+  if(!/[?？吗]|如果|假如|是否|能否|不要|取消|查询|建议|模拟|试排|看看|分析|不想|不改|不动/.test(text)){
+    const move=text.match(/^(?:请)?(?:帮我)?(今天|明天)?把(.+?)(?:挪到|移到|移动到|改到|调到)(今天|明天)?(上午|下午|晚上|今晚|明晚)([\d一二三四五六七八九十]+(?:点半?|[:：]\d\d))(?:开始)?$/)
+    if(move){
+      const [,before,title,after,period,hour]=move
+      if((before&&after&&before!==after)||((before||after)==='今天'&&period==='明晚')||((before||after)==='明天'&&period==='今晚')||/日期|截止|优先级|状态|提醒|它|这个任务/.test(title)) return
+      const start=clock(period+hour), day=dateToDayNumber(today)
+      if(day===null||!start) return
+      const date=dateFromDayNumber(day+([before,after,period].some(v=>v?.startsWith('明'))?1:0))
+      return {source,conversational:true,operation:'move',mode:'adjust',scope:{date,period:'day',start},
+        items:[{title:title.trim(),minutes:null}],ordered:true,taskSource:'existing',simulate:false,
+        preserve:[],constraints:[],removeFromSchedule:[],missing:[]}
+    }
+    if(/^(今天|明天)?(上午|下午|晚上|今晚|明晚)全部重新安排[，,]只做/.test(text)){
+      const plan=parseCompoundPlan(/^(上午|下午|晚上)/.test(text)?'今天'+text:text,today)
+      if(plan?.items.length) return {...plan,source,conversational:true,operation:'replan',taskSource:'specified'}
+    }
+  }
+  if(/[?？吗]|能否|是否|如果|假如|建议|查询|看看|分析|总结|不要|不想|取消|已完成|做了|提醒|打卡|重排|重新|截止|有哪些|多少|能不能|可不可以|想知道|想了解|查看|列出|有没有|需要做什么|能做什么|为什么|帮我看看/.test(text)) return
+  if(/(?:再加|新增|补充)(?:一个|一项)?任务$/.test(text)) return
+  if(/模拟|试排|不改|不动|不覆盖|不替换/.test(text)) return
+  const overwritePrefix=/^(?:请)?(?:帮我)?覆盖/.test(text)
+  const parts=text.replace(/^(?:请)?(?:帮我)?覆盖/,'').match(/^(今天上午|今天下午|今天晚上|明天上午|明天下午|明天晚上|今晚|明晚|今早|明早|下午|上午|晚上)(?:我)?(想要?|要|准备|打算|计划|安排|做一下|做|进行|完成|再加|补充|新增)?(.+)$/)
+  if(!parts) return
+  const [,period,verb,body]=parts
+  const range=body.match(/^(?:从)?([\d一二三四五六七八九十]+(?:点半?|[:：]\d\d))(?:到|至|[-–])([\d一二三四五六七八九十]+(?:点半?|[:：]\d\d))(.+)$/)
+  const timed=!range&&body.match(/^(?:从)?([\d一二三四五六七八九十]+(?:点半?|[:：]\d\d))\s*(?:开始|安排|做|进行)\s*(.+)$/)
+  if(!verb&&!range&&!timed) return
+  const day=dateToDayNumber(today)
+  if(day===null) return
+  const date=dateFromDayNumber(day+(period.startsWith('明')?1:0))
+  const part=/晚/.test(period)?'evening':/早|上午/.test(period)?'morning':'afternoon'
+  const scope:PlanningIntent['scope']={date,period:part}
+  const overwrite=overwritePrefix||!!range&&/^(?:的安排|的计划|的日程)?[，,]?(?:改成|改为|换成|替换为|覆盖为)/.test(range[3])
+  if(overwrite&&!range) return
+  const activity=overwrite?range![3].replace(/^(?:的安排|的计划|的日程)?[，,]?(?:改成|改为|换成|替换为|覆盖为|只做|安排|做)?/,''):range?range[3]:timed?timed[2]:body
+  if(activity.match(time)||/安排|排程|计划|日程|空闲|时间表|保留|移除|去掉|任务列表|怎么样|什么/.test(activity)) return
+  const items:PlanningIntent['items']=activity.split(/(?:[，,]\s*)?(?:然后|接着|再做|再进行)/).map(value=>
+    extractItem(value.trim().replace(/^(?:先|再)?(?:做一下|进行|做|完成|安排)/,'').trim()))
+  if(items.some(i=>!i.title||/[，,、；;]/.test(i.title)||/^(?:一个|一项)?任务$/.test(i.title))) return
+  if(range){
+    const prefix=part==='morning'?'上午':'下午'
+    scope.start=clock(prefix+range[1])
+    scope.end=clock(prefix+range[2])
+    if(!scope.start||!scope.end||scope.end<=scope.start) return
+    if(items.length===1){
+      const length=minutesOfDay(date+'T'+scope.end)-minutesOfDay(date+'T'+scope.start)
+      if(items[0].minutes&&items[0].minutes!==length) return
+      items[0].minutes=length
+    }
+  }
+  if(timed){
+    const start=clock((part==='morning'?'上午':'下午')+timed[1])
+    if(!start||items.length!==1||/^(?:到|至|结束|什么|任务)/.test(activity)) return
+    items[0].fixedStart=start
+  }
+  if(overwrite&&(items.length!==1||/覆盖|替换|改成|改为/.test(items[0].title))) return
+  return {source,conversational:true,mode:overwrite?'replace':'append',operation:overwrite?'overwrite':'supplement',scope,items,ordered:true,taskSource:'specified',
+    simulate:false,preserve:[],constraints:[],removeFromSchedule:[],missing:[]}
 }
 
 export function parseCompoundPlan(source:string,today:string):PlanningIntent|undefined {

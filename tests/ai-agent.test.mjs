@@ -86,6 +86,12 @@ try {
     assert.deepEqual(extra.plan.items.at(-1),{title:'运动',minutes:30})
     assert.equal(revisePlanning(extra,'第二项改为45分钟',[]).plan.items[1].minutes,45)
     assert.ok(revisePlanning(extra,'45分钟',[]).clarification)
+    const edited=revisePlanning(extra,'第二项改为45分钟',[])
+    const moved=revisePlanning(edited,'把它挪到晚上八点',[])
+    assert.equal(moved.plan.items[1].fixedStart,'20:00')
+    assert.equal(moved.plan.items[1].minutes,45)
+    assert.equal(edited.plan.items[1].fixedStart,undefined)
+    assert.ok(revisePlanning({...extra,focus:undefined},'把它挪到晚上八点',[]).clarification)
     assert.equal(revisePlanning(extra,'查看项目进度',[]),undefined)
     assert.equal(revisePlanning(extra,'其他不变',[]).plan.items.length,5)
     assert.equal(extra.history.length,6)
@@ -154,7 +160,7 @@ try {
     assert.equal(matchPlanningItems(update.plan,changed)[0].minutes,15)
     assert.match(update.changes[0],/任务信息已变化/)
     assert.deepEqual(docs,backup)
-    const {simulateRelease}=require(path.join(outDir,'src/lib/ai/agent/releaseSimulation.js'))
+    const {simulateRelease,afterTaskPlan}=require(path.join(outDir,'src/lib/ai/agent/releaseSimulation.js'))
     const date='2026-12-31T'
     const block=(start,end)=>({start:date+start,end:date+end})
     const task=(title,start,end,more={})=>({id:title,title,status:'todo',dueDate:'2027-01-02',
@@ -163,6 +169,58 @@ try {
     const fullCopy=structuredClone(full)
     const prefs={start:'09:00',end:'22:30',weekdays:false,breaks:[{start:'18:00',end:'19:30'}]}
     const preview=(q,doc=full,now='17:50')=>simulateRelease(parse(q),doc,prefs,date+now)
+    {
+      const docs=[project('研究',[task('整理资料','14:00','15:00')]),project('产品',[{id:'d',title:'设计',status:'todo'}])]
+      const spoken='今天下午完成整理资料后休息半小时，再做产品设计一小时'
+      const draft=afterTaskPlan(spoken,'2026-12-31',docs)
+      assert.equal(draft.scope.start,'15:30')
+      assert.equal(draft.items[0].minutes,60)
+      const sessions=require(path.join(outDir,'src/lib/ai/agent/planningSession.js'))
+      const revise=(old,text)=>sessions.revisePlanning(old,text,docs)
+      const shifted=revise(sessions.startPlanning(draft,docs,1),'把它改到下午四点')
+      const longer=revise(shifted,'它改成一个半小时')
+      const rested=revise(longer,'休息改成45分钟')
+      assert.equal(rested.plan.items[0].fixedStart,'16:00')
+      assert.equal(rested.plan.items[0].minutes,90)
+      assert.equal(rested.plan.scope.start,'15:45')
+      assert.ok(revise(rested,'把它移到下午三点半').clarification)
+      assert.equal(rested.original.anchor.rest,30)
+      assert.equal(afterTaskPlan(spoken+'吗','2026-12-31',docs),undefined)
+      const check=()=>simulateRelease(draft,docs,prefs,date+'10:00')
+      assert.equal(check().ok,true)
+      const list=docs[0].stages[0].tasks
+      list.push(task('电话','15:15','15:30'))
+      assert.match(check().error,/休息/)
+      list.pop()
+      list.push(task('会议','15:45','16:00'))
+      const scheduler=require(path.join(outDir,'src/lib/ai/agent/scheduleDay.js'))
+      assert.equal(scheduler.scheduleDay(draft,check(),prefs,date+'10:00').complete,false)
+      list.pop()
+      list[0].plannedEnd=date+'15:15'
+      assert.match(check().error,/变化/)
+      docs[1].stages[0].tasks.push({id:'e',title:'设计',status:'todo'})
+      assert.equal(matchPlanningItems(afterTaskPlan(spoken,'2026-12-31',docs),docs)[0].kind,'choose')
+      const {conversationalPlan}=require(path.join(outDir,'src/lib/ai/agent/compoundPlan.js'))
+      const talk=q=>conversationalPlan(q,'2026-12-31')
+      assert.equal(talk('今晚八点到九点洗衣服').items[0].minutes,60)
+      assert.equal(talk('今晚八点到九点洗衣服').scope.start,'20:00')
+      assert.equal(talk('今天下午做一下测试优化').items[0].title,'测试优化')
+      const explicit=talk('我打算今天下午4:00开始做测试优化一个半小时')
+      assert.equal(explicit.items[0].fixedStart,'16:00')
+      assert.equal(explicit.items[0].minutes,90)
+      assert.equal(explicit.items[0].title,'测试优化')
+      assert.equal(talk('今天下午4点开始做什么？'),undefined)
+      const oral=afterTaskPlan('我打算今天下午整理资料结束后休息半小时，再做产品设计一小时','2026-12-31',docs)
+      assert.equal(oral.scope.start,'15:45')
+      assert.equal(afterTaskPlan(spoken+'能不能','2026-12-31',docs),undefined)
+      const pair=talk('今天晚上我要投简历，然后做一下毕业设计。')
+      const jobs=[project('工作',[{id:'a',title:'投简历'},{id:'b',title:'毕业设计',estimatedHours:2}])]
+      const revised=revisePlanning(startPlanning(pair,jobs,1),'投简历一个小时，毕业设计按照原来的。',jobs)
+      assert.deepEqual(matchPlanningItems(revised.plan,jobs).map(m=>m.minutes),[60,120])
+      assert.equal(talk('今晚我想知道剩余时间'),undefined)
+      assert.equal(talk('今天下午做一下测试优化可以吗？'),undefined)
+      assert.equal(talk('今晚我要重新安排'),undefined)
+    }
     const whole=preview('重新安排今晚')
     assert.equal(whole.before.minutes,0)
     assert.equal(whole.after.minutes,180)
@@ -313,6 +371,44 @@ try {
       let n=0
       const opts={userId:'u',now,preferences:dinner,writeEnabled:true,idFactory:()=> 'temp'+(++n),
         session:{hasApplied:id=>applied.has(id),markApplied:id=>applied.add(id)},apply:v=>writes.push(v)}
+      {
+        const {conversationalPlan}=require(path.join(outDir,'src/lib/ai/agent/compoundPlan.js'))
+        const {taskSlots}=require(path.join(outDir,'src/lib/plan.js'))
+        const at=date+'10:00'
+        const source=[project('计划',[task('阅读','14:00','14:45',{estimatedHours:3}),task('论文','16:00','16:30'),
+          task('跑步','19:00','20:00'),{id:'study',title:'学习',status:'todo',estimatedHours:1,allowParallel:true}])]
+        const original=structuredClone(source)
+        const planned=(q,data=source)=>prepareDay('u',conversationalPlan(q,date.slice(0,10)),data,prefs,at)
+        const apply=q=>{
+          const result=planned(q)
+          assert.ok(result.ok,q+result.error)
+          let saved
+          const confirmed=confirmDay(result.candidate,source,{...opts,now:at,preferences:prefs,apply:docs=>saved=docs})
+          assert.ok(confirmed.ok,confirmed.error)
+          assert.deepEqual(source,original)
+          return saved[0].stages[0].tasks.map(taskSlots)
+        }
+        const moved=apply('把阅读挪到下午三点')
+        assert.deepEqual(moved[0],[block('15:00','15:45')])
+        assert.deepEqual(moved[1],[block('16:00','16:30')])
+        const extra=apply('今天下午再加半小时阅读')
+        assert.equal(extra[0].length,2)
+        assert.ok(extra[0].some(s=>s.start===date+'14:00'))
+        const overwritten=apply('今天下午四点到六点改成学习')
+        assert.deepEqual(overwritten,[[block('14:00','14:45')],[],[block('19:00','20:00')],[block('16:00','18:00')]])
+        const replaced=apply('今天下午全部重新安排，只做学习')
+        assert.deepEqual(replaced.slice(0,3),[[],[],[block('19:00','20:00')]])
+        assert.equal(replaced[3].length,1)
+        assert.equal(planned('把阅读挪到下午四点').ok,false)
+        assert.equal(planned('下午四点到六点学习').ok,false)
+        assert.equal(planned('下午四点半到六点改成学习').candidate.summary.released.length,0)
+        const locked=structuredClone(source)
+        locked[0].stages[0].tasks[1].timeLocked=true
+        assert.equal(planned('下午四点到六点改成学习',locked).ok,false)
+        const multiple=structuredClone(source)
+        multiple[0].stages[0].tasks[0].plannedSlots=[block('14:00','14:45'),block('17:00','17:30')]
+        assert.equal(planned('把阅读挪到下午三点',multiple).ok,false)
+      }
       const ready=prepareDay('u',five,independent,dinner,now)
       assert.ok(ready.ok,ready.error)
       const c=ready.candidate

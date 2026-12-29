@@ -21,6 +21,9 @@ function build(plan:PlanningIntent,projects:Project[],prefs:PlanningPreferences|
   if(!simulation.ok) return simulation
   const day=scheduleDay(plan,simulation,prefs,now)
   if(!day.complete) return fail('仍有未安排事项，请调整后再确认')
+  if(plan.operation==='overwrite'&&(day.rows.length!==1||day.rows[0].meal||
+    clockLabel(day.rows[0].start)!==plan.scope.start||clockLabel(day.rows[0].end)!==plan.scope.end))
+    return fail('新安排没有完整覆盖指定时间，请重新核对范围。')
   const date=simulation.range.start.slice(0,10)
   const today=now.slice(0,10)
   const blocks:ScheduleBlockInput[]=[]

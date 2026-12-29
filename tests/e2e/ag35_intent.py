@@ -1,6 +1,176 @@
 from phase41_schedule_plan import *
 
 
+def spoken_schedule(browser, url, state, width):
+    from datetime import date, datetime
+    today=date.today().isoformat()
+    reading=valid_project("reading", "毕业设计", "文献调研")
+    reading["stages"][0]["tasks"][0].update(title="文献调研",plannedStart=today+"T14:00",plannedEnd=today+"T15:30")
+    app=valid_project("app", "app优化", "3.5 测试优化")
+    app["stages"][0]["tasks"][0].update(title="3.5 测试优化",actualHours=4.98,estimatedHours=2)
+    choices=[valid_project("match-"+str(i),name,"测试优化") for i,name in enumerate(["软件项目","论文项目"])]
+    for p in choices:
+        p["stages"][0]["tasks"][0].update(title="测试优化",estimatedHours=0)
+    STATE["data"]["ai-user"]=[reading,app,*choices]
+    context,page=new_page(browser,[],[])
+    calls=[]
+    def count_models(request):
+        if request.method=="POST" and "/api/ai/chat" in request.url:
+            calls.append(request.url.split("?")[0])
+    context.on("request",count_models)
+    try:
+
+        page.clock.set_fixed_time(datetime.now().replace(hour=10,minute=0).astimezone())
+        install_ai_routes(context,state)
+        open_assistant(page,url)
+        login(page,USER_EMAIL)
+        page.wait_for_selector("text=服务端已启用",state="attached",timeout=15000)
+        page.set_viewport_size({"width":width,"height":800})
+        page.set_default_timeout(6000)
+        confirm=page.locator(".day-confirm")
+        def say(q):
+            page.locator(".ai-assistant-composer textarea").fill(q)
+            page.get_by_role("button",name="发送",exact=True).click()
+        bar=page.locator(".planning-session")
+        page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async text=>{window.copied=text}}})")
+        say("今天下午做一下测试优化")
+        options=bar.locator(".planning-options")
+        options.get_by_text("软件项目",exact=False).wait_for()
+        assert options.locator("button").count()==2
+        assert options.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        if width<768:
+            options.get_by_text("论文项目",exact=False).click()
+        else:
+            say("论文项目")
+        bar.get_by_text("需要多少分钟",exact=False).wait_for()
+        say("一个半小时")
+        bar.locator(".draft-summary").get_by_text("90 分钟",exact=False).wait_for()
+        assert "论文项目" in bar.locator(".draft-summary").inner_text()
+        copies=page.locator(".schedule-request").get_by_role("button",name="复制消息")
+        assert copies.count()==2
+        for index,expected in enumerate(["今天下午做一下测试优化","一个半小时"]):
+            copies.nth(index).click()
+            assert page.evaluate("window.copied")==expected
+        assert page.locator(".schedule-request").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        bar.get_by_text("结束规划").click()
+        say("今晚八点到九点洗衣服")
+        options.get_by_text("新建临时任务",exact=True).click()
+        bar.locator(".draft-summary").get_by_text("20:00–21:00",exact=False).wait_for()
+        bar.get_by_text("核对并写入").click()
+        confirm.get_by_text("洗衣服",exact=False).wait_for()
+        confirm.get_by_text("取消",exact=True).click()
+        assert not any(p["id"]=="__planflow_inbox__" for p in STATE["data"]["ai-user"])
+        bar.get_by_text("结束规划").click()
+        say("我打算今天下午三点开始做3.5 测试优化一个半小时")
+        bar.get_by_text("指定时间不可用",exact=False).wait_for()
+        assert not bar.get_by_text("核对并写入").count()
+        say("把它改到下午四点")
+        bar.locator(".draft-summary").get_by_text("16:00–17:30",exact=False).wait_for()
+        bar.get_by_text("结束规划").click()
+        for i,q in enumerate([
+            "嗯。今天我打算在下午做完文献阅读之后休息半个小时，之后再进行。App 优化的3.5阶段工作半个小时",
+            "3.5的测试优化，要工作一个半小时吧",
+            "把它放到下午4:00开始",
+            "帮我放到今日计划里面",
+        ]):
+            page.locator(".ai-assistant-composer textarea").fill(q)
+            page.get_by_role("button",name="发送",exact=True).click()
+            page.locator(".ai-assistant-composer textarea").evaluate("el=>el.blur()")
+            target=page.locator(".draft-summary") if i<3 else confirm
+            target.get_by_text("16:30" if i==0 else "17:30",exact=False).first.wait_for()
+            preview=target.inner_text()
+            assert "15:30" in preview and "30 分钟" in preview and "16:00" in preview,preview
+            assert not STATE["data"]["ai-user"][1]["stages"][0]["tasks"][0].get("plannedStart")
+            if i<3:
+                assert not confirm.count()
+                bar=page.locator(".planning-session")
+                assert bar.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+                assert target.evaluate("el=>el.offsetHeight") < (115 if width<768 else 140)
+                assert page.locator(".ai-assistant-composer textarea").bounding_box()["y"]<780
+        assert calls==[],calls
+        state["status_fail_once"]=True
+        apply=confirm.get_by_role("button",name="确认全部",exact=True)
+        apply.click()
+        confirm.get_by_text("未能完成确认",exact=False).wait_for()
+        assert not STATE["data"]["ai-user"][1]["stages"][0]["tasks"][0].get("plannedStart")
+        assert "16:00–17:30" in confirm.inner_text()
+        apply.click()
+        assert wait_cloud(lambda docs: docs[1]["stages"][0]["tasks"][0].get("plannedEnd")==today+"T17:30")
+        docs=STATE["data"]["ai-user"]
+        assert docs[1]["stages"][0]["tasks"][0]["plannedStart"]==today+"T16:00"
+        assert docs[0]["stages"][0]["tasks"][0]["plannedEnd"]==today+"T15:30"
+        assert not state["chat_requests"]
+        page.goto(url+"/#schedule")
+        scheduled=page.locator('.schedule-block[title*="16:00 – 17:30 · 3.5 测试优化"]')
+        scheduled.wait_for(timeout=10000)
+        page.reload()
+        scheduled.wait_for(timeout=15000)
+        assert scheduled.count()==1
+        assert page.locator('.schedule-block[title*="14:00 – 15:30 · 文献调研"]').count()==1
+        assert page.locator(".schedule-block").count()==2
+        page.goto(url+"/#assistant")
+        page.wait_for_selector("text=服务端已启用",state="attached",timeout=15000)
+        print("PASS confirmation retry, reload and exactly two slots, chat requests",len(calls),width)
+        def apply_day(title):
+            bar.get_by_text("核对并写入",exact=True).click()
+            confirm.locator("section").get_by_text(title,exact=False).first.wait_for()
+            assert confirm.evaluate("el=>!!el.closest('.ai-assistant-thread') && !el.closest('[role=dialog]') && el.scrollWidth<=el.clientWidth+1")
+            panels=confirm.locator(".schedule-compare section")
+            if panels.count()==2:
+                left,right=[panels.nth(j).bounding_box() for j in range(2)]
+                if width<768:
+                    assert right["y"]>=left["y"]+left["height"]
+                else:
+                    assert right["x"]>=left["x"]+left["width"]
+            confirm.get_by_role("button",name="确认全部",exact=True).click()
+            confirm.wait_for(state="detached")
+        def inbox_task(docs):
+            return next((t for p in docs if p["id"]=="__planflow_inbox__" for s in p["stages"] for t in s["tasks"] if t["title"]=="学习"),{})
+        say("今天下午四点到五点半改成学习")
+        options.get_by_text("新建临时任务",exact=True).click()
+        bar.get_by_text("将释放的时段").wait_for()
+        assert "3.5 测试优化" in bar.inner_text()
+        assert not inbox_task(STATE["data"]["ai-user"])
+        apply_day("学习")
+        assert wait_cloud(lambda docs: inbox_task(docs).get("plannedEnd")==today+"T17:30")
+        assert not STATE["data"]["ai-user"][1]["stages"][0]["tasks"][0].get("plannedStart")
+        receipt=page.locator(".ai-assistant-thread .schedule-result")
+        assert "16:00–17:30 · 学习" in receipt.inner_text()
+        assert "移出 1 项" in receipt.inner_text()
+        say("把学习挪到晚上七点半")
+        bar.get_by_text("核对并写入",exact=True).click()
+        confirm.get_by_text("19:30–21:00",exact=True).wait_for()
+        say("把它改到晚上八点")
+        confirm.wait_for(state="detached")
+        bar.get_by_text("20:00–21:30",exact=False).wait_for()
+        assert inbox_task(STATE["data"]["ai-user"])["plannedStart"]==today+"T16:00"
+        apply_day("学习")
+        assert wait_cloud(lambda docs: inbox_task(docs).get("plannedEnd")==today+"T21:30")
+        assert inbox_task(STATE["data"]["ai-user"])["plannedStart"]==today+"T20:00"
+        say("今天下午全部重新安排，只做学习半小时")
+        bar.get_by_text("将释放的时段").wait_for()
+        apply_day("文献调研")
+        assert wait_cloud(lambda docs: len(inbox_task(docs).get("plannedSlots",[]))==2)
+        docs=STATE["data"]["ai-user"]
+        assert not docs[0]["stages"][0]["tasks"][0].get("plannedStart")
+        assert any(s["start"]==today+"T20:00" for s in inbox_task(docs)["plannedSlots"])
+        say("今天下午再加半小时学习")
+        apply_day("学习")
+        assert wait_cloud(lambda docs: len(inbox_task(docs).get("plannedSlots",[]))==3)
+        assert not state["chat_requests"]
+        before=inbox_task(STATE["data"]["ai-user"])["plannedSlots"]
+        say("把学习移到晚上九点")
+        options.get_by_text("20:00–21:30").click()
+        apply_day("学习")
+        assert wait_cloud(lambda docs:any(s["start"]==today+"T21:00" and s["end"]==today+"T22:30" for s in inbox_task(docs)["plannedSlots"]))
+        after=inbox_task(STATE["data"]["ai-user"])["plannedSlots"]
+        assert len(after)==3 and all(s in after for s in before if s["start"]!=today+"T20:00")
+        assert calls==[],calls
+        print("PASS spoken schedule, overwrite, move, replan and supplement",width)
+    finally:
+        context.close()
+
+
 def intent(browser, url, state):
     context, page = new_page(browser, [], [])
     try:
@@ -20,6 +190,11 @@ def intent(browser, url, state):
             box.fill(q)
             page.get_by_role("button", name="发送", exact=True).click()
             modal.wait_for()
+            assert modal.evaluate("el=>!!el.closest('.ai-assistant-thread') && !el.closest('[role=dialog]')")
+            items=modal.locator(".schedule-items")
+            if items.count():
+                assert not items.evaluate("el=>el.open")
+                items.locator("summary").click()
             assert all(s in modal.inner_text() for s in expected), modal.inner_text()
             if "仅模拟" in expected:
                 assert not modal.get_by_text("按原流程发送原文").count()
@@ -29,6 +204,11 @@ def intent(browser, url, state):
             box.fill(text)
             page.get_by_role("button", name="发送", exact=True).click()
             modal.wait_for()
+            assert modal.evaluate("el=>!!el.closest('.ai-assistant-thread') && !el.closest('[role=dialog]')")
+            items=modal.locator(".schedule-items")
+            if items.count():
+                assert not items.evaluate("el=>el.open")
+                items.locator("summary").click()
 
         def resume():
             modal.get_by_text("继续补充").click()
@@ -57,6 +237,7 @@ def intent(browser, url, state):
         assert not any(p["id"]=="__planflow_inbox__" for p in STATE["data"]["ai-user"])
         bar.get_by_text("结束规划").click()
         submit("明天19:00-20:00重新安排")
+        modal.locator(".schedule-analysis > summary").click()
         preview = modal.locator(".release-preview")
         assert "可用 0 → 60 分钟" in preview.inner_text(), modal.inner_text()
         assert "已有时间块" in preview.inner_text()
@@ -261,6 +442,11 @@ def main():
             except Exception:
                 browser = playwright.chromium.launch(headless=True)
             try:
+                for width in [1366,375]:
+                    reset_state()
+                    spoken_schedule(browser,url,state,width)
+                reset_state()
+                STATE["data"]["ai-user"]=projects
                 intent(browser, url, state)
             finally:
                 browser.close()

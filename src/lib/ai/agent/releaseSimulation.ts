@@ -1,9 +1,9 @@
 import type { PlannedSlot, Project } from '../../../types'
-import { isDateString, localDateTimeString, minutesOfDay } from '../../../date'
+import { dateFromDayNumber, dateToDayNumber, isDateString, localDateTimeString, minutesOfDay } from '../../../date'
 import { getPlanMeta } from '../../meta'
 import { taskSlots, withTaskSlots } from '../../plan'
 import { schedulableProjects } from '../../schedulePlan'
-import type { PlanningIntent } from './compoundPlan'
+import { extractItem, type PlanningIntent } from './compoundPlan'
 import { matchPlanningItems, type PlanningRef } from './planningMatch'
 import { dailyBreaks, type PlanningPreferences } from './preferences'
 
@@ -28,6 +28,44 @@ function availability(window:Window,busy:Window[]){
   return {gaps,minutes:gaps.reduce((sum,g)=>sum+lengthOf(g),0)}
 }
 
+const normalizeName=(s:string)=>s.toLowerCase().replace(/[\s「」的]/g,'')
+export function afterTaskPlan(source:string,today:string,projects:Project[]):PlanningIntent|string|undefined {
+  const text=source.replace(/[\s。！!，,、]/g,'')
+    .replace(/^(?:嗯)?我(?:想要?|准备|打算|计划)(?=今天|明天)/,'')
+    .replace(/^(今天|明天)(上午|下午|晚上)我(?:想要?|准备|打算|计划)/,'$1$2')
+    .replace(/^(今天|明天)(上午|下午|晚上)(?!完成|做完)(.+?)结束(之?后)/,'$1$2完成$3$4')
+  const match=text.match(/^(?:嗯|好的?)?(今天|明天)(?:我)?(?:打算|想要?|准备|计划)?在?(上午|下午|晚上)(?:做完|完成)(.+?)(?:之?后)(?:先)?休息(.+?)(?:之后再?|然后再?|再|接着)(?:进行|做|开始)?(.+)$/)
+  if(!match||/[?？吗]|不要|取消|如果|能否|是否|分析|查询|模拟|假如|看看|能不能|可不可以/.test(text)) return
+  const [,when,period,prior,pause,next]=match
+  const date=when==='今天'?today:dateFromDayNumber(dateToDayNumber(today)!+1)
+  const part=period==='上午'?'morning':period==='下午'?'afternoon':'evening'
+  const [from,to]=periods[part]
+  const rest=extractItem(pause), work=extractItem(next)
+  if(rest.title||!rest.minutes||!work.title) return '请补充休息时长、接下来的任务名称和工作时长。'
+  const tasks=schedulableProjects(projects).flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({p,s,t}))))
+  const slots=tasks.flatMap(({t})=>taskSlots(t).filter(b=>b.end>date+'T'+from&&b.end<date+'T'+to).map(b=>({t,b})))
+  const exact=slots.filter(({t})=>normalizeName(t.title)===normalizeName(prior))
+  const anchors=exact.length?exact:slots.filter(({t})=>normalizeName(prior)==='文献阅读'&&normalizeName(t.title)==='文献调研')
+  if(anchors.length!==1) return '无法唯一确定「'+prior+'」的结束时间，请核对当天的排程。'
+  const {t:anchor,b}=anchors[0]
+  const key=normalizeName(work.title).replace(/工作$/,'').replace(/阶段$/,'')
+  const targets=tasks.filter(({p,t})=>{
+    const title=normalizeName(t.title), project=normalizeName(p.title)
+    const name=project&&key.startsWith(project)?key.slice(project.length):key
+    return key===title||name===title||(name!==key&&/^\d+(?:\.\d+)*$/.test(name)&&title.match(/^\d+(?:\.\d+)*/)?.[0]===name)
+  })
+  const unresolved=targets.length!==1
+  const target=targets[0]
+  const start=minutesOfDay(b.end)+rest.minutes
+  if(start>=1440) return '休息后已跨天，请重新指定日期和时间。'
+  return {source,scope:{date,period:part,start:String(Math.floor(start/60)).padStart(2,'0')+':'+String(start%60).padStart(2,'0')},
+    mode:'append',taskSource:'specified',ordered:true,simulate:false,preserve:[],removeFromSchedule:[],missing:[],
+    anchor:{taskId:anchor.id,title:anchor.title,end:b.end,rest:rest.minutes},
+    constraints:[anchor.title+' '+b.end.slice(11,16)+' 结束，随后预留 '+rest.minutes+' 分钟休息'],
+    conversational:true,items:[unresolved?work:{title:target.t.title,minutes:work.minutes,
+      ref:{kind:'task',projectId:target.p.id,stageId:target.s.id,taskId:target.t.id}}]}
+}
+
 // Pure preview. A released slot can become a planning input, never a task deletion.
 export function simulateRelease(plan:PlanningIntent,projects:Project[],prefs?:PlanningPreferences,now=localDateTimeString()){
   const {scope}=plan
@@ -49,6 +87,13 @@ export function simulateRelease(plan:PlanningIntent,projects:Project[],prefs?:Pl
 
   const meta=getPlanMeta(projects)
   const active=new Set(schedulableProjects(projects))
+  if(plan.anchor){
+    const a=plan.anchor
+    const slots=[...active].flatMap(p=>p.stages.flatMap(s=>s.tasks.flatMap(t=>taskSlots(t).map(b=>({t,b})))))
+    if(!slots.some(({t,b})=>t.id===a.taskId&&b.end===a.end)||!scope.start||!a.end.startsWith(date+'T')||
+      minutesOfDay(stamp(scope.start))<minutesOfDay(a.end)+a.rest) return stop('前一项日程已变化或休息时间不足，请重新核对')
+    if(slots.some(({b})=>b.start<stamp(scope.start!)&&b.end>a.end)) return stop('预留休息时间内已有安排，请重新核对')
+  }
   const scoped=(plan.preserve.length||plan.removeFromSchedule.length)?projects.filter(p=>active.has(p)).map(p=>({...p,stages:p.stages.map(s=>({...s,
     tasks:s.tasks.filter(t=>taskSlots(t).some(slot=>overlaps(slot,range)))
   }))})):[]
@@ -85,6 +130,7 @@ export function simulateRelease(plan:PlanningIntent,projects:Project[],prefs?:Pl
         t.status==='done'?'已完成':t.timeLocked?'时间已锁定':
         t.id===meta.activeTimer?.taskId||t.id===meta.activePomodoro?.taskId?'计时或专注中':
         preserve.has(id)||preserveOthers&&!requested.has(id)&&!remove.has(id)?'指定保留':
+        plan.operation==='move'&&plan.moveFrom&&slot.start!==plan.moveFrom?'未选中的原时段':
         plan.mode==='adjust'&&!requested.has(id)&&!remove.has(id)?'未指定调整':''
       if(reason){
         kept.push({...slot,ref,title:t.title,reason})
@@ -97,6 +143,12 @@ export function simulateRelease(plan:PlanningIntent,projects:Project[],prefs?:Pl
     })
     return remaining.length===slots.length?t:withTaskSlots(t,remaining)
   })}))})
+  if(plan.operation==='move'){
+    if(released.length>1) return {ok:false as const,error:'当天有多个时间块，要移动哪一段？',moveOptions:released}
+    if(!released.length) return stop('当天没有可移动的时间块，请核对原安排。')
+    if(plan.items.length!==1||!plan.scope.start) return stop('请一次移动一个任务，并指定开始时间。')
+  }
+  if(plan.operation==='overwrite'&&kept.length) return stop('覆盖范围内有受保护或跨边界的安排「'+kept[0].title+'」，请调整时间范围。')
   released.sort((a,b)=>a.start.localeCompare(b.start))
   kept.sort((a,b)=>a.start.localeCompare(b.start))
   const breaks=dailyBreaks(date,prefs?.breaks).filter(s=>overlaps(s,range))
@@ -119,11 +171,11 @@ export function simulateRelease(plan:PlanningIntent,projects:Project[],prefs?:Pl
     const ref=matches[i].selected?.ref
     if(ref?.kind==='task'){
       const id=identity(ref)
-      if(preserve.has(id)||protectedIds.has(id)&&!requeueIds.has(id)) continue
+      if(preserve.has(id)||plan.mode!=='append'&&protectedIds.has(id)&&!requeueIds.has(id)) continue
     }
     const match=matches[i]
     let minutes=match.minutes
-    if(ref?.kind==='task' && match.source==='原排程' && requeueIds.has(identity(ref))){
+    if(ref?.kind==='task' && (match.source==='原排程'||plan.operation==='move'&&item.minutes===null) && requeueIds.has(identity(ref))){
       // Exclude protected slots of the same task from the fallback duration.
       minutes=released.filter(b=>identity(b.ref)===identity(ref)).reduce((sum,b)=>sum+lengthOf(b),0)
     }

@@ -90,7 +90,8 @@ export function scheduleDay(plan:PlanningIntent,simulation:Simulation,prefs:Plan
       if([p.startDate,s.startDate,t.startDate].some(d=>d && d>date)){fail('尚未到开始日期');continue}
       if(deadline && deadline<date) warnings.push(title+' 已超过期限 '+deadline)
     }
-    const fixed=plan.mode==='adjust'&&plan.scope.start?minutesOfDay(date+'T'+plan.scope.start):undefined
+    const fixedStart=item.fixedStart??(plan.mode==='adjust'||(plan.anchor&&item===queue[0])?plan.scope.start:undefined)
+    const fixed=fixedStart?minutesOfDay(date+'T'+fixedStart):undefined
     const from=plan.ordered?cursor:minutesOfDay(window.start)
     let meal:Span|undefined
     if(!item.ref && fixed===undefined){

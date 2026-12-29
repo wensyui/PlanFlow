@@ -15,9 +15,14 @@ export function assessPlanning(plan:PlanningIntent,projects:Project[],prefs:Plan
   const day=preview.ok?scheduleDay(plan,preview,prefs,now):undefined
   function advise():PlanningAdvice {
     if(plan.missing.length) return {step:'scope',prompt:plan.missing[0],action:'补充条件'}
-    const index=matches.findIndex(m=>m.reason)
+    const index=matches.findIndex((m,i)=>m.reason||(plan.conversational&&m.kind==='temporary'&&!plan.items[i].preferTemporary))
+    if(index>=0&&plan.conversational){
+      const m=matches[index], name='「'+plan.items[index].title+'」'
+      if(m.kind==='temporary') return {step:'match',index,prompt:'没找到'+name+'，要新建临时任务并排程吗？',action:'核对事项'}
+      if(m.kind==='choose') return {step:'match',index,prompt:name+'指哪一项？可选择或回复项目名。',action:'核对事项'}
+    }
     if(index>=0) return {step:'match',index,prompt:'「'+plan.items[index].title+'」'+matches[index].reason,action:'核对事项'}
-    if(!preview.ok||!day) return {step:'adjust',prompt:'error' in preview?preview.error:'请核对安排',action:'调整范围'}
+    if(!preview.ok||!day) return {step:'adjust',prompt:preview.error??'请核对安排',action:'调整范围'}
     const missing=day.all.find(r=>r.minutes===null&&!day.deferred.includes(r.item))
     if(missing){
       const title=missing.item.title

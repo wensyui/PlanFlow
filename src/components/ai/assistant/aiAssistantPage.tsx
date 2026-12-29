@@ -27,7 +27,7 @@ import { planningChanges, revisePlanning, selectPlanningMatches, startPlanning, 
 import { planningSessions, assistantDrafts } from '../../../lib/ai/aiPageCache'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import {
-  AlertTriangle, ArrowDown, ChevronLeft, Copy, Loader2, Lock, MoreHorizontal, Plus, RotateCcw,
+  AlertTriangle, ArrowDown, ChevronLeft, Check, Copy, Loader2, Lock, MoreHorizontal, Plus, RotateCcw,
   Send, Square, Trash2, Sparkles, SlidersHorizontal, ChartNoAxesCombined, CalendarDays, ListChecks,
 } from 'lucide-react'
 import type { Project } from '../../../types'
@@ -35,7 +35,9 @@ import { Modal, Select } from '../../common'
 import { IntentReview } from './intentReview'
 import { localDateTimeString } from '../../../date'
 import { assessPlanning, queryScope, planFromQuery } from '../../../lib/ai/agent/planningAdvice'
-import { parseCompoundPlan, type PlanningIntent } from '../../../lib/ai/agent/compoundPlan'
+import { clockLabel } from '../../../lib/ai/agent/scheduleDay'
+import { afterTaskPlan } from '../../../lib/ai/agent/releaseSimulation'
+import { conversationalPlan, parseCompoundPlan, type PlanningIntent } from '../../../lib/ai/agent/compoundPlan'
 import { useMobileBackLayer } from '../../../lib/mobileBackGuard'
 import { AiAssistantMark } from '../aiAssistantMark'
 import { AiManagementMark } from '../aiManagementMark'
@@ -438,6 +440,35 @@ function AssistantOperation({
   return null
 }
 
+function CopyMessage({content,answer=false}:{content:string;answer?:boolean}){
+  const [state,setState]=useState<'idle'|'copied'|'manual'>('idle')
+  const label=answer?'复制回答':'复制消息'
+  useEffect(()=>{
+    if(state!=='copied') return
+    const timer=window.setTimeout(()=>setState('idle'),1800)
+    return ()=>window.clearTimeout(timer)
+  },[state])
+  async function copy(){
+    try{
+      await navigator.clipboard.writeText(content)
+      setState('copied')
+    }catch{
+      setState('manual')
+    }
+  }
+  return <>
+    <button type="button" className="text-btn message-copy" onClick={()=>void copy()} aria-label={label}>
+      {state==='copied'?<Check size={14}/>:<Copy size={14}/>}
+      <span aria-live="polite">{state==='copied'?'已复制':label}</span>
+    </button>
+    {state==='manual'&&<div className="manual-copy">
+      <span role="status">无法访问剪贴板，请手动复制下方原文。</span>
+      <textarea readOnly aria-label="手动复制原文" value={content} onFocus={event=>event.currentTarget.select()}/>
+      <button type="button" className="text-btn" onClick={()=>setState('idle')}>收起</button>
+    </div>}
+  </>
+}
+
 export function AiAssistantPage({
   onApplyDay,
   initialPrompt,
@@ -489,8 +520,13 @@ export function AiAssistantPage({
   const [sending, setSending] = useState(false)
   const [weekQuestion,setWeekQuestion]=useState('')
   const [compound,setCompound]=useState<PlanningIntent>()
+  const [scheduleResult,setScheduleResult]=useState<{owner:string;date:string;rows:string[];removed:number}>()
+  const reviewKey=useRef(0)
+  const reviewDraft=useRef<PlanningSession|null>(null)
   const reviewOnOpen=useRef(false)
   function openPlanning(plan:PlanningIntent,review=false){
+    setScheduleResult(undefined)
+    reviewKey.current++
     reviewOnOpen.current=review
     setCompound(plan)
   }
@@ -516,7 +552,7 @@ export function AiAssistantPage({
   const [references, setReferences] = useState<(ReferenceChoice & { proposalId?: string })[]>([])
   const cacheEpoch = getAiCacheEpoch(userId)
   const intentResolver=useMemo(()=>new IntentResolver(),[userId,configId,model,today,cacheEpoch.all,cacheEpoch.user])
-  useEffect(()=>{expertCache.current.clear();weekRetry.current=undefined;lastWeek.current=undefined;setCompound(undefined);setWeekQuestion('')},[userId,cacheEpoch.all,cacheEpoch.user])
+  useEffect(()=>{expertCache.current.clear();weekRetry.current=undefined;lastWeek.current=undefined;setScheduleResult(undefined);setCompound(undefined);setWeekQuestion('')},[userId,cacheEpoch.all,cacheEpoch.user])
   const queryCache = useMemo(() => new AgentQueryCache(projects), [projects, today, userId, cloudSession, preferences, cacheEpoch.all, cacheEpoch.user])
   const [flow] = useState(() => new AgentFlow())
   const [, renderFlow] = useState(0)
@@ -531,6 +567,8 @@ export function AiAssistantPage({
   const dataChanges=useMemo(()=>planning?planningChanges(planning,projects):[],[planning,projects])
   const assessment=useMemo(()=>planning&&mode==='auto'?assessPlanning(planning.plan,projects,preferences,planningClock):undefined,
     [planning,projects,preferences,planningClock,mode])
+  const pendingMatch=assessment?.advice.step==='match'&&assessment.advice.index!==undefined
+    ?assessment.matches[assessment.advice.index]:undefined
   function savePlanning(value?:PlanningSession){
     if(!userId || !isAiCacheEpochCurrent(cacheEpoch)) return
     if(value) planningSessions.set(userId,value)
@@ -772,6 +810,12 @@ export function AiAssistantPage({
     setNearBottom(true)
   }
 
+  useEffect(()=>{
+    if(!planning&&!compound&&!scheduleResult) return
+    const frame=requestAnimationFrame(scrollToBottom)
+    return ()=>cancelAnimationFrame(frame)
+  },[planning,compound,scheduleResult])
+
   function handleThreadScroll() {
     const thread = threadRef.current
     if (!thread) return
@@ -928,8 +972,11 @@ export function AiAssistantPage({
     let question = text.trim()
     if ((!question && !selectedStep) || flow.busy || sending || conversationLoading || clearLoading) return
     if (!cloudSession || !userId) { onLogin(); return }
+    setScheduleResult(undefined)
     if (!selectedStep && !selectedProposal) {
       if (!skipExtraction && mode==='auto' && !options && !draft && !nextStep && !weekIntent(question) && question.length<=MAX_QUESTION_CHARS) {
+        const planning=compound?reviewDraft.current:(userId?planningSessions.get(userId):undefined)
+        const active=compound&&planning?assessPlanning(planning.plan,projects,preferences,localDateTimeString()):assessment
         if(planning){
           if(/^(?:算了|取消|结束规划|取消规划|不改了|不用了|结束追问)[。！!]*$/.test(question)){
             savePlanning();setInput('');setSendError('');onNotify('已结束本次规划');return
@@ -937,21 +984,29 @@ export function AiAssistantPage({
           if(/^(?:完全重新来|全部重新来|从头开始|重新开始规划)$/.test(question)){
             savePlanning();setInput('');setSendError('');onNotify('已清除规划草稿，请输入新的安排');return
           }
-          if(/^(?:生成候选|核对全部变更|确认全部|确认执行|确认写入|就按这个来|执行吧|生成时间表|继续规划)[。！!]*$/.test(question)){
-            openPlanning(planning.plan,!dataChanges.length&&assessment?.advice.step==='ready'&&!/继续规划|生成时间表/.test(question));setInput('');setSendError('');return
+          const saveDay=/^(?:请)?(?:帮我)?(?:放到|加入|放进|添加到)(?:今日|今天的?|每日)计划(?:里面|里)?[。！!]*$/.test(question)
+          if(saveDay&&!question.includes('每日')&&planning.plan.scope.date!==today){
+            setSendError('当前草稿日期不是今天，请先核对日期。');return
           }
-          const revised=revisePlanning(planning,question,projects,today,assessment)
+          if(saveDay||/^(?:生成候选|核对全部变更|确认全部|确认执行|确认写入|就按这个来|执行吧|生成时间表|继续规划)[。！!]*$/.test(question)){
+            openPlanning(planning.plan,!planningChanges(planning,projects).length&&active?.advice.step==='ready'&&!/继续规划|生成时间表/.test(question));setInput('');setSendError('');return
+          }
+          const revised=revisePlanning(planning,question,projects,today,active)
           if(revised){
             savePlanning(revised)
-            setCompound(revised.plan)
+            if(!revised.plan.conversational&&!revised.clarification) openPlanning(revised.plan)
             setInput('')
             setSendError('')
             return
           }
         }
+        const relative=afterTaskPlan(question,today,projects)??conversationalPlan(question,today)
+        if(typeof relative==='string'){setSendError(relative);return}
+        if(relative){resetFlow();savePlanning(startPlanning(relative,projects,generation.current));setSendError('');setInput('');return}
         const plan=parseCompoundPlan(question,today)
-        if(plan){openPlanning(plan);setSendError('');return}
+        if(plan){openPlanning(plan);setInput('');setSendError('');return}
       }
+      if(compound) setCompound(undefined)
       if (writeEnabled && text === input && onWorkCommand(question)) { setInput(''); setSendError(''); return }
       const current = loadPreferences(userId)
       const command = memoryCommand(question, current)
@@ -1444,6 +1499,7 @@ export function AiAssistantPage({
       resetFlow()
       queryCache.clear()
       savePlanning()
+      setScheduleResult(undefined)
       generation.current = cleared.generation
       expertCache.current.clear()
       weekRetry.current=undefined
@@ -1469,10 +1525,6 @@ export function AiAssistantPage({
     return lastQuestion
   }
 
-  function copyAnswer(content: string) {
-    void navigator.clipboard.writeText(content).then(() => onNotify('已复制回答')).catch(() => setSendError('复制失败，请手动选择文本'))
-  }
-
   const style = viewportHeight
     ? ({ '--ai-vh': `${Math.round(viewportHeight)}px` } as CSSProperties)
     : undefined
@@ -1489,28 +1541,6 @@ export function AiAssistantPage({
 
   const suggestedScope=queryScope(previousUserContent(messages.length),today)
   return <div className="ai-assistant-page" style={style} data-ai-assistant>
-    {compound && <IntentReview resolver={intentResolver} reviewOnOpen={reviewOnOpen.current} userId={userId} canWrite={canSuggest} apply={candidate=>{
-        if(!isAiCacheEpochCurrent(cacheEpoch)) return {ok:false,error:'账号已变化'}
-        const result=onApplyDay(candidate)
-        if(result.ok){
-          savePlanning()
-          resetFlow()
-          setInput('')
-          queryCache.clear()
-          onNotify('已应用全部排程变更，等待云端同步')
-        }
-        return result
-      }} preferences={preferences} projects={projects} initial={compound} session={planning?.plan===compound?planning:undefined}
-      resume={(plan,usage)=>{
-        if(planning && compound===planning.plan){
-          savePlanning(selectPlanningMatches(planning,plan,projects))
-        }else{
-          resetFlow()
-          savePlanning({...startPlanning(plan,projects,generation.current),usage})
-          setInput('')
-        }
-      }} today={today} configId={configId} model={model} getAccessToken={getAccessToken}
-      send={()=>{setCompound(undefined);void sendQuestion(compound.source,undefined,undefined,undefined,true)}} close={()=>setCompound(undefined)} edit={()=>{setInput(compound.source);setCompound(undefined)}}/>}
     {weekQuestion&&<WeekSetup userId={userId} projects={projects} today={today} question={weekQuestion} preferences={preferences} last={lastWeek.current} close={()=>setWeekQuestion('')} confirm={o=>{
       lastWeek.current=o;setWeekQuestion('');void sendQuestion(weekQuestion,undefined,undefined,o)
     }}/>}
@@ -1572,7 +1602,7 @@ export function AiAssistantPage({
     <section className="ai-assistant-thread" ref={threadRef} onScroll={handleThreadScroll} aria-live="polite">
       {conversationLoading
         ? <div className="ai-assistant-loading"><Loader2 size={16} className="ai-spinner"/> 正在读取会话…</div>
-        : messages.length === 0
+        : messages.length === 0 && !compound && !assessment && !scheduleResult
           ? <div className="ai-assistant-empty">
               <div className="agent-welcome"><AiAssistantMark size={32}/><h2>今天想推进什么？</h2>
                 <p>告诉我你的目标，或从下面选一个问题。</p></div>
@@ -1655,30 +1685,84 @@ export function AiAssistantPage({
                 {message.status === 'error' && !message.errorMessage && <span className="warning">{message.errorCode || '生成失败'}</span>}
                 {message.status === 'interrupted' && <span className="warning">上次生成未完成</span>}
               </div>}
+              {message.role==='user'&&message.content&&<div className="ai-assistant-message-actions">
+                <CopyMessage content={message.content}/>
+              </div>}
               {message.role === 'assistant' && (message.content || message.status === 'error') && message.status !== 'streaming' && <div className="ai-assistant-message-actions">
-                {message.content && <button type="button" className="text-btn" onClick={() => copyAnswer(message.content)}><Copy size={13}/> 复制回答</button>}
+                {message.content && <CopyMessage answer content={message.content}/>}
                 {message.diagnostic&&<details><summary>查看诊断</summary><small>{message.diagnostic}</small><button type="button" className="text-btn" onClick={()=>navigator.clipboard.writeText(message.diagnostic!).then(()=>onNotify('诊断已复制'),()=>onNotify('请手动复制诊断'))}>复制诊断</button></details>}
                 {message.status === 'error' && <button type="button" className="text-btn" onClick={() => { void sendQuestion(message.retryText ?? previousUserContent(index), undefined, message.retryStep) }}><RotateCcw size={13}/> 重试</button>}
               </div>}
             </div>)}
-      <div ref={endRef}/>
-    </section>
-
-    {!nearBottom && messages.length > 0 && <button type="button" className="ai-assistant-jump" onClick={scrollToBottom}><ArrowDown size={15}/> 回到最新</button>}
-
-    <div className="ai-assistant-composer-wrap">
-      {planning && assessment && !flow.reader && !draft && !nextStep && <div className="planning-session">
+      {scheduleResult?.owner===userId&&<div className="schedule-card schedule-result" role="status">
+        <b>已更新 {scheduleResult.date} 的每日计划</b>
+        {scheduleResult.rows.map((row,i)=><div key={i}>{row}</div>)}
+        {!!scheduleResult.removed&&<div>移出 {scheduleResult.removed} 项，任务仍保留。</div>}
+      </div>}
+      {(compound||planning&&assessment&&!flow.reader&&!draft&&!nextStep)&&<div className="schedule-request">
+        <span>{compound?.source??planning?.original.source}</span>
+        <CopyMessage key={compound?.source??planning?.original.source} content={compound?.source??planning?.original.source??''}/>
+        {planning&&(!compound||compound===planning.plan)&&!!planning.history.length&&<>
+          <small>最近补充 · {planning.history[planning.history.length-1]}</small>
+          <CopyMessage key={planning.revision} content={planning.history[planning.history.length-1]}/>
+        </>}
+      </div>}
+    {compound && <IntentReview key={reviewKey.current} draftRef={reviewDraft} resolver={intentResolver} reviewOnOpen={reviewOnOpen.current} userId={userId} canWrite={canSuggest} apply={candidate=>{
+        if(!isAiCacheEpochCurrent(cacheEpoch)) return {ok:false,error:'账号已变化'}
+        const result=onApplyDay(candidate)
+        if(result.ok){
+          savePlanning()
+          resetFlow()
+          queryCache.clear()
+          const {date,changes,removed}=candidate.summary
+          setScheduleResult({owner:userId,date,rows:changes.map(b=>b.start.slice(11,16)+'–'+b.end.slice(11,16)+' · '+b.title),removed:removed.length})
+          onNotify('已应用全部排程变更，等待云端同步')
+        }
+        return result
+      }} preferences={preferences} projects={projects} initial={compound} session={planning?.plan===compound?planning:undefined}
+      resume={(plan,usage)=>{
+        if(planning && compound===planning.plan){
+          savePlanning(selectPlanningMatches(planning,plan,projects))
+        }else{
+          resetFlow()
+          savePlanning({...startPlanning(plan,projects,generation.current),usage})
+        }
+      }} today={today} configId={configId} model={model} getAccessToken={getAccessToken}
+      send={()=>{setCompound(undefined);void sendQuestion(compound.source,undefined,undefined,undefined,true)}} close={()=>setCompound(undefined)} edit={()=>{setInput(compound.source);setCompound(undefined)}}/>}
+      {!compound && planning && assessment && !flow.reader && !draft && !nextStep && <div className="planning-session schedule-card">
+        {planning.plan.conversational&&<div className="draft-summary" aria-live="polite">
+          <div><b>{planning.plan.operation?({move:'移动排程',overwrite:'覆盖时段',replan:'重新排程',supplement:'补充安排'})[planning.plan.operation]:'待确认'} · {planning.plan.scope.date}</b>{planning.plan.anchor?<span>{planning.plan.anchor.title} {planning.plan.anchor.end.slice(11,16)} 结束 · 休息 {planning.plan.anchor.rest} 分钟</span>:<span>{planning.plan.scope.start??({morning:'上午',afternoon:'下午',evening:'晚上',day:'全天'}[planning.plan.scope.period??'day'])} · {planning.plan.items.length} 项</span>}</div>
+          {!dataChanges.length&&assessment.preview.ok&&assessment.preview.released.length>0&&<div><b>{planning.plan.operation==='move'?'原时段':'将释放的时段'}</b><span>{assessment.preview.released.map(b=>b.title+' '+b.start.slice(11,16)+'–'+b.end.slice(11,16)).join('、')}</span></div>}
+          {!dataChanges.length&&!pendingMatch&&assessment.day?.rows.map((row,i)=>{
+            const selected=assessment.matches.find(m=>m.selected&&JSON.stringify(m.selected.ref)===JSON.stringify(row.item.ref))?.selected
+            return <div key={i}><b>{selected?.title??row.item.title}{selected&&' · '+selected.label.split(' · ')[0]}{row.item.preferTemporary&&' · 新临时任务'}</b>
+              <span>{clockLabel(row.start)}–{clockLabel(row.end)} · {row.end-row.start} 分钟</span></div>
+          })}
+        </div>}
         <div className="planning-guidance" role="status">{dataChanges.length?'检测到 '+dataChanges.length+' 项变化，请刷新数据后核对。':planning.clarification??assessment.advice.prompt}</div>
+        {!dataChanges.length&&!assessment.preview.ok&&'moveOptions' in assessment.preview&&<div className="planning-options">
+          {assessment.preview.moveOptions.map(b=><button type="button" className="secondary-btn small" key={b.start} onClick={()=>void sendQuestion(b.start.slice(11,16))}>{b.start.slice(11,16)}–{b.end.slice(11,16)}</button>)}
+        </div>}
+        {pendingMatch&&!dataChanges.length&&<div className="planning-options">
+          {pendingMatch.choices.map((choice,i)=><button type="button" className="secondary-btn small" disabled={!!choice.blocked||sending||conversationLoading} key={JSON.stringify(choice.ref)} onClick={()=>void sendQuestion('第'+(i+1)+'项')}>{i+1}. {choice.label} · {choice.title}{choice.blocked?' · '+choice.blocked:''}</button>)}
+          {(pendingMatch.kind==='temporary'||pendingMatch.canProposeNew)&&<button type="button" className="secondary-btn small" onClick={()=>void sendQuestion('新建临时任务')}>新建临时任务</button>}
+        </div>}
         {assessment.advice.step==='duration'&&!input.trim()&&[15,30,45,60].map(n=><button type="button" className="secondary-btn small" key={n} disabled={sending||conversationLoading} onClick={()=>void sendQuestion(n+'分钟')}>{n} 分钟</button>)}
         {assessment.advice.step==='adjust'&&assessment.day?.shortfall&&assessment.day.choices.length===1&&!input.trim()?<button type="button" className="secondary-btn small" onClick={()=>void sendQuestion('复用固定休息')}>{assessment.day.choices[0].label}</button>:null}
         <button type="button" className="text-btn" disabled={sending||conversationLoading} onClick={()=>openPlanning(planning.plan)}>继续规划 · {planning.plan.scope.date}</button>
-        {!dataChanges.length&&<button type="button" className="secondary-btn small" disabled={sending||conversationLoading} onClick={()=>openPlanning(planning.plan,assessment.advice.step==='ready')}>{assessment.advice.step==='ready'&&!canSuggest?'查看时间表':assessment.advice.action}</button>}
+        {!dataChanges.length&&!pendingMatch&&<button type="button" className="secondary-btn small" disabled={sending||conversationLoading} onClick={()=>openPlanning(planning.plan,assessment.advice.step==='ready')}>{assessment.advice.step==='ready'&&!canSuggest?'查看时间表':planning.plan.conversational&&assessment.advice.step==='ready'?'核对并写入':assessment.advice.action}</button>}
         <button type="button" className="text-btn" disabled={sending||conversationLoading} onClick={()=>{
           const next=revisePlanning(planning,'刷新数据',projects,today)
           if(next){savePlanning(next);openPlanning(next.plan)}
         }}>刷新数据</button>
         <button type="button" className="text-btn" onClick={()=>savePlanning()}>结束规划</button>
       </div>}
+      <div ref={endRef}/>
+    </section>
+
+    {!nearBottom && messages.length > 0 && <button type="button" className="ai-assistant-jump" onClick={scrollToBottom}><ArrowDown size={15}/> 回到最新</button>}
+
+    <div className="ai-assistant-composer-wrap">
       {sendError && <div className="ai-list-error" role="alert"><AlertTriangle size={14}/><span>{sendError}</span></div>}
       {nextMenu && 'choices' in nextMenu && <div className="agent-clarify" aria-live="polite">
         <b>{nextMenu.title}</b>
@@ -1711,7 +1795,7 @@ export function AiAssistantPage({
         <div className="agent-controls">
           <div role="group" aria-label="回答方式">
             {(['auto','agent','chat'] as const).map((id, i) => <button type="button" key={id} disabled={sending}
-              aria-pressed={mode === id} onClick={() => { if (mode !== id) { resetFlow(); setMode(id) } }}>
+              aria-pressed={mode === id} onClick={() => { if (mode !== id) { setCompound(undefined); resetFlow(); setMode(id) } }}>
               {i === 0 && <Sparkles size={13}/>}{['自动','深度分析','普通对话'][i]}</button>)}
           </div>
           <button type="button" aria-label="分析选项" title="分析选项" onClick={() => setOptions(true)}><SlidersHorizontal size={16}/></button>

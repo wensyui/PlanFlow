@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Modal } from '../../common'
+import { useImperativeHandle, type Ref } from 'react'
 import { localUsage, type IntentResolver, type PlanningUsage } from '../../../lib/ai/agent/intentResolver'
 import type { AgentReply } from '../../../lib/ai/agent/runtime'
 import { aiRequestJson } from '../../../lib/ai/apiClient'
@@ -8,7 +8,7 @@ import type { PlanningIntent } from '../../../lib/ai/agent/compoundPlan'
 import type { Project } from '../../../types'
 import { localDateTimeString } from '../../../date'
 import { bindPlanningItems, type PlanningRef } from '../../../lib/ai/agent/planningMatch'
-import type { PlanningSession } from '../../../lib/ai/agent/planningSession'
+import { startPlanning, selectPlanningMatches, type PlanningSession } from '../../../lib/ai/agent/planningSession'
 
 import { prepareDay, type DayCandidate, type ApplyDay } from '../../../lib/ai/agent/dayCandidate'
 import { getAiConfigStatus } from '../../../lib/ai/configApi'
@@ -39,8 +39,8 @@ function ReleasePreview({result}:{result:ReturnType<typeof simulateRelease>}){
   </section>
 }
 
-export function IntentReview({resolver,reviewOnOpen,userId,canWrite,apply,preferences,projects,initial,session,resume,close,send,edit,configId,model,today,getAccessToken}:{
-  resolver:IntentResolver;reviewOnOpen:boolean;userId:string|null;canWrite:boolean;apply:ApplyDay
+export function IntentReview({draftRef,resolver,reviewOnOpen,userId,canWrite,apply,preferences,projects,initial,session,resume,close,send,edit,configId,model,today,getAccessToken}:{
+  draftRef:Ref<PlanningSession>;resolver:IntentResolver;reviewOnOpen:boolean;userId:string|null;canWrite:boolean;apply:ApplyDay
   preferences?:PlanningPreferences;projects:Project[];session?:PlanningSession;resume:(plan:PlanningIntent,usage:PlanningUsage)=>void;initial:PlanningIntent;close:()=>void;send:()=>void;edit:()=>void;configId:string;model:string;today:string;getAccessToken:()=>Promise<string|null>
 }){
   const [firstReview]=useState(()=>reviewOnOpen&&canWrite&&userId&&!initial.simulate
@@ -88,6 +88,15 @@ export function IntentReview({resolver,reviewOnOpen,userId,canWrite,apply,prefer
   },[])
   const {matches,preview,day,advice}=useMemo(()=>assessPlanning(plan,projects,preferences,now),[plan,projects,preferences,now])
 
+  const card=useRef<HTMLDivElement>(null)
+  useImperativeHandle(draftRef,()=>({
+    ...(session?selectPlanningMatches(session,plan,projects):startPlanning(plan,projects,null)),usage
+  }),[session,plan,projects,usage])
+  useEffect(()=>{
+    const thread=card.current?.closest('.ai-assistant-thread')
+    if(thread) thread.scrollTop=thread.scrollHeight
+  },[candidate,status])
+
   function review(){
     if(!canWrite||!userId||busy) return
     const result=prepareDay(userId,plan,projects,preferences,now)
@@ -113,39 +122,41 @@ export function IntentReview({resolver,reviewOnOpen,userId,canWrite,apply,prefer
   }
   if(candidate){
     const {date,changes,released,kept,removed,existingCount,newCount,warnings,deferred}=candidate.summary
-    return <Modal title="确认全部排程变更" onClose={()=>{pending.current?.abort();close()}}>
-      <div className="ai-assistant-confirm day-confirm" style={{overflowWrap:'anywhere'}}>
-        <strong>{date} · 新增临时任务 {newCount} 项 · 安排已有任务 {existingCount} 项</strong>
-        <p>释放 {released.length} 个时间块 · 保留 {kept.length} 个时间块</p>
-        {released.length>0&&<section><b>原排程将释放</b>
-          {released.map((b,i)=><div key={i}>{span(b)} · {b.title}</div>)}
-        </section>}
+    return <div ref={card} className="ai-assistant-confirm schedule-card day-confirm" aria-label="确认排程变更">
+        <header><strong>{date} · 待确认</strong><span>尚未写入</span></header>
+        {plan.anchor&&<p>{plan.constraints[0]}，休息不创建任务。</p>}
+        <div className="schedule-compare">
+          {released.length>0&&<section className="schedule-before"><b>{plan.operation==='move'?'移动前':'将释放的安排'}</b>
+            {released.map((b,i)=><div key={i}><time>{span(b)}</time><span>{b.title}</span></div>)}
+          </section>}
+          {!!changes.length&&<section><b>{plan.operation==='move'?'移动后':'新排程'}</b>
+            {changes.map((b,i)=><div key={i}><time>{span(b)}</time><span>{b.title}{b.kind!=='已有任务'&&<small> · {b.kind}</small>}</span></div>)}
+          </section>}
+        </div>
         {removed.map((b,i)=><p key={i}>「{b.title}」{b.hasOtherSlots?'保留其他时间块':'将恢复为未排程'}，任务本身保留。</p>)}
-        {!!kept.length&&<details><summary>查看保留的安排</summary>
+        <details><summary>变更详情 · 新增临时任务 {newCount} 项 · 已有任务 {existingCount} 项</summary>
+          <p>释放 {released.length} 个时间块 · 保留 {kept.length} 个时间块</p>
           {kept.map((b,i)=><div key={i}>{span(b)} · {b.title} · {b.reason}</div>)}
-        </details>}
-        {!!changes.length&&<section><b>新排程</b>
-          {changes.map((b,i)=><div key={i}>{span(b)} · {b.title} · {b.kind}</div>)}
-        </section>}
+        </details>
         {!!deferred.length&&<p>本次暂缓 · {deferred.join('、')}</p>}
         {warnings.map((w,i)=><p key={i}>{w}</p>)}
         <p role="alert">{status}</p>
         <div className="modal-actions">
+
           <button type="button" className="secondary-btn" disabled={busy} onClick={close}>取消</button>
-          <button type="button" className="secondary-btn" disabled={busy} onClick={()=>{setStatus('');setNow(localDateTimeString());setCandidate(undefined)}}>返回调整</button>
+          <button type="button" className="secondary-btn" disabled={busy} onClick={()=>{if(plan.conversational&&!status){resume(plan,usage);return}setStatus('');setNow(localDateTimeString());setCandidate(undefined)}}>返回调整</button>
           <button type="button" className="primary-btn" disabled={busy||!canWrite} onClick={()=>void confirm()}>{busy?'正在校验…':'确认全部'}</button>
         </div>
       </div>
-    </Modal>
   }
   const {scope}=plan
-  return <Modal title="核对排程意图" onClose={close}>
-    <div className="ai-assistant-confirm planning-intent" style={{overflowWrap:'anywhere'}}>
+  return <div ref={card} className="ai-assistant-confirm schedule-card planning-intent">
+      <header><strong>排程草稿</strong><button type="button" className="secondary-btn small" onClick={close}>关闭</button></header>
       <div role="status" className="planning-guidance">{advice.prompt}</div>
       <strong>{plan.simulate?'仅模拟 · ':''}{{append:'增量排程',adjust:'调整排程',replace:'重新排程'}[plan.mode]} · {{existing:'原有任务',specified:'指定清单',mixed:'原有任务与新增事项'}[plan.taskSource]}</strong>
       <p>{[scope.date,scope.period&&{morning:'上午',afternoon:'下午',evening:'晚上',day:'全天'}[scope.period], [scope.start,scope.end].filter(Boolean).join('–'),plan.ordered?'按顺序':''].filter(Boolean).join(' · ')}</p>
       {plan.mode==='replace'&&<p>重排时可释放范围内未受保护的旧排程，任务本身保留。</p>}
-      {plan.items.length>0&&<ol className="planning-matches">{plan.items.map((item,i)=>{
+      {plan.items.length>0&&<details className="schedule-items"><summary>核对任务与时长 · {plan.items.length} 项</summary><ol className="planning-matches">{plan.items.map((item,i)=>{
         const {selected,kind,reason,choices}=matches[i]
         const key=itemKey({...item,ref:selected?.ref??item.ref})
         const override=plan.timing?.durations?.[key]
@@ -167,14 +178,14 @@ export function IntentReview({resolver,reviewOnOpen,userId,canWrite,apply,prefer
               onClick={()=>choose(i,c.ref)}>{j+1}. {c.label} · {c.title}{c.minutes?' · '+c.minutes+' 分钟':''}{c.blocked?' · '+c.blocked:''}</button>)}
           {kind==='stale'&&<button type="button" className="text-btn" onClick={()=>choose(i)}>解除失效关联</button>}
         </li>
-      })}</ol>}
+      })}</ol></details>}
       {!!plan.preserve.length&&<p>保留排程 · {plan.preserve.join('、')}</p>}
       {!!plan.removeFromSchedule.length&&<p>移出排程 · {plan.removeFromSchedule.join('、')}</p>}
       {plan.constraints.map((c,i)=><p key={i}>{c}</p>)}
       {plan.missing.slice(1).map((c,i)=><p key={i}><strong>{c}</strong></p>)}
       {preview.ok&&day&&<DayPreview result={day} options={plan.timing} update={timing=>setPlan({...plan,timing})}
         end={preview.window.end.slice(11)} maxEnd={preview.range.end.slice(11)==='24:00'?'23:59':preview.range.end.slice(11)}/>}
-      <ReleasePreview result={preview}/>
+      <details className="schedule-analysis"><summary>查看原安排与空档</summary><ReleasePreview result={preview}/></details>
       {session?.clarification&&<p role="status">{session.clarification}</p>}
       {session?.changes.map((change,i)=><p key={i}>{change}</p>)}
       {!!session?.history.length&&<details><summary>查看补充记录</summary>{session.history.map((q,i)=><p key={i}>{q}</p>)}</details>}
@@ -185,7 +196,7 @@ export function IntentReview({resolver,reviewOnOpen,userId,canWrite,apply,prefer
       </details>
       <details><summary>查看原文</summary>{plan.source}</details>
       <p className="muted-paragraph">未修改任务和排程。{session?'可继续输入“第二项改为45分钟”或“先做年审”。':'模型解析会发送原文和日期，可能产生费用。'}</p>
-      <p role="status">{status}</p>
+      {status&&<p role="status">{status}</p>}
       <div className="modal-actions">
         {!session&&<button type="button" className="secondary-btn" onClick={edit}>返回修改</button>}
         {backup&&<button type="button" className="secondary-btn" onClick={()=>{setPlan(backup);setBackup(undefined);setStatus('已恢复本地方案。')}}>恢复本地方案</button>}
@@ -195,5 +206,4 @@ export function IntentReview({resolver,reviewOnOpen,userId,canWrite,apply,prefer
         {!session&&!plan.simulate&&<button type="button" className="secondary-btn" disabled={busy} onClick={send}>按原流程发送原文</button>}
       </div>
     </div>
-  </Modal>
 }

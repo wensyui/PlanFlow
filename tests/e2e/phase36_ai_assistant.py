@@ -346,6 +346,12 @@ def run_desktop(browser, url, state):
         data_load_started = time.monotonic()
         page.wait_for_selector("text=服务端已启用", timeout=10000)
         page.wait_for_selector("text=历史回答", timeout=15000)
+        page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:async text=>{window.copied=text}}})")
+        page.locator(".ai-assistant-message.assistant").last.get_by_role("button",name="复制回答").click()
+        page.locator(".message-copy").get_by_text("已复制").first.wait_for(timeout=2000)
+        assert page.evaluate("window.copied")==MARKDOWN
+        page.get_by_role("button",name="复制消息",exact=True).click()
+        assert page.evaluate("window.copied")=="历史问题\n第二行 · 3.5"
         print(f"PASS assistant first data load completed in {round((time.monotonic() - data_load_started) * 1000)}ms")
         page.get_by_role("button", name="分析选项").click()
         page.locator(".agent-settings .select-control").filter(has_text="原生优先").wait_for()
@@ -364,6 +370,11 @@ def run_desktop(browser, url, state):
                 page.get_by_label("AI 助手输入框").fill(question)
                 page.get_by_role("button", name="发送", exact=True).click()
             page.get_by_text(answer, exact=True).wait_for(timeout=8000)
+        user=page.locator(".ai-assistant-message.user").last
+        user.get_by_role("button",name="复制消息").click()
+        user.get_by_text("已复制").wait_for(timeout=2000)
+        assert page.evaluate("window.copied")==question
+        assert page.locator(".agent-choices button").last.evaluate("el=>getComputedStyle(el).outlineStyle==='solid'")
         assert "¥0.0" in page.locator(".ai-turn-cost").last.inner_text()
         assert "40 tokens" in page.locator(".agent-progress").nth(1).text_content()
         assert page.locator(".ai-assistant-message").count() == 10
@@ -437,7 +448,7 @@ def run_desktop(browser, url, state):
             submit_goal(value)
             if value != "持续八周":
                 page.locator(".agent-clarify").wait_for()
-                assert page.locator(".ai-assistant-message.user").last.inner_text().strip() == value
+                assert page.locator(".ai-assistant-message.user .ai-assistant-user-text").last.inner_text().strip() == value
         page.get_by_text("逐条输入完成", exact=True).wait_for(timeout=12000)
         assert all(x in state["chat_requests"][-1]["question"] for x in ["英语六级", "每天 2 小时", "周末休息", "持续 8 周"])
         submit_goal("帮我制定一个学习计划，周末休息，每天一小时")
@@ -446,7 +457,7 @@ def run_desktop(browser, url, state):
         page.locator(".agent-clarify").get_by_text("8 周", exact=True).wait_for()
         assert "每天 2 小时" in page.locator(".agent-clarify").inner_text()
         assert state["chat_requests"][-1]["question"] == "每天改为两小时"
-        assert page.locator(".ai-assistant-message.user").last.inner_text().strip() == "每天改为两小时"
+        assert page.locator(".ai-assistant-message.user .ai-assistant-user-text").last.inner_text().strip() == "每天改为两小时"
         state["answer"] = "已收到八周安排"
         page.locator(".agent-clarify").get_by_text("8 周", exact=True).click()
         page.get_by_text("已收到八周安排", exact=True).wait_for(timeout=12000)
@@ -978,10 +989,16 @@ def run_mobile(browser, url, state):
         assert composer_box and composer_box["y"] + composer_box["height"] <= 844 + 1, "composer must stay at the bottom"
         assert composer_box["height"] <= 44, f"mobile composer should stay compact: {composer_box['height']}"
 
-        page.locator(".ai-assistant-composer textarea").fill("手机流式问题")
+        page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:async text=>{window.copied=text}}})")
+        original="手机流式问题"
+        page.locator(".ai-assistant-composer textarea").fill(original)
         page.get_by_role("button", name="发送").click()
         page.wait_for_selector("text=这是", timeout=15000)
         page.wait_for_selector(".ai-assistant-message.assistant .ai-md-table", timeout=10000)
+        user=page.locator(".ai-assistant-message.user").last
+        user.get_by_role("button",name="复制消息").click()
+        user.get_by_text("已复制").wait_for(timeout=2000)
+        assert page.evaluate("window.copied").replace("\r\n","\n")==original
         overflow_after = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
         assert overflow_after <= 1, f"mobile overflow after reply: {overflow_after}"
         table_overflow = page.locator(".ai-md-table").first.evaluate(
@@ -997,6 +1014,12 @@ def run_mobile(browser, url, state):
             "element => getComputedStyle(element).fontSize"
         )
         assert font_320 == "16px", font_320
+        page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:undefined})")
+        user.get_by_role("button",name="复制消息").click()
+        manual=user.get_by_label("手动复制原文")
+        assert manual.input_value()==original
+        assert user.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        user.get_by_role("button",name="收起",exact=True).click()
 
         page.set_viewport_size({"width": 390, "height": 500})
         page.wait_for_timeout(200)
@@ -1076,7 +1099,7 @@ def main():
             "messages": [
                 {
                     "id": "m1", "role": "user", "status": "complete", "feature": "query",
-                    "content": "历史问题", "operation": None, "usage": None,
+                    "content": "历史问题\n第二行 · 3.5", "operation": None, "usage": None,
                     "model": "mock-model", "requestId": "old-1", "clientMessageId": "old-c1",
                     "finishReason": None, "errorCode": None, "createdAt": "2026-12-09T09:00:00Z",
                 },

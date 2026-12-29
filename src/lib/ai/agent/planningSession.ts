@@ -3,7 +3,10 @@ import { bindPlanningItems, matchPlanningItems } from './planningMatch'
 import { inboxId } from '../../inbox'
 import { feedbackPlan, type assessPlanning } from './planningAdvice'
 import { taskSlots } from '../../plan'
-import { extractItem, parseCompoundPlan, type PlanningIntent } from './compoundPlan'
+import { clock, extractItem, parseCompoundPlan, type PlanningIntent } from './compoundPlan'
+
+import { minutesOfDay } from '../../../date'
+import { clockLabel } from './scheduleDay'
 
 type Snapshot = Record<string,{title:string; slots:string; status:string; hours:number}>
 export interface PlanningSession {
@@ -15,6 +18,7 @@ export interface PlanningSession {
   history: string[]
   changes: string[]
   clarification?: string
+  focus?:number
   revision: number
 }
 
@@ -60,7 +64,7 @@ export function startPlanning(plan:PlanningIntent,projects:Project[],generation:
   return {original:plan,plan,generation,snapshot:snapshot(projects,plan),history:[],changes:[],revision:0}
 }
 
-const normalize=(s:string)=>s.replace(/投递简历/g,'投简历').replace(/\s/g,'')
+const normalize=(s:string)=>s.replace(/[的，,]/g,'').replace(/投递简历/g,'投简历').replace(/\s/g,'')
 function identify(plan:PlanningIntent,name:string,projects:Project[]) {
   const ordinal=name.match(/^第([一二三四五六七八九十]|\d+)(?:个任务|项任务|个|项)?$/)
   if(ordinal){
@@ -98,18 +102,102 @@ export function revisePlanning(session:PlanningSession,input:string,projects:Pro
   const current=snapshot(projects,prior)
   const changes=differences(session.snapshot,current)
   const ask=(clarification:string)=>({...session,clarification})
+  if(prior.operation==='move'&&assessment&&!assessment.preview.ok&&'moveOptions' in assessment.preview){
+    const choices=assessment.preview.moveOptions
+    const choice=choices.find(b=>text===b.start.slice(11,16)||text===b.start.slice(11,16)+'–'+b.end.slice(11,16))
+    if(choice){
+      if(changes.length) return ask('原排程已变化，请刷新数据后再选择。')
+      return {...session,plan:{...plan,moveFrom:choice.start},revision:session.revision+1,clarification:undefined,
+        history:[...session.history,text].slice(-30)}
+    }
+  }
+  const promptIndex=assessment?.advice.step==='match'?assessment.advice.index:undefined
+  if(promptIndex!==undefined&&assessment){
+    const match=assessment.matches[promptIndex]
+    const temporary=(match.kind==='temporary'||match.canProposeNew)&&/^(?:新建临时任务|作为临时任务|创建临时任务|新建|创建|都不是，新增临时任务)$/.test(text)
+    const ordinal=text.match(/^(?:选|选择)?第?([一二三四五六七八九十\d]+)(?:个|项)?$/)
+    const name=normalize(text.replace(/^(?:选|选择)/,'').replace(/的那个$/,'')).toLowerCase()
+    const candidates=match.choices.filter(c=>[c.title,c.label,...c.label.split(' · '),c.label+' · '+c.title].some(label=>normalize(label).toLowerCase()===name))
+    const index=ordinal?(Number(ordinal[1])||'零一二三四五六七八九十'.indexOf(ordinal[1]))-1:-1
+    const choice=ordinal?match.choices[index]:candidates.length===1?candidates[0]:undefined
+    if(temporary||choice||ordinal||candidates.length){
+      if(changes.length) return ask('候选任务已变化，请先刷新数据。')
+      if(!temporary&&!choice) return ask('请按候选项前的序号选择。')
+      if(choice?.blocked) return ask(choice.blocked)
+      items[promptIndex]={...items[promptIndex],ref:choice?.ref,preferTemporary:!!temporary}
+      return {...session,plan,focus:promptIndex,revision:session.revision+1,clarification:undefined,
+        history:[...session.history,text].slice(-30),changes,snapshot:snapshot(projects,plan)}
+    }
+  }
   const addition=text.match(/^(?:再加|加上|追加|再安排)(?:一个|一项)?(.+)$/)
   const remove=text.match(/^(?:去掉|移除|拿掉|不要)(.+?)$|^(.+?)(?:不要了|去掉|移除)$/)
   const first=text.match(/^(?:先做|先完成|先安排)(.+)$|^把(.+?)放到?第一个$/)
+  const keepEstimate=prior.conversational&&text.match(/^([^，,]+)[，,]([^，,]+?)(?:按照|按|沿用)(?:原来的?|原有)(?:时长|估时|时间)?$/)
+  if(keepEstimate){
+    const index=identify(plan,keepEstimate[2],projects)
+    if(index<0) return ask('请说明哪项任务沿用原估时。')
+    const match=matchPlanningItems(plan,projects)[index]
+    if(!match.selected?.minutes) return ask('「'+items[index].title+'」没有可用的剩余估时，请指定时长。')
+    const change=extractItem(keepEstimate[1])
+    const other=identify(plan,change.title,projects)
+    if(!change.minutes||other<0||other===index) return ask('请分别说明两项任务的时长。')
+    const first=revisePlanning(session,'第'+(other+1)+'项改为'+change.minutes+'分钟',projects,today,assessment)
+    if(!first||first.clarification) return ask('请说明第一项的任务名称和时长。')
+    const next=first.plan.items.slice()
+    next[index]={...items[index],minutes:null}
+    const durations={...first.plan.timing?.durations}
+    delete durations[JSON.stringify(items[index].ref??items[index].title)]
+    return {...first,plan:{...first.plan,items:next,timing:{...first.plan.timing,durations}},history:[...session.history,text].slice(-30)}
+  }
   const duration=text.match(/^(?:把)?([^，,]*?)(?:时长|时间)?(?:要给|给|改成|改为|调为|留出|需要|用|要|为)?\s*((?:半个?小时|[零一二两三四五六七八九十\d.]+(?:个?半?小时半?|分钟|min))+)(?:[，,](?:其他|其余).*)?$/i)
   const feedback=assessment&&feedbackPlan(plan,text,assessment)
-  if(feedback){
+  let focus=session.focus
+  const move=text.match(/^(?:把)?(.*?)(?:放到|改到|移到|挪到|调到)((?:下午|上午|晚上)?(?:\d{1,2}[:：]\d{2}|[一二三四五六七八九十\d]+点半?))(?:开始)?$/)
+  const rest=prior.anchor&&text.match(/^(?:把)?休息(?:时间)?(?:改为|改成|调为|留)?(.+?)吧?$/)
+  const work=text.match(/^(.+?)[，,]?(?:要)?工作(.+?)吧?$/)
+  const target=(name:string)=>{
+    if(/^(?:它|这个|这项|这个任务|该任务|刚才那个|刚才那项|刚才的任务)?$/.test(name))
+      return items.length===1?0:focus??-1
+    return identify(plan,name,projects)
+  }
+  if(rest&&prior.anchor){
+    const value=extractItem(rest[1])
+    if(!value.minutes||value.title) return ask('请核对休息时长。')
+    const a={...prior.anchor,rest:value.minutes}
+    const start=minutesOfDay(a.end)+a.rest
+    if(start>=1440) return ask('休息后已跨天，请缩短休息时间。')
+    plan.anchor=a
+    plan.scope={...prior.scope,start:clockLabel(start)}
+    plan.constraints=[a.title+' '+a.end.slice(11,16)+' 结束，随后预留 '+a.rest+' 分钟休息',...prior.constraints.slice(1)]
+  }else if(move){
+    const index=target(move[1])
+    if(index<0) return ask('要移动哪一项？请用任务名或序号说明。')
+    const start=clock(move[2])
+    if(!start) return ask('请核对开始时间。')
+    if(!/上午|下午|晚上/.test(move[2])&&move[2].includes('点')&&Number(start.slice(0,2))<12)
+      return ask('请说明上午或下午，例如“把它改到下午四点”。')
+    if(prior.anchor&&minutesOfDay('2000-01-01T'+start)<minutesOfDay(prior.anchor.end)+prior.anchor.rest)
+      return ask('该时间会占用前一项或休息时间，请调整开始时间。')
+    focus=index
+    items[index]={...items[index],fixedStart:start}
+    if(plan.mode==='adjust'&&items.length===1) plan.scope={...prior.scope,start}
+  }else if(work){
+    const index=target(work[1])
+    if(index<0) return ask('请说明是哪一项任务。')
+    const value=extractItem(work[2])
+    if(!value.minutes||value.title) return ask('请核对工作时长。')
+    focus=index
+    items[index]={...items[index],minutes:value.minutes}
+    const durations={...plan.timing?.durations}
+    delete durations[JSON.stringify(items[index].ref??items[index].title)]
+    plan.timing={...plan.timing,durations}
+  }else if(feedback){
     if('clarification' in feedback) return ask(feedback.clarification)
     const next=feedback.plan
     return {...session,plan:next,revision:session.revision+1,history:[...session.history,text].slice(-30),
       snapshot:snapshot(projects,next),changes,clarification:undefined}
   }
-  if(scopeOnly){
+  else if(scopeOnly){
     plan.timing=undefined
     plan.scope={...prior.scope,...scopeOnly.scope}
     if(scopeOnly.scope.period && plan.missing.includes('请明确上午或下午')){
@@ -146,8 +234,9 @@ export function revisePlanning(session:PlanningSession,input:string,projects:Pro
     if(duration && /安排|计划|提醒|任务排程|新建/.test(duration[1])) return
     const ref=(remove?.[1]||remove?.[2]||first?.[1]||first?.[2]||duration?.[1]||'').trim()
     const index=!ref&&duration&&assessment?.advice.step==='duration'&&assessment.advice.index!==undefined
-      ?assessment.advice.index:identify(plan,ref,projects)
+      ?assessment.advice.index:ref?target(ref):identify(plan,ref,projects)
     if(index<0) return ask('无法唯一确定事项，请用序号说明，例如“第二项改为45分钟”。')
+    focus=remove?undefined:first?0:index
     if(remove){
       items.splice(index,1)
       if(!items.length && plan.taskSource==='specified') plan.missing=[...plan.missing,'请补充事项名称']
@@ -164,7 +253,8 @@ export function revisePlanning(session:PlanningSession,input:string,projects:Pro
       if(/[，,](其他|其余)(?!不变)/.test(text)) plan.constraints=[...plan.constraints,text.slice(text.search(/[，,]/)+1)]
     }
   }else return
+  if(addition) focus=items.length-1
   const bound=bindPlanningItems(plan,matchPlanningItems(plan,projects))
-  return {...session,plan:bound,revision:session.revision+1,history:[...session.history,text].slice(-30),
+  return {...session,focus,plan:bound,revision:session.revision+1,history:[...session.history,text].slice(-30),
     snapshot:snapshot(projects,bound),changes,clarification:refresh&&!changes.length?'当前数据与上次核对一致。':undefined}
 }
