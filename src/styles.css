@@ -4747,3 +4747,8 @@ html[data-style=flow] :is(.avatar,.mobile-account-avatar) {border:2px solid var(
   .ai-assistant-thread .ai-assistant-message > .agent-choices button { min-height:34px; padding:5px 9px; font-size:12px }
   .ai-assistant-page .ai-assistant-message-actions .message-copy,.ai-assistant-page .schedule-request .message-copy { min-height:28px }
 }
+
+.schedule-grid .schedule-block.done {cursor:pointer}
+.schedule-grid .schedule-block.done .schedule-block-main b span:first-child,
+.schedule-agenda-row .checked + .task-line-main b {color:var(--muted);text-decoration:line-through}
+.schedule-grid .schedule-block.done:not([data-density=marker]) > .live-check {display:inline-flex}

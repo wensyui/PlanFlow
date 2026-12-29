@@ -145,6 +145,15 @@ def test_desktop_slots(browser, url):
         assert page.locator('.schedule-block[data-schedule-task="p44-t1"].has-checkin').count() == 2
         assert page.locator('.unscheduled-task .schedule-task-menu-btn').count() > 0
 
+        slots = page.locator('.schedule-block[data-schedule-task="p44-t1"]')
+        slots.first.locator(".live-check").click()
+        assert slots.locator('.live-check[aria-pressed="true"]').count() == 2
+        assert slots.locator(".schedule-resize,.schedule-block-add,.schedule-block-edit").count() == 0
+        assert slots.first.get_attribute("draggable") == "false"
+        assert page.locator('#schedule-board [data-schedule-task="p44-t1"]').count() == 0
+        slots.first.locator(".live-check").click()
+        assert slots.locator(".schedule-block-edit").count() == 2
+
         # A scheduled task remains in the repeat pool and can be dragged in again.
         repeat = page.locator('.scheduled-repeat-task', has_text="旧单段任务").first
         assert repeat.count() == 1
@@ -250,6 +259,9 @@ def test_desktop_slots(browser, url):
         assert dragged.get("plannedSlots") is None, dragged
         assert page.locator('.schedule-block[data-schedule-task="p44-t3"]').count() == 1
         assert not errors
+        page.reload()
+        wait_app(page)
+        assert abs(board.bounding_box()["width"] - after_width) <= 2
         print("PASS desktop per-slot edit/delete/drag-out, conflict and board resize")
     finally:
         context.close()

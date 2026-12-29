@@ -115,6 +115,15 @@ function estimateMinutes(task: Task): number {
   return Math.max(15, Math.min(240, Math.round(hours * 60 / 15) * 15))
 }
 
+const boardWidthKey = 'planflow-schedule-board-width'
+function readBoardWidth() {
+  try {
+    const width = Number(localStorage.getItem(boardWidthKey))
+    if (Number.isInteger(width) && width >= 240 && width <= 520) return width
+  } catch { /* Storage may be disabled. */ }
+  return 310
+}
+
 export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,onOpenTask,checkinTasks,checkinRecords,onCheckIn}:{undo?:()=>void;projects:Project[];today:string;date:string;onDateChange:(date:string)=>void;onSchedule:(ref:TaskRef,start:string,end:string,slot?:PlannedSlot,locked?:boolean)=>{ok:boolean;error?:string};onOpenTask:(ref:TaskRef)=>void;checkinTasks:CheckinTask[];checkinRecords:CheckinRecord[];onCheckIn:(task:CheckinTask)=>void}) {
   const [mobile,setMobile]=useState(isMobileUi)
   const [more,setMore]=useState(false)
@@ -151,7 +160,7 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
   const [warning,setWarning] = useState('')
   const [collapsedGroups,setCollapsedGroups] = useState<string[]>([])
   const [repeatOpen,setRepeatOpen] = useState(true)
-  const [boardWidth,setBoardWidth] = useState(310)
+  const [boardWidth,setBoardWidth] = useState(readBoardWidth)
   const [phoneCollapsed,setPhoneCollapsed]=useState(true)
   const [desktopCollapsed,setDesktopCollapsed]=useState(false)
   const boardCollapsed=mobile?phoneCollapsed:desktopCollapsed
@@ -191,7 +200,7 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
   const all = projects.flatMap(p=>p.stages.flatMap(s=>s.tasks.map(t=>({p,s,t}))))
   const active = all.filter(ref=>ref.t.status!=='done')
   const bounds = dateBounds(date)
-  const scheduledEntries = active.flatMap(ref => taskIntervals(ref.t)
+  const scheduledEntries = all.flatMap(ref => taskIntervals(ref.t)
     .filter(interval => interval.start < bounds.end && interval.end > bounds.start)
     .map(interval => ({ ref, start: interval.start, end: interval.end, slot: interval.slot })))
   const unplanned = active.filter(ref=>taskIntervals(ref.t).length === 0)
@@ -223,13 +232,16 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
     event.preventDefault()
     const startX = event.clientX
     const startWidth = boardRef.current?.getBoundingClientRect().width ?? boardWidth
+    let width = boardWidth
     setBoardResizing(true)
     const move = (moveEvent: PointerEvent) => {
       const next = Math.round(startWidth - (moveEvent.clientX - startX))
-      setBoardWidth(Math.max(240, Math.min(520, next)))
+      width = Math.max(240, Math.min(520, next))
+      setBoardWidth(width)
     }
     const stop = () => {
       setBoardResizing(false)
+      try { localStorage.setItem(boardWidthKey, String(width)) } catch { /* Keep the in-memory width. */ }
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', stop)
       window.removeEventListener('pointercancel', stop)
@@ -584,7 +596,7 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
         <TaskToggle task={ref.t}/>
         <button className="task-line-main" onClick={()=>{setAgenda(false);openTask(ref)}}><b>{ref.t.title}</b><span>{slot.start.slice(11)} – {slot.end.slice(11)}{slot.start.slice(0,10)!==slot.end.slice(0,10)?' · 跨天':''}</span></button>
         {checkinControl(ref.t)}
-        <button className="text-btn" onClick={()=>{setAgenda(false);setEditRef({ref,slot})}}>调整</button>
+        {ref.t.status==='done'?<span className="status-pill done">已完成</span>:<button className="text-btn" onClick={()=>{setAgenda(false);setEditRef({ref,slot})}}>调整</button>}
       </div>)}
     </Modal>}
     {warning&&<div className="conflict-warning">{warning}</div>}
@@ -611,16 +623,17 @@ export function SchedulePage({undo,projects,today,date,onDateChange,onSchedule,o
                 ? resizeSlot(slot,drag.mode==='resize-start',target) : entry
               const duration = slotDuration(range.start,range.end)
               const label=slot.start.slice(11)+' – '+slot.end.slice(11)+' · '+ref.t.title+duration
-              const inspect=()=>{if(Date.now()-lastDropAtRef.current>=250){if(density==='marker') setEditRef({ref,slot});else openTask(ref)}}
+              const done=ref.t.status==='done'
+              const inspect=()=>{if(Date.now()-lastDropAtRef.current>=250){if(!done&&density==='marker') setEditRef({ref,slot});else openTask(ref)}}
               const key = `${ref.t.id}-${slot.start}-${slot.end}`
               const payload = (mode: DragMode) => JSON.stringify({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id,mode,start:slot.start,end:slot.end})
-              return <div className={`schedule-block ${ref.t.status} ${ref.t.checkinId?'has-checkin':''} ${dragGhost?.taskId===ref.t.id?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={key} data-density={density} data-single-line={pixels<32||undefined} title={label} aria-label={label} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`calc(var(--hour-height) * ${durationHours})`,borderLeftColor:ref.p.color||'#6d75df','--checkin-color':ref.p.color||'#6d75df'} as React.CSSProperties} onClick={inspect} onPointerDown={event=>startPointerDrag(event,ref,'move',false,slot)} draggable onDragStart={e=>{dragInfoRef.current={ref,mode:'move',slot};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}} onDragEnd={dragEnd} role="button" tabIndex={0} onKeyDown={e=>e.target===e.currentTarget&&e.key==='Enter'&&inspect()} data-schedule-task={ref.t.id} data-schedule-slot-start={slot.start}>
-                <span className="schedule-resize schedule-resize-start" draggable title="拖动调整开始时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-start':'move',true,slot)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize-start',slot};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize-start');e.dataTransfer.setData('text/plain',payload('resize-start'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
+              return <div className={`schedule-block ${ref.t.status} ${ref.t.checkinId?'has-checkin':''} ${dragGhost?.taskId===ref.t.id?'dragging':''} ${pressingTaskId===ref.t.id?'pressing':''}`} key={key} data-density={density} data-single-line={pixels<32||undefined} title={label} aria-label={label} style={{top:`calc(var(--hour-height) * ${topHours})`,height:`calc(var(--hour-height) * ${durationHours})`,borderLeftColor:ref.p.color||'#6d75df','--checkin-color':ref.p.color||'#6d75df'} as React.CSSProperties} onClick={inspect} onPointerDown={done?undefined:event=>startPointerDrag(event,ref,'move',false,slot)} draggable={!done} onDragStart={done?undefined:e=>{dragInfoRef.current={ref,mode:'move',slot};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('move');e.dataTransfer.setData('text/plain',payload('move'))}} onDragEnd={dragEnd} role="button" tabIndex={0} onKeyDown={e=>e.target===e.currentTarget&&e.key==='Enter'&&inspect()} data-schedule-task={ref.t.id} data-schedule-slot-start={slot.start}>
+                {!done&&<span className="schedule-resize schedule-resize-start" draggable title="拖动调整开始时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-start':'move',true,slot)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize-start',slot};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize-start');e.dataTransfer.setData('text/plain',payload('resize-start'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>}
                 <TaskToggle task={ref.t}/><div className="schedule-block-main"><b><span>{ref.t.timeLocked&&<LockKeyhole size={11} aria-label="固定时间"/>}{ref.t.title}</span><span className="slot-duration">{duration}</span></b><small className="schedule-block-time">{slot.start.slice(11,16)} – {slot.end.slice(11,16)}{slot.start.slice(0,10)!==slot.end.slice(0,10)?' · 跨天':''}</small><small className="schedule-block-project">{ref.p.title}</small>{checkinBelow&&checkinControl(ref.t)}</div>{!checkinBelow&&checkinControl(ref.t)}
                 <span className={`status-pill ${ref.t.status}`}>{statusLabel[ref.t.status]}</span>
-                <button type="button" className="icon-btn tiny schedule-block-add" onClick={e=>{e.stopPropagation();setEditRef({ref,baseSlot:slot})}} aria-label={`为 ${ref.t.title} 新增时间段`} title="新增时间段"><Plus size={12}/></button>
-                <button type="button" className="icon-btn tiny schedule-block-edit" onClick={e=>{e.stopPropagation();setEditRef({ref,slot})}} aria-label={`调整 ${ref.t.title} ${slot.start.slice(11,16)}–${slot.end.slice(11,16)} 的时间`}><Pencil size={12}/></button>
-                <span className="schedule-resize" draggable title="拖动调整结束时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-end':'move',true,slot)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize',slot};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize');e.dataTransfer.setData('text/plain',payload('resize'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>
+                {!done&&<button type="button" className="icon-btn tiny schedule-block-add" onClick={e=>{e.stopPropagation();setEditRef({ref,baseSlot:slot})}} aria-label={`为 ${ref.t.title} 新增时间段`} title="新增时间段"><Plus size={12}/></button>}
+                {!done&&<button type="button" className="icon-btn tiny schedule-block-edit" onClick={e=>{e.stopPropagation();setEditRef({ref,slot})}} aria-label={`调整 ${ref.t.title} ${slot.start.slice(11,16)}–${slot.end.slice(11,16)} 的时间`}><Pencil size={12}/></button>}
+                {!done&&<span className="schedule-resize" draggable title="拖动调整结束时间" onClick={e=>e.stopPropagation()} onPointerDown={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();const near=e.clientY>=r.top&&e.clientY<=r.bottom;startPointerDrag(e,ref,near?'resize-end':'move',true,slot)}} onDragStart={e=>{e.stopPropagation();dragInfoRef.current={ref,mode:'resize',slot};dragDroppedRef.current=false;dragOutsideRef.current=false;dragCanceledRef.current=false;setDragMode('resize');e.dataTransfer.setData('text/plain',payload('resize'))}} onDragEnd={dragEnd}><GripVertical size={12}/></span>}
               </div>
             })}
             {pointerPreview&&pointerPreview.inside&&<div className="schedule-pointer-preview" style={{top:`calc(var(--hour-height) * ${pointerPreview.minutes/60})`}}><span>{pointerPreview.label}</span></div>}

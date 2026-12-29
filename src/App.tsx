@@ -3842,6 +3842,7 @@ function App() {
   }
 
   function scheduleTask(ref: { p: Project; s: Stage; t: Task }, start: string, end: string, slot?: PlannedSlot, locked?:boolean): { ok: boolean; error?: string } {
+    if (findTaskRef(projectsRef.current,ref.t.id)?.task.status === 'done') return {ok:false,error:'已完成任务不能调整排期'}
     if (!start && !end) {
       patchTask(ref.p.id, ref.s.id, ref.t.id, task => slot ? removeTaskSlot(task, slot) : withTaskSlots(task, []))
       notify(slot ? '已取消该时间段' : '已清除任务计划时间')
