@@ -374,7 +374,21 @@ def run_desktop(browser, url, state):
         user.get_by_role("button",name="复制消息").click()
         user.get_by_text("已复制").wait_for(timeout=2000)
         assert page.evaluate("window.copied")==question
-        assert page.locator(".agent-choices button").last.evaluate("el=>getComputedStyle(el).outlineStyle==='solid'")
+        for scheme in ("dark","light"):
+            page.emulate_media(color_scheme=scheme)
+            choices=page.locator(".ai-assistant-message > .agent-choices button")
+            assert choices.count()>0
+            assert choices.evaluate_all("""els=>els.every(el=>{
+                const s=getComputedStyle(el)
+                return s.borderTopWidth==='1px' && s.borderTopStyle==='solid' && s.borderTopColor!=='rgba(0, 0, 0, 0)'
+            })""")
+            assert page.locator(".message-copy").evaluate_all("""els=>els.length>0 && els.every(el=>{
+                const s=getComputedStyle(el)
+                return s.borderTopWidth==='0px' && s.outlineStyle==='none' && s.backgroundColor==='rgba(0, 0, 0, 0)' &&
+                    parseFloat(s.fontSize)<=11 && el.getBoundingClientRect().height<32
+            })""")
+            tabs=page.locator(".ai-assistant-composer-wrap button[aria-pressed]")
+            assert tabs.count()>=3 and tabs.evaluate_all("els=>els.every(el=>getComputedStyle(el).outlineStyle==='none')")
         assert "¥0.0" in page.locator(".ai-turn-cost").last.inner_text()
         assert "40 tokens" in page.locator(".agent-progress").nth(1).text_content()
         assert page.locator(".ai-assistant-message").count() == 10
@@ -1014,6 +1028,11 @@ def run_mobile(browser, url, state):
             "element => getComputedStyle(element).fontSize"
         )
         assert font_320 == "16px", font_320
+        assert user.locator(".message-copy").evaluate("""el=>{
+            const s=getComputedStyle(el)
+            return s.borderTopWidth==='0px' && s.outlineStyle==='none' && el.offsetHeight===28 &&
+                el.querySelector('svg').getBoundingClientRect().width===12
+        }""")
         page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:undefined})")
         user.get_by_role("button",name="复制消息").click()
         manual=user.get_by_label("手动复制原文")

@@ -458,7 +458,7 @@ function CopyMessage({content,answer=false}:{content:string;answer?:boolean}){
   }
   return <>
     <button type="button" className="text-btn message-copy" onClick={()=>void copy()} aria-label={label}>
-      {state==='copied'?<Check size={14}/>:<Copy size={14}/>}
+      {state==='copied'?<Check size={12}/>:<Copy size={12}/>}
       <span aria-live="polite">{state==='copied'?'已复制':label}</span>
     </button>
     {state==='manual'&&<div className="manual-copy">
@@ -1637,7 +1637,7 @@ export function AiAssistantPage({
                 {message.status === 'streaming' && message.content && <span className="ai-stream-cursor" aria-hidden="true"/>}
               </div>
               {!assessment && !suggestedScope && canSchedule && !sending && !nextStep && !flow.reader && !!message.agent?.taskRefs.length && message.status === 'complete' && index === messages.length - 1 &&
-                <button type="button" className="text-btn" onClick={() => void sendQuestion('安排这些任务')}>安排查询到的任务</button>}
+                <div className="agent-choices"><button type="button" onClick={() => void sendQuestion('安排这些任务')}>安排查询到的任务</button></div>}
               {!assessment && suggestedScope && canSchedule && !sending && !nextStep && !flow.reader && message.status==='complete' && index===messages.length-1 && (message.analysis || message.agent?.taskRefs.length) &&
                 <div className="agent-choices" aria-label="按查询时段继续">
                   {!!message.agent?.taskRefs.length&&<button type="button" onClick={()=>openPlanning(planFromQuery(suggestedScope,projects,message.agent?.taskRefs))}>安排查询到的任务（{suggestedScope.label}）</button>}

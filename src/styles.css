@@ -4656,7 +4656,7 @@ html[data-style=flow] :is(.avatar,.mobile-account-avatar) {border:2px solid var(
 .planning-session .draft-summary { flex:1 0 100%; min-width:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; max-height:160px; overflow:auto; }
 .draft-summary > div { display:grid; gap:5px; background:var(--soft); padding:12px 16px; border-radius:10px; font-size:14px; overflow-wrap:anywhere; }
 .draft-summary span { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
-.planning-session button.text-btn { border:1px solid var(--line); border-radius:8px; min-height:34px; padding:5px 10px; }
+.planning-session button.text-btn { padding:5px 10px; }
 @media(max-width:767px){
   .ai-assistant-thread .planning-session { justify-content:flex-start; gap:5px; }
   .planning-session .draft-summary { grid-template-columns:minmax(0,1fr); gap:3px; max-height:108px; }
@@ -4725,41 +4725,25 @@ html[data-style=flow] :is(.avatar,.mobile-account-avatar) {border:2px solid var(
   .schedule-card summary { font-size:12px; padding:3px 0 }
 }
 
-/* Inset outlines keep existing hit boxes, drag geometry and grid widths intact. */
-:where(button,[role="button"],input[type="button"],input[type="submit"]) {
-  --control-edge:color-mix(in srgb,var(--ink,#273047) 26%,transparent);
-  outline:1px solid var(--control-edge);
-  outline-offset:-1px;
-  border-radius:8px;
-}
-button:is(.text-btn,.icon-btn,.danger-text),.ai-assistant-page .agent-choices button {
-  outline:1px solid var(--control-edge);
-  outline-offset:-1px;
-  border-radius:9px;
-}
-@media(hover:hover){
-  :is(button,[role="button"]):not(:disabled):not([aria-disabled=true]):hover {
-    --control-edge:color-mix(in srgb,var(--accent,#555eca) 75%,transparent);
-  }
-}
 :is(button,[role="button"],input[type="button"],input[type="submit"]):focus-visible {
   outline:2px solid var(--accent,#555eca);
   outline-offset:2px;
 }
-.ai-assistant-page .agent-choices { display:flex; flex-wrap:wrap; gap:8px; max-width:100%; min-width:0 }
-.ai-assistant-page .agent-choices button { max-width:100%; min-height:36px; height:auto; padding:7px 12px; white-space:normal; line-height:1.45; border-color:transparent }
+.ai-assistant-thread .ai-assistant-message > .agent-choices { display:flex; flex-wrap:wrap; gap:8px; max-width:100%; min-width:0 }
+.ai-assistant-thread .ai-assistant-message > .agent-choices button { max-width:100%; min-height:36px; height:auto; padding:7px 12px; white-space:normal; line-height:1.45; border:1px solid color-mix(in srgb,var(--ink) 26%,transparent); border-radius:9px }
 .ai-assistant-page .ai-assistant-message-actions { gap:6px; flex-wrap:wrap; max-width:100% }
-.ai-assistant-page .ai-assistant-message-actions .text-btn,.schedule-request .message-copy {
-  display:inline-flex; align-items:center; justify-content:center; gap:5px; margin:0; padding:6px 10px;
-  font-size:12px; line-height:1.4; min-height:32px; color:var(--ink); background:var(--chat-sheet);
+.ai-assistant-page .ai-assistant-message-actions .message-copy,.ai-assistant-page .schedule-request .message-copy {
+  display:inline-flex; align-items:center; gap:4px; margin:0; padding:3px 5px;
+  font-size:11px; line-height:1.4; min-height:24px; white-space:nowrap;
+  color:color-mix(in srgb,var(--ink) 68%,var(--muted)); background:transparent; border:0; box-shadow:none;
 }
-.ai-assistant-page .message-copy { min-width:88px; white-space:nowrap }
+.ai-assistant-page :is(.ai-assistant-message-actions,.schedule-request) .message-copy:hover { color:var(--accent) }
 .schedule-request .message-copy { justify-self:end }
 .manual-copy { flex-basis:100%; min-width:0; display:grid; gap:6px; font-size:12px; color:var(--ink) }
 .manual-copy textarea { width:100%; min-width:0; font-size:16px; min-height:72px; border-radius:8px; border:1px solid var(--line); padding:8px; color:var(--ink); background:var(--chat-sheet) }
 .manual-copy button { justify-self:end }
 @media(max-width:767px){
-  .ai-assistant-page .agent-choices { gap:5px }
-  .ai-assistant-page .agent-choices button { min-height:34px; padding:5px 9px; font-size:12px }
-  .ai-assistant-page .ai-assistant-message-actions .text-btn,.schedule-request .message-copy { padding:4px 8px; min-height:32px }
+  .ai-assistant-thread .ai-assistant-message > .agent-choices { gap:5px }
+  .ai-assistant-thread .ai-assistant-message > .agent-choices button { min-height:34px; padding:5px 9px; font-size:12px }
+  .ai-assistant-page .ai-assistant-message-actions .message-copy,.ai-assistant-page .schedule-request .message-copy { min-height:28px }
 }
