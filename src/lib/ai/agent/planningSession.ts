@@ -5,7 +5,7 @@ import { feedbackPlan, type assessPlanning } from './planningAdvice'
 import { taskSlots } from '../../plan'
 import { clock, extractItem, parseCompoundPlan, type PlanningIntent } from './compoundPlan'
 
-import { minutesOfDay } from '../../../date'
+import { isDateString, minutesOfDay } from '../../../date'
 import { clockLabel } from './scheduleDay'
 
 type Snapshot = Record<string,{title:string; slots:string; status:string; hours:number}>
@@ -85,26 +85,43 @@ export function selectPlanningMatches(session:PlanningSession,plan:PlanningInten
 }
 
 export function revisePlanning(session:PlanningSession,input:string,projects:Project[],today?:string,assessment?:ReturnType<typeof assessPlanning>):PlanningSession|undefined {
-  const text=input.trim().replace(/[。！!]+$/,'')
   const prior=session.plan
+  const awaitingDate=prior.conversational&&!prior.scope.date&&prior.missing.includes('请指定日期')
+  const answer=input.trim().replace(/[。！!]+$/,'')
+  const text=awaitingDate&&/^(上午|下午|晚上|全天)$/.test(answer)?'今天'+answer:answer
   const items=prior.items.slice()
-  const plan={...prior,items}
+  const plan:PlanningIntent={...prior,items,replaceSlots:undefined}
   const refresh=/^(?:(?:我)?刚刚?.*(?:拿出去|移出|移除|去掉|删掉|改了|调整了).*|(?:请|帮我)?(?:重新看一下|刷新数据|重新读取|按之前的重新算|重新计算|重新规划|重新生成|重新检查排程))$/.test(text)
   const inherit=text.match(/^(?:重新安排(?:今晚|明晚|今天|明天)?[，,])?((?:其他|其余|没给|没有给).*(?:时长|估时|时间).*)$/)
   const periodOnly=prior.scope.date&&/^(上午|下午|晚上|全天)$/.test(text)
     ?parseCompoundPlan('重新安排'+prior.scope.date+text,prior.scope.date):undefined
-  const scopeOnly=periodOnly??(today && /^(?:改到|改为)?(?:今天|明天|后天|今晚|明晚)(?:上午|下午|晚上|全天)?$/.test(text)
+  const dateReply=awaitingDate&&today?(text==='今天自动安排'?today:isDateString(text)?text:undefined):undefined
+  const scopeOnly=dateReply?{scope:{date:dateReply,period:'day' as const}}:periodOnly??(today && /^(?:改到|改为)?(?:今天|明天|后天|今晚|明晚)(?:上午|下午|晚上|全天)?$/.test(text)
     ?parseCompoundPlan('重新安排'+text.replace(/^改[到为]/,''),today):undefined)
   const inspect=text.match(/^(?:重新检查|检查|查看|看看)(今天|明天|后天|今晚|明晚)(?:的)?(?:原排程|排程|空档|可用时间)$/)
   const sameScope=inspect&&today?parseCompoundPlan('重新安排'+inspect[1],today)?.scope:undefined
   const inspecting=!!sameScope && sameScope.date===prior.scope.date && (!sameScope.period || sameScope.period===prior.scope.period)
-  if(!refresh && !inspecting && !inherit && !scopeOnly && /重新安排|重排|今天|明天|后天|今晚|明晚|查询|看看|记录工时|计时/.test(text)) return
+  if(!assessment?.slotOptions.some(o=>o.label===text)&&!refresh && !inspecting && !inherit && !scopeOnly && /重新安排|重排|今天|明天|后天|今晚|明晚|查询|看看|记录工时|计时/.test(text)) return
   const current=snapshot(projects,prior)
   const changes=differences(session.snapshot,current)
   const ask=(clarification:string)=>({...session,clarification})
+  if(assessment?.slotOptions.length){
+    const options=assessment.slotOptions
+    const candidates=options.filter(o=>o.label===text||
+      (o.label==='保留并增加'&&/^(增加|新增|追加|再加一段)$/.test(text))||
+      (o.label.startsWith('修改 ')&&/^(修改|修改原安排|修改原排程)$/.test(text))||
+      (o.label.startsWith('覆盖 ')&&text==='覆盖')||
+      (/^\d{2}:\d{2}$/.test(text)&&o.label.includes(' '+text+'–')))
+    if(candidates.length>1) return ask('请指定要修改的具体时段。')
+    if(candidates.length===1){
+      if(changes.length) return ask('日程已变化，请先刷新数据后重新选择。')
+      return {...session,plan:candidates[0].plan,revision:session.revision+1,clarification:undefined,
+        history:[...session.history,text].slice(-30)}
+    }
+  }
   if(prior.operation==='move'&&assessment&&!assessment.preview.ok&&'moveOptions' in assessment.preview){
     const choices=assessment.preview.moveOptions
-    const choice=choices.find(b=>text===b.start.slice(11,16)||text===b.start.slice(11,16)+'–'+b.end.slice(11,16))
+    const choice=choices?.find(b=>text===b.start.slice(11,16)||text===b.start.slice(11,16)+'–'+b.end.slice(11,16))
     if(choice){
       if(changes.length) return ask('原排程已变化，请刷新数据后再选择。')
       return {...session,plan:{...plan,moveFrom:choice.start},revision:session.revision+1,clarification:undefined,
@@ -152,7 +169,7 @@ export function revisePlanning(session:PlanningSession,input:string,projects:Pro
   const duration=text.match(/^(?:把)?([^，,]*?)(?:时长|时间)?(?:要给|给|改成|改为|调为|留出|需要|用|要|为)?\s*((?:半个?小时|[零一二两三四五六七八九十\d.]+(?:个?半?小时半?|分钟|min))+)(?:[，,](?:其他|其余).*)?$/i)
   const feedback=assessment&&feedbackPlan(plan,text,assessment)
   let focus=session.focus
-  const move=text.match(/^(?:把)?(.*?)(?:放到|改到|移到|挪到|调到)((?:下午|上午|晚上)?(?:\d{1,2}[:：]\d{2}|[一二三四五六七八九十\d]+点半?))(?:开始)?$/)
+  const move=text.match(/^(?:把)?(.*?)(?:放到|改到|移到|挪到|调到)((?:下午|上午|晚上)?(?:\d{1,2}[:：]\d{2}|[一二两三四五六七八九十\d]+点半?))(?:开始)?$/)
   const rest=prior.anchor&&text.match(/^(?:把)?休息(?:时间)?(?:改为|改成|调为|留)?(.+?)吧?$/)
   const work=text.match(/^(.+?)[，,]?(?:要)?工作(.+?)吧?$/)
   const target=(name:string)=>{

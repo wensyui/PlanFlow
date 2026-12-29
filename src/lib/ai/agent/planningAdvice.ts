@@ -3,8 +3,8 @@ import { dateFromDayNumber,dateToDayNumber } from '../../../date'
 import type { PlanningIntent } from './compoundPlan'
 import { matchPlanningItems } from './planningMatch'
 import type { PlanningPreferences } from './preferences'
-import { simulateRelease } from './releaseSimulation'
-import { scheduleDay } from './scheduleDay'
+import { simulateRelease, slotKey } from './releaseSimulation'
+import { scheduleDay, clockLabel } from './scheduleDay'
 
 type Step='scope'|'match'|'duration'|'adjust'|'ready'|'view'|'empty'
 export interface PlanningAdvice {step:Step;prompt:string;action:string;index?:number}
@@ -13,6 +13,39 @@ export function assessPlanning(plan:PlanningIntent,projects:Project[],prefs:Plan
   const matches=matchPlanningItems(plan,projects)
   const preview=simulateRelease(plan,projects,prefs,now)
   const day=preview.ok?scheduleDay(plan,preview,prefs,now):undefined
+  const slotOptions:{label:string;plan:PlanningIntent}[]=[]
+  if(!preview.ok&&'existing' in preview&&preview.existing){
+    const {key,editable}=preview.existing
+    const choose=(value:string)=>({...plan,existingSlots:{...plan.existingSlots,[key]:value},replaceSlots:undefined})
+    for(const slot of editable) slotOptions.push({label:'修改 '+slot.start.slice(11,16)+'–'+slot.end.slice(11,16),plan:choose(slot.start)})
+    slotOptions.push({label:'保留并增加',plan:choose('append')})
+  }
+  if(plan.conversational&&preview.ok&&day&&!day.complete&&!plan.replaceSlots?.length&&
+    day.issues.some(i=>/指定时间不可用|空档不足|没有足够长/.test(i.reason))){
+    const blocks=preview.replaceable.filter(b=>b.start<preview.window.end&&b.end>preview.window.start)
+      .sort((a,b)=>a.start.localeCompare(b.start))
+    // Skip the search if even freeing every movable slot would not suffice.
+    const fits=(replaceSlots:string[])=>{
+      const next={...plan,replaceSlots}
+      const trial=simulateRelease(next,projects,prefs,now)
+      if(!trial.ok) return
+      const result=scheduleDay(next,trial,prefs,now)
+      if(result.complete) return result.rows
+    }
+    if(blocks.length&&fits(blocks.map(slotKey))){
+      const date=preview.range.start.slice(0,11)
+      for(let size=1;size<=blocks.length&&!slotOptions.length;size++){
+        for(let i=0;i+size<=blocks.length;i++){
+          const group=blocks.slice(i,i+size)
+          const replaceSlots=group.map(slotKey)
+          const rows=fits(replaceSlots)
+          if(!rows||!group.every(b=>rows.some(r=>!r.meal&&date+clockLabel(r.start)<b.end&&date+clockLabel(r.end)>b.start))) continue
+          const label=group.map(b=>b.start.slice(11,16)+'–'+b.end.slice(11,16)+' '+b.title).join('、')
+          slotOptions.push({label:'覆盖 '+label,plan:{...plan,replaceSlots}})
+        }
+      }
+    }
+  }
   function advise():PlanningAdvice {
     if(plan.missing.length) return {step:'scope',prompt:plan.missing[0],action:'补充条件'}
     const index=matches.findIndex((m,i)=>m.reason||(plan.conversational&&m.kind==='temporary'&&!plan.items[i].preferTemporary))
@@ -30,6 +63,7 @@ export function assessPlanning(plan:PlanningIntent,projects:Project[],prefs:Plan
     }
     if(!day.complete){
       const issue=day.issues[0]
+      if(slotOptions.length) return {step:'adjust',prompt:issue.reason+'。要覆盖哪个时段？也可以直接输入新时间。',action:'调整方案'}
       return {step:'adjust',prompt:day.shortfall?'还缺 '+day.shortfall+' 分钟，请调整时长或暂缓部分事项。':
         '「'+issue.title+'」'+issue.reason,action:'调整方案'}
     }
@@ -39,7 +73,8 @@ export function assessPlanning(plan:PlanningIntent,projects:Project[],prefs:Plan
     if(plan.simulate) return {step:'view',prompt:'仅模拟，不会修改日程。',action:'查看模拟结果'}
     return {step:'ready',prompt:'时间表已生成，请核对原排程和新安排。',action:'核对全部变更'}
   }
-  return {matches,preview,day,advice:advise()}
+  const advice=advise()
+  return {matches,preview,day,advice,slotOptions:advice.step==='adjust'?slotOptions:[]}
 }
 
 // Scope comes from the user's question, never the assistant's answer.

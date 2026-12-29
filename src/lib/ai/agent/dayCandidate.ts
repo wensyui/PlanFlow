@@ -8,7 +8,7 @@ import { taskSlots, uid } from '../../plan'
 import { buildSchedulePlan, type ScheduleBlockInput } from '../../schedulePlan'
 import type { PlanningIntent } from './compoundPlan'
 import type { PlanningPreferences } from './preferences'
-import { simulateRelease } from './releaseSimulation'
+import { simulateRelease, slotKey } from './releaseSimulation'
 import { scheduleDay, clockLabel, itemKey } from './scheduleDay'
 
 type Change={title:string; start:string; end:string; kind:'新增临时任务'|'新增关联打卡任务'|'已有任务'|'复用固定休息';key:string}
@@ -79,6 +79,12 @@ function build(plan:PlanningIntent,projects:Project[],prefs:PlanningPreferences|
     changes.push({key,start,end,title,kind:checkinId?'新增关联打卡任务':'新增临时任务'})
   }
   const {released,kept}=simulation
+  for(const slot of released){
+    if(plan.replaceSlots?.includes(slotKey(slot))&&!blocks.some(b=>b.start<slot.end&&slot.start<b.end))
+      return fail('新安排已不占用所选时段，请重新核对覆盖范围。')
+    if(plan.mode==='append'&&!plan.replaceSlots?.includes(slotKey(slot))&&!assigned.has(slot.ref.taskId))
+      return fail('原任务没有新的安排，请重新核对。')
+  }
   if(!blocks.length && !released.length) return fail('没有需要写入的变更')
   if(!blocks.length && plan.removeFromSchedule.length===0) return fail('没有新排程，请明确指定要移出的任务')
   if(blocks.length){

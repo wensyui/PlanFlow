@@ -567,6 +567,7 @@ export function AiAssistantPage({
   const dataChanges=useMemo(()=>planning?planningChanges(planning,projects):[],[planning,projects])
   const assessment=useMemo(()=>planning&&mode==='auto'?assessPlanning(planning.plan,projects,preferences,planningClock):undefined,
     [planning,projects,preferences,planningClock,mode])
+  const needsDate=planning?.plan.conversational&&!planning.plan.scope.date&&assessment?.advice.step==='scope'
   const pendingMatch=assessment?.advice.step==='match'&&assessment.advice.index!==undefined
     ?assessment.matches[assessment.advice.index]:undefined
   function savePlanning(value?:PlanningSession){
@@ -1731,7 +1732,7 @@ export function AiAssistantPage({
       send={()=>{setCompound(undefined);void sendQuestion(compound.source,undefined,undefined,undefined,true)}} close={()=>setCompound(undefined)} edit={()=>{setInput(compound.source);setCompound(undefined)}}/>}
       {!compound && planning && assessment && !flow.reader && !draft && !nextStep && <div className="planning-session schedule-card">
         {planning.plan.conversational&&<div className="draft-summary" aria-live="polite">
-          <div><b>{planning.plan.operation?({move:'移动排程',overwrite:'覆盖时段',replan:'重新排程',supplement:'补充安排'})[planning.plan.operation]:'待确认'} · {planning.plan.scope.date}</b>{planning.plan.anchor?<span>{planning.plan.anchor.title} {planning.plan.anchor.end.slice(11,16)} 结束 · 休息 {planning.plan.anchor.rest} 分钟</span>:<span>{planning.plan.scope.start??({morning:'上午',afternoon:'下午',evening:'晚上',day:'全天'}[planning.plan.scope.period??'day'])} · {planning.plan.items.length} 项</span>}</div>
+          {needsDate?planning.plan.items.map((item,i)=><div key={i}><b>{i+1}. {item.title}</b><span>{item.minutes?item.minutes+' 分钟':'时长待确认'}</span></div>):<div><b>{planning.plan.operation?({move:'移动排程',overwrite:'覆盖时段',replan:'重新排程',supplement:'补充安排'})[planning.plan.operation]:'待确认'} · {planning.plan.scope.date}</b>{planning.plan.anchor?<span>{planning.plan.anchor.title} {planning.plan.anchor.end.slice(11,16)} 结束 · 休息 {planning.plan.anchor.rest} 分钟</span>:<span>{planning.plan.scope.start??({morning:'上午',afternoon:'下午',evening:'晚上',day:'全天'}[planning.plan.scope.period??'day'])} · {planning.plan.items.length} 项</span>}</div>}
           {!dataChanges.length&&assessment.preview.ok&&assessment.preview.released.length>0&&<div><b>{planning.plan.operation==='move'?'原时段':'将释放的时段'}</b><span>{assessment.preview.released.map(b=>b.title+' '+b.start.slice(11,16)+'–'+b.end.slice(11,16)).join('、')}</span></div>}
           {!dataChanges.length&&!pendingMatch&&assessment.day?.rows.map((row,i)=>{
             const selected=assessment.matches.find(m=>m.selected&&JSON.stringify(m.selected.ref)===JSON.stringify(row.item.ref))?.selected
@@ -1739,9 +1740,15 @@ export function AiAssistantPage({
               <span>{clockLabel(row.start)}–{clockLabel(row.end)} · {row.end-row.start} 分钟</span></div>
           })}
         </div>}
-        <div className="planning-guidance" role="status">{dataChanges.length?'检测到 '+dataChanges.length+' 项变化，请刷新数据后核对。':planning.clarification??assessment.advice.prompt}</div>
+        <div className="planning-guidance" role="status">{dataChanges.length?'检测到 '+dataChanges.length+' 项变化，请刷新数据后核对。':planning.clarification??(needsDate?'希望安排在哪一天？也可以输入具体日期，例如 '+today:assessment.advice.prompt)}</div>
+        {needsDate&&<div className="agent-choices">
+          {['今天自动安排','今天下午','今晚','明天'].map(label=><button type="button" key={label} onClick={()=>void sendQuestion(label)}>{label}</button>)}
+        </div>}
+        {!dataChanges.length&&assessment.slotOptions.length>0&&<div className="planning-options">
+          {assessment.slotOptions.map(({label},i)=><button type="button" className="secondary-btn small" key={i} disabled={sending||conversationLoading} onClick={()=>void sendQuestion(label)}>{label}</button>)}
+        </div>}
         {!dataChanges.length&&!assessment.preview.ok&&'moveOptions' in assessment.preview&&<div className="planning-options">
-          {assessment.preview.moveOptions.map(b=><button type="button" className="secondary-btn small" key={b.start} onClick={()=>void sendQuestion(b.start.slice(11,16))}>{b.start.slice(11,16)}–{b.end.slice(11,16)}</button>)}
+          {assessment.preview.moveOptions?.map(b=><button type="button" className="secondary-btn small" key={b.start} onClick={()=>void sendQuestion(b.start.slice(11,16))}>{b.start.slice(11,16)}–{b.end.slice(11,16)}</button>)}
         </div>}
         {pendingMatch&&!dataChanges.length&&<div className="planning-options">
           {pendingMatch.choices.map((choice,i)=><button type="button" className="secondary-btn small" disabled={!!choice.blocked||sending||conversationLoading} key={JSON.stringify(choice.ref)} onClick={()=>void sendQuestion('第'+(i+1)+'项')}>{i+1}. {choice.label} · {choice.title}{choice.blocked?' · '+choice.blocked:''}</button>)}
@@ -1749,12 +1756,12 @@ export function AiAssistantPage({
         </div>}
         {assessment.advice.step==='duration'&&!input.trim()&&[15,30,45,60].map(n=><button type="button" className="secondary-btn small" key={n} disabled={sending||conversationLoading} onClick={()=>void sendQuestion(n+'分钟')}>{n} 分钟</button>)}
         {assessment.advice.step==='adjust'&&assessment.day?.shortfall&&assessment.day.choices.length===1&&!input.trim()?<button type="button" className="secondary-btn small" onClick={()=>void sendQuestion('复用固定休息')}>{assessment.day.choices[0].label}</button>:null}
-        <button type="button" className="text-btn" disabled={sending||conversationLoading} onClick={()=>openPlanning(planning.plan)}>继续规划 · {planning.plan.scope.date}</button>
-        {!dataChanges.length&&!pendingMatch&&<button type="button" className="secondary-btn small" disabled={sending||conversationLoading} onClick={()=>openPlanning(planning.plan,assessment.advice.step==='ready')}>{assessment.advice.step==='ready'&&!canSuggest?'查看时间表':planning.plan.conversational&&assessment.advice.step==='ready'?'核对并写入':assessment.advice.action}</button>}
+        {!needsDate&&<><button type="button" className="text-btn" disabled={sending||conversationLoading} onClick={()=>openPlanning(planning.plan)}>继续规划 · {planning.plan.scope.date}</button>
+        {!dataChanges.length&&!pendingMatch&&!assessment.slotOptions.length&&<button type="button" className="secondary-btn small" disabled={sending||conversationLoading} onClick={()=>openPlanning(planning.plan,assessment.advice.step==='ready')}>{assessment.advice.step==='ready'&&!canSuggest?'查看时间表':planning.plan.conversational&&assessment.advice.step==='ready'?'核对并写入':assessment.advice.action}</button>}
         <button type="button" className="text-btn" disabled={sending||conversationLoading} onClick={()=>{
           const next=revisePlanning(planning,'刷新数据',projects,today)
           if(next){savePlanning(next);openPlanning(next.plan)}
-        }}>刷新数据</button>
+        }}>刷新数据</button></>}
         <button type="button" className="text-btn" onClick={()=>savePlanning()}>结束规划</button>
       </div>}
       <div ref={endRef}/>

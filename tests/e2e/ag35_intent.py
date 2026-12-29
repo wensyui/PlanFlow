@@ -1,6 +1,89 @@
 from phase41_schedule_plan import *
 
 
+def undated_request(browser, url, state, width):
+    from datetime import datetime
+    now=datetime.now().replace(hour=10,minute=30,second=0).astimezone()
+    day=now.date().isoformat()
+    app=valid_project("app","App 优化","3.5 测试优化")
+    job=valid_project("job","求职","提交申请")
+    app["stages"][0]["tasks"][0].update(title="3.5 测试优化",estimatedHours=2,actualHours=4.98)
+    job["stages"][0]["tasks"][0].update(title="提交申请",estimatedHours=1,plannedStart=day+"T10:30",plannedEnd=day+"T11:15")
+    busy=valid_project("busy","毕业设计","论文排版")
+    busy["stages"][0]["tasks"][0].update(title="论文排版",plannedStart=day+"T16:00",plannedEnd=day+"T17:30")
+    STATE["data"]["ai-user"]=[app,job,busy]
+    context,page=new_page(browser,[],[])
+    calls=[]
+    context.on("request",lambda r:calls.append(r.url) if r.method=="POST" and "/api/ai/chat" in r.url else None)
+    try:
+        page.clock.set_fixed_time(now)
+        install_ai_routes(context,state)
+        open_assistant(page,url)
+        login(page,USER_EMAIL)
+        page.wait_for_selector("text=服务端已启用",state="attached",timeout=15000)
+        page.set_viewport_size({"width":width,"height":800})
+        page.set_default_timeout(8000)
+        def say(text):
+            page.locator(".ai-assistant-composer textarea").fill(text)
+            page.get_by_role("button",name="发送",exact=True).click()
+        say("我打算做一个半小时的3.5测试优化，然后做一个小时提交申请，你安排下")
+        card=page.locator(".planning-session")
+        card.get_by_text("希望安排在哪一天",exact=False).wait_for()
+        assert all(t in card.inner_text() for t in ["3.5测试优化","90 分钟","提交申请","60 分钟"])
+        assert not card.get_by_text("核对并写入").count()
+        assert card.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        if width<768:
+            say("今天")
+        else:
+            card.get_by_text("今天自动安排",exact=True).click()
+        card.get_by_text("保留并增加",exact=True).wait_for()
+        assert "10:30–11:15" in card.inner_text() and not card.get_by_text("修改 10:30").count()
+        assert not card.get_by_text("核对并写入").count()
+        card.get_by_text("保留并增加",exact=True).click()
+        card.get_by_text("核对并写入").click()
+        confirm=page.locator(".day-confirm")
+        confirm.get_by_text("提交申请",exact=False).first.wait_for()
+        assert not STATE["data"]["ai-user"][0]["stages"][0]["tasks"][0].get("plannedStart")
+        confirm.get_by_role("button",name="确认全部").click()
+        assert wait_cloud(lambda docs:len(docs[1]["stages"][0]["tasks"][0].get("plannedSlots",[]))==2)
+        docs=STATE["data"]["ai-user"]
+        assert len(docs)==3
+        first,second=[p["stages"][0]["tasks"][0] for p in docs[:2]]
+        old,extra=sorted(second["plannedSlots"],key=lambda b:b["start"])
+        assert old=={"start":day+"T10:30","end":day+"T11:15"}
+        minutes=lambda a,b:(datetime.fromisoformat(b)-datetime.fromisoformat(a)).total_seconds()/60
+        assert minutes(first["plannedStart"],first["plannedEnd"])==90
+        assert minutes(extra["start"],extra["end"])==60 and first["plannedEnd"]<=extra["start"]
+        assert not calls,calls
+        say("今天下午四点开始做3.5测试优化一个半小时")
+        modify=card.locator(".planning-options button").filter(has_text="修改 ")
+        modify.wait_for()
+        assert card.get_by_text("保留并增加",exact=True).is_visible()
+        assert not card.get_by_text("核对并写入").count()
+        if width<768:
+            say("修改")
+        else:
+            modify.click()
+        overwrite=card.get_by_text("覆盖 16:00–17:30 论文排版",exact=True)
+        overwrite.wait_for()
+        assert not card.get_by_text("核对并写入").count()
+        overwrite.click()
+        card.get_by_text("核对并写入").click()
+        confirm.get_by_text("论文排版",exact=False).first.wait_for()
+        assert STATE["data"]["ai-user"][2]["stages"][0]["tasks"][0]["plannedStart"]==day+"T16:00"
+        confirm.get_by_role("button",name="确认全部").click()
+        assert wait_cloud(lambda docs: not docs[2]["stages"][0]["tasks"][0].get("plannedStart"))
+        saved=STATE["data"]["ai-user"]
+        changed=saved[0]["stages"][0]["tasks"][0]
+        assert changed["plannedStart"]==day+"T16:00" and changed["plannedEnd"]==day+"T17:30"
+        assert len(changed.get("plannedSlots",[]))<=1
+        assert saved[1]["stages"][0]["tasks"][0]["plannedSlots"]==second["plannedSlots"]
+        assert not calls,calls
+        print("PASS undated request, append, modify and explicit conflict selection",width)
+    finally:
+        context.close()
+
+
 def spoken_schedule(browser, url, state, width):
     from datetime import date, datetime
     today=date.today().isoformat()
@@ -443,6 +526,8 @@ def main():
                 browser = playwright.chromium.launch(headless=True)
             try:
                 for width in [1366,375]:
+                    reset_state()
+                    undated_request(browser,url,state,width)
                     reset_state()
                     spoken_schedule(browser,url,state,width)
                 reset_state()

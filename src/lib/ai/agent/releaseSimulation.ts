@@ -15,6 +15,7 @@ const max=(a:string,b:string)=>a>b?a:b
 const min=(a:string,b:string)=>a<b?a:b
 const overlaps=(a:Window,b:Window)=>a.start<b.end && b.start<a.end
 const identity=(ref:TaskRef)=>JSON.stringify([ref.projectId,ref.stageId,ref.taskId])
+export const slotKey=(b:Pick<Block,'ref'|'start'|'end'>)=>JSON.stringify([identity(b.ref),b.start,b.end])
 const lengthOf=(slot:Window)=>minutesOfDay(slot.end)-minutesOfDay(slot.start)
 
 function availability(window:Window,busy:Window[]){
@@ -117,21 +118,54 @@ export function simulateRelease(plan:PlanningIntent,projects:Project[],prefs?:Pl
   const preserveOthers=plan.constraints.some(c=>/^(其他|其余)(安排|任务|排程)?(不变|保持不变|不动|照旧)/.test(c.trim()))
   const released:Block[]=[],kept:Block[]=[]
   const requeueIds=new Set<string>()
+  const replaceable:Block[]=[]
+  const overrides=new Set(plan.replaceSlots)
+  const sameDay={start:stamp('00:00'),end:stamp('24:00')}
+  const askExisting=plan.conversational&&plan.mode==='append'&&!/再加|新增|补充|追加|再安排/.test(plan.source)
+  const pending:{key:string;title:string;slots:Window[];editable:Window[]}[]=[]
   const simulated=projects.map(p=>!active.has(p)?p:{...p,stages:p.stages.map(s=>({...s,tasks:s.tasks.map(t=>{
     const slots=taskSlots(t)
     if(!slots.length) return t
     const ref:TaskRef={kind:'task',projectId:p.id,stageId:s.id,taskId:t.id}
     const id=identity(ref)
+    const protect=(slot:Window,bounds:Window)=>
+      slot.start<bounds.start||slot.end>bounds.end?'跨越范围边界':
+      slot.end<=now?'已过去':slot.start<=now?'时间块进行中':
+      t.status==='done'?'已完成':t.timeLocked?'时间已锁定':
+      t.id===meta.activeTimer?.taskId||t.id===meta.activePomodoro?.taskId?'计时或专注中':
+      preserve.has(id)||preserveOthers&&!requested.has(id)&&!remove.has(id)?'指定保留':''
+    let modify:string|undefined
+    if(askExisting&&requested.has(id)){
+      const existing=slots.filter(slot=>overlaps(slot,sameDay))
+      if(existing.length){
+        const key=JSON.stringify([id,date,existing.map(b=>[b.start,b.end])])
+        const editable=existing.filter(slot=>!protect(slot,sameDay))
+        const choice=plan.existingSlots?.[key]
+        if(choice!=='append'){
+          if(choice&&editable.some(slot=>slot.start===choice)) modify=choice
+          else pending.push({key,title:t.title,slots:existing,editable})
+        }
+      }
+    }
     const remaining=slots.filter(slot=>{
+      if(modify&&slot.start===modify){
+        released.push({...slot,ref,title:t.title,reason:'修改原安排'})
+        requeueIds.add(id)
+        return false
+      }
       if(!overlaps(slot,range)) return true
-      const reason=plan.mode==='append'?'增量保留':
-        slot.start<range.start||slot.end>range.end?'跨越范围边界':
-        slot.end<=now?'已过去':slot.start<=now?'时间块进行中':
-        t.status==='done'?'已完成':t.timeLocked?'时间已锁定':
-        t.id===meta.activeTimer?.taskId||t.id===meta.activePomodoro?.taskId?'计时或专注中':
-        preserve.has(id)||preserveOthers&&!requested.has(id)&&!remove.has(id)?'指定保留':
+      const protectedBy=protect(slot,range)
+      if(!protectedBy&&!requested.has(id)&&(plan.mode==='append'||plan.operation==='move')){
+        const block={...slot,ref,title:t.title,reason:'覆盖原安排'}
+        replaceable.push(block)
+        if(overrides.delete(slotKey(block))){
+          released.push(block)
+          return false
+        }
+      }
+      const reason=protectedBy||(plan.mode==='append'?'增量保留':
         plan.operation==='move'&&plan.moveFrom&&slot.start!==plan.moveFrom?'未选中的原时段':
-        plan.mode==='adjust'&&!requested.has(id)&&!remove.has(id)?'未指定调整':''
+        plan.mode==='adjust'&&!requested.has(id)&&!remove.has(id)?'未指定调整':'')
       if(reason){
         kept.push({...slot,ref,title:t.title,reason})
         return true
@@ -143,9 +177,17 @@ export function simulateRelease(plan:PlanningIntent,projects:Project[],prefs?:Pl
     })
     return remaining.length===slots.length?t:withTaskSlots(t,remaining)
   })}))})
+  if(pending.length){
+    const existing=pending[0]
+    const times=existing.slots.map(b=>b.start.slice(11,16)+'–'+b.end.slice(11,16)).join('、')
+    return {ok:false as const,existing,error:'「'+existing.title+'」当天已有 '+times+'。'+
+      (existing.editable.length?'修改原安排，还是保留并增加一段？':'原时段受保护，是否保留并增加一段？')}
+  }
+  if(overrides.size) return stop('要覆盖的安排已变化，请重新核对。')
   if(plan.operation==='move'){
-    if(released.length>1) return {ok:false as const,error:'当天有多个时间块，要移动哪一段？',moveOptions:released}
-    if(!released.length) return stop('当天没有可移动的时间块，请核对原安排。')
+    const moving=released.filter(b=>requested.has(identity(b.ref)))
+    if(moving.length>1) return {ok:false as const,error:'当天有多个时间块，要移动哪一段？',moveOptions:moving}
+    if(!moving.length) return stop('当天没有可移动的时间块，请核对原安排。')
     if(plan.items.length!==1||!plan.scope.start) return stop('请一次移动一个任务，并指定开始时间。')
   }
   if(plan.operation==='overwrite'&&kept.length) return stop('覆盖范围内有受保护或跨边界的安排「'+kept[0].title+'」，请调整时间范围。')
@@ -175,11 +217,11 @@ export function simulateRelease(plan:PlanningIntent,projects:Project[],prefs?:Pl
     }
     const match=matches[i]
     let minutes=match.minutes
-    if(ref?.kind==='task' && (match.source==='原排程'||plan.operation==='move'&&item.minutes===null) && requeueIds.has(identity(ref))){
+    if(ref?.kind==='task' && (match.source==='原排程'||(plan.operation==='move'||askExisting)&&item.minutes===null) && requeueIds.has(identity(ref))){
       // Exclude protected slots of the same task from the fallback duration.
       minutes=released.filter(b=>identity(b.ref)===identity(ref)).reduce((sum,b)=>sum+lengthOf(b),0)
     }
     queue.push({...item,ref:ref??item.ref,minutes})
   }
-  return {ok:true as const,range,window,projects:simulated,released,kept,breaks,before,after,queue}
+  return {ok:true as const,range,window,projects:simulated,released,kept,breaks,before,after,queue,replaceable}
 }

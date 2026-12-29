@@ -3,6 +3,8 @@ import { minutesOfDay, dateFromDayNumber, dateToDayNumber, isDateString } from '
 export interface PlanningIntent {
   conversational?:boolean
   moveFrom?:string
+  existingSlots?:Record<string,string>
+  replaceSlots?:string[]
   operation?:'move'|'overwrite'|'replan'|'supplement'
   source: string
   mode: 'append' | 'adjust' | 'replace'
@@ -42,7 +44,7 @@ export function extractItem(part: string) {
 const replace = /重排|重新(?:来|排|安排|规划|制定)|全部重来|原计划不要|改一下.*计划/
 const adjust = /(?:改|调|挪|移|换|推迟|提前)(?:到|至|为)|去掉|移除|取消.+排程/
 const add = /新增|(?:再|补|增|添)加|加一个|加一项|加上|插入|补充/
-const time = /(?:今晚|明晚|今早|明早|早上|上午|下午|晚上|晚)?(?:\d{1,2}[:：]\d{2}|[一二三四五六七八九十\d]{1,3}点半?)/g
+const time = /(?:今晚|明晚|今早|明早|早上|上午|下午|晚上|晚)?(?:\d{1,2}[:：]\d{2}|[一二两三四五六七八九十\d]{1,3}点半?)/g
 export function clock(raw:string) {
   const [h,m] = raw.replace(/今晚|明晚|今早|明早|早上|上午|下午|晚上|晚/,'').split(/[:：点]/)
   let hour = minutesOf(h+'分钟')
@@ -61,11 +63,21 @@ function check(plan:PlanningIntent) {
   return plan
 }
 
-// Restrict implicit writes to a dated time window and a stated activity.
+// Explicit requests may omit the day. Keep them as drafts until the user supplies it.
+const requestEnd=/(?:[，,。；;]\s*)?(?:请你|请|你)?(?:帮我|给我)?(?:安排|排程)(?:一下|下|吧)?$/
+const requestStart=/^(?:请你|请|你)?(?:帮我|给我)?(?:安排|排程)(?:一下|下(?!周|午|月))?/
+const sequence=/(?:[，,]\s*)?(?:然后|接着|再做|再进行)/
+function spokenItem(raw:string){
+  const value=raw.trim().replace(/^(?:先|再)?(?:做一下|进行|做|完成|安排)/,'').trim()
+  const item=extractItem(value)
+  if(item.minutes&&item.title.startsWith('的')&&!value.startsWith('的')) item.title=item.title.replace(/^的\s*/,'')
+  return item
+}
+
 export function conversationalPlan(source:string,today:string):PlanningIntent|undefined {
   const text=source.trim().replace(/[。！!]+$/,'').replace(/^(?:嗯[，,。]?\s*)?我(?:想要?|准备|打算|计划)(?=(?:今天|明天)?(?:上午|下午|晚上)|今晚|明晚)/,'')
   if(!/[?？吗]|如果|假如|是否|能否|不要|取消|查询|建议|模拟|试排|看看|分析|不想|不改|不动/.test(text)){
-    const move=text.match(/^(?:请)?(?:帮我)?(今天|明天)?把(.+?)(?:挪到|移到|移动到|改到|调到)(今天|明天)?(上午|下午|晚上|今晚|明晚)([\d一二三四五六七八九十]+(?:点半?|[:：]\d\d))(?:开始)?$/)
+    const move=text.match(/^(?:请)?(?:帮我)?(今天|明天)?把(.+?)(?:挪到|移到|移动到|改到|调到)(今天|明天)?(上午|下午|晚上|今晚|明晚)([\d一二两三四五六七八九十]+(?:点半?|[:：]\d\d))(?:开始)?$/)
     if(move){
       const [,before,title,after,period,hour]=move
       if((before&&after&&before!==after)||((before||after)==='今天'&&period==='明晚')||((before||after)==='明天'&&period==='今晚')||/日期|截止|优先级|状态|提醒|它|这个任务/.test(title)) return
@@ -84,13 +96,23 @@ export function conversationalPlan(source:string,today:string):PlanningIntent|un
   if(/[?？吗]|能否|是否|如果|假如|建议|查询|看看|分析|总结|不要|不想|取消|已完成|做了|提醒|打卡|重排|重新|截止|有哪些|多少|能不能|可不可以|想知道|想了解|查看|列出|有没有|需要做什么|能做什么|为什么|帮我看看/.test(text)) return
   if(/(?:再加|新增|补充)(?:一个|一项)?任务$/.test(text)) return
   if(/模拟|试排|不改|不动|不覆盖|不替换/.test(text)) return
+  const requested=requestEnd.test(text)||requestStart.test(text)
+  if(requested&&/别安排|不安排|无需安排|不用安排|不必安排|不需要安排|不排程|下周|下个月|下月|每周|每天/.test(text)) return
+  const statement=requested?text.replace(requestEnd,'').replace(requestStart,'').replace(/^(?:我)?(?:打算|想要?|准备|计划)/,'').trim():text
   const overwritePrefix=/^(?:请)?(?:帮我)?覆盖/.test(text)
-  const parts=text.replace(/^(?:请)?(?:帮我)?覆盖/,'').match(/^(今天上午|今天下午|今天晚上|明天上午|明天下午|明天晚上|今晚|明晚|今早|明早|下午|上午|晚上)(?:我)?(想要?|要|准备|打算|计划|安排|做一下|做|进行|完成|再加|补充|新增)?(.+)$/)
-  if(!parts) return
+  const parts=statement.replace(/^(?:请)?(?:帮我)?覆盖/,'').match(/^(今天上午|今天下午|今天晚上|明天上午|明天下午|明天晚上|今晚|明晚|今早|明早|下午|上午|晚上)(?:我)?(想要?|要|准备|打算|计划|安排|做一下|做|进行|完成|再加|补充|新增)?(.+)$/)
+  if(!parts){
+    if(!requested||statement.match(time)||/今天|明天|后天|昨天|今晚|明晚|早上|上午|下午|晚上|中午|周[一二三四五六日天末]|[上下本这每]周|明早|今早|\d+[月日号]|\d{4}-\d\d-\d\d/.test(statement)) return
+    if(/安排|计划|排程|休息|改到|移到|覆盖|保留|去掉|不排|别排|无需|不用|怎么|什么/.test(statement)) return
+    const items=statement.split(sequence).map(spokenItem)
+    if(!items.some(i=>i.minutes)||items.some(i=>!i.title||/[，,、；;]/.test(i.title))) return
+    return {source,conversational:true,operation:'supplement',mode:'append',scope:{},items,ordered:true,
+      taskSource:'specified',simulate:false,preserve:[],constraints:[],removeFromSchedule:[],missing:['请指定日期']}
+  }
   const [,period,verb,body]=parts
-  const range=body.match(/^(?:从)?([\d一二三四五六七八九十]+(?:点半?|[:：]\d\d))(?:到|至|[-–])([\d一二三四五六七八九十]+(?:点半?|[:：]\d\d))(.+)$/)
-  const timed=!range&&body.match(/^(?:从)?([\d一二三四五六七八九十]+(?:点半?|[:：]\d\d))\s*(?:开始|安排|做|进行)\s*(.+)$/)
-  if(!verb&&!range&&!timed) return
+  const range=body.match(/^(?:从)?([\d一二两三四五六七八九十]+(?:点半?|[:：]\d\d))(?:到|至|[-–])([\d一二两三四五六七八九十]+(?:点半?|[:：]\d\d))(.+)$/)
+  const timed=!range&&body.match(/^(?:从)?([\d一二两三四五六七八九十]+(?:点半?|[:：]\d\d))\s*(?:开始|安排|做|进行)\s*(.+)$/)
+  if(!verb&&!range&&!timed&&!requested) return
   const day=dateToDayNumber(today)
   if(day===null) return
   const date=dateFromDayNumber(day+(period.startsWith('明')?1:0))
@@ -100,8 +122,7 @@ export function conversationalPlan(source:string,today:string):PlanningIntent|un
   if(overwrite&&!range) return
   const activity=overwrite?range![3].replace(/^(?:的安排|的计划|的日程)?[，,]?(?:改成|改为|换成|替换为|覆盖为|只做|安排|做)?/,''):range?range[3]:timed?timed[2]:body
   if(activity.match(time)||/安排|排程|计划|日程|空闲|时间表|保留|移除|去掉|任务列表|怎么样|什么/.test(activity)) return
-  const items:PlanningIntent['items']=activity.split(/(?:[，,]\s*)?(?:然后|接着|再做|再进行)/).map(value=>
-    extractItem(value.trim().replace(/^(?:先|再)?(?:做一下|进行|做|完成|安排)/,'').trim()))
+  const items:PlanningIntent['items']=activity.split(sequence).map(spokenItem)
   if(items.some(i=>!i.title||/[，,、；;]/.test(i.title)||/^(?:一个|一项)?任务$/.test(i.title))) return
   if(range){
     const prefix=part==='morning'?'上午':'下午'
@@ -155,7 +176,7 @@ export function parseCompoundPlan(source:string,today:string):PlanningIntent|und
     scope.start=clock(times[0])
     if(times[1]) scope.end=clock(/晚|下午/.test(times[0]) && !/上午|早|下午|晚/.test(times[1]) ? '晚'+times[1] : times[1])
     if(!scope.start || times.length>2 || times.length===2&&!scope.end) missing.push('请核对时间范围')
-    if(times.some(t=>/^[一二三四五六七八九十]+点/.test(t))&&!scope.period) missing.push('请明确上午或下午')
+    if(times.some(t=>/^[一二两三四五六七八九十]+点/.test(t))&&!scope.period) missing.push('请明确上午或下午')
   }
   const items:PlanningIntent['items']=[]
   const constraints:string[]=[],preserve:string[]=[],removeFromSchedule:string[]=[]
