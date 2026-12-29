@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, RefreshCw, Wifi } from 'lucide-react'
 
 const errors:Record<string,string> = {
+  challenge:'V2free 要求浏览器验证', redirect:'V2free 登录跳转异常', markup:'未识别到 V2free 登录表单',
   login:'V2free 登录失败，已暂停刷新', form:'无法读取登录页', submit:'登录接口响应异常',
   session:'登录会话未生效', user:'无法读取用户中心', balance:'未识别到完整的流量余额',
   traffic:'连接 V2free 失败', busy:'正在查询流量…'
@@ -49,8 +50,9 @@ export function TrafficCard({token}:{token:()=>Promise<string|null>}) {
           if(body?.error==='busy' && attempt<5){
             retry=window.setTimeout(()=>void load(false,attempt+1),3000)
           }
+          const status=body?.upstreamStatus ? '（HTTP '+body.upstreamStatus+'）' : ''
           const hint=body?.retryAfter>Date.now() ? '，可在 '+new Date(body.retryAfter).toLocaleTimeString()+' 重试' : ''
-          setError(body?.error==='busy' && attempt>=5 ? '查询超时，请重新刷新' : (errors[body?.error] || '查询失败')+hint)
+          setError(body?.error==='busy' && attempt>=5 ? '查询超时，请重新刷新' : (errors[body?.error] || '查询失败')+status+hint)
           return
         }
         if(body?.updated && body.main && body.pack){

@@ -8,6 +8,13 @@ let owner = ''
 let blocked = false
 let retryAfter = 0
 let failure = 'traffic'
+let upstreamStatus: number | undefined
+class PageError extends Error {
+  constructor(reason:string, readonly status:number) { super(reason) }
+}
+function loginForm(html:string) {
+  return /<input\b[^>]*\s(?:id|name)\s*=\s*(?:"passwd"|'passwd'|passwd(?=[\s/>]))/i.test(html)
+}
 let cached: ReturnType<typeof readTraffic> | undefined
 let busy = false
 const origin = 'https://cdn.maxo.top'
@@ -33,11 +40,11 @@ export function readTraffic(html: string) {
 }
 
 
-async function visit(path: string, body?: URLSearchParams) {
+async function visit(path: string, body?: URLSearchParams, hops=0): Promise<string> {
   const cookie = Array.from(cookies, ([k,v]) => k + '=' + v).join('; ')
   const response = await fetch(origin + path, {
     method: body ? 'POST' : 'GET', body, redirect: 'manual',
-    headers: { cookie, 'Cache-Control': 'no-store', ...(body ? {'X-Requested-With':'XMLHttpRequest', Origin:origin, Referer:origin+'/auth/login'} : {}) },
+    headers: { ...(cookie ? {cookie} : {}), Accept:body?'application/json':'text/html,application/xhtml+xml', 'Cache-Control': 'no-store', ...(body ? {'X-Requested-With':'XMLHttpRequest', Origin:origin, Referer:origin+'/auth/login'} : {}) },
     signal: AbortSignal.timeout(10000)
   })
   const headers = response.headers as Headers & { getAll(name:string): string[] }
@@ -46,19 +53,27 @@ async function visit(path: string, body?: URLSearchParams) {
     const i = pair.indexOf('=')
     if (i > 0) cookies.set(pair.slice(0,i), pair.slice(i+1))
   }
-  if (path === '/user' && response.status === 302 && new URL(response.headers.get('location') || '/', origin).pathname === '/auth/login') return ''
-  if (!response.ok) throw Error(path === '/user' ? 'user' : body ? 'submit' : 'form')
+  const stage = path === '/user' ? 'user' : body ? 'submit' : 'form'
+  if (response.headers.get('cf-mitigated') === 'challenge') throw new PageError('challenge',response.status)
+  if (!body && [301,302,303,307,308].includes(response.status)) {
+    const target = new URL(response.headers.get('location') || '/', origin+path)
+    if (target.origin !== origin || !/^\/auth\/login\/?$/.test(target.pathname) || hops>=2)
+      throw new PageError('redirect',response.status)
+    if (path === '/user') return ''
+    return visit(target.pathname+target.search,undefined,hops+1)
+  }
+  if (!response.ok) throw new PageError(stage,response.status)
   return response.text()
 }
 
 async function query(email:string, passwd:string) {
   if (cookies.size) {
     const html = await visit('/user')
-    if (html && !html.includes('id="passwd"')) return readTraffic(html)
+    if (html && !loginForm(html)) return readTraffic(html)
   }
   cookies.clear()
   const form = await visit('/auth/login')
-  if (!form.includes('id="passwd"')) throw Error('form')
+  if (!loginForm(form)) throw new PageError('markup',200)
   const result = JSON.parse(await visit('/auth/login',new URLSearchParams({email,passwd,code:'',agree:'',remember_me:''})))
   if (String(result.ret) !== '1' || !cookies.size) {
     cookies.clear()
@@ -66,7 +81,7 @@ async function query(email:string, passwd:string) {
     throw Error()
   }
   const page = await visit('/user')
-  if (!page || page.includes('id="passwd"')) {
+  if (!page || loginForm(page)) {
     cookies.clear()
     throw Error('session')
   }
@@ -85,7 +100,7 @@ export async function onRequestPost({request,env}:{request:Request;env:Config}) 
   owner = id
   const manual = request.headers.get('X-Refresh') === '1'
   if (blocked && !manual) return reply({error:'login'},502)
-  if (Date.now()<retryAfter) return reply({error:failure,retryAfter},502)
+  if (Date.now()<retryAfter) return reply({error:failure,retryAfter,upstreamStatus},502)
   if (cached && Date.now()-cached.updated < (manual ? 60000 : 1800000)) return reply(cached)
   if (busy) return reply({error:'busy'},409)
   busy = true
@@ -95,9 +110,10 @@ export async function onRequestPost({request,env}:{request:Request;env:Config}) 
     return reply(cached)
   } catch (e) {
     const reason = e instanceof Error ? e.message : ''
-    failure = blocked ? 'login' : e instanceof SyntaxError ? 'submit' :
+    upstreamStatus = e instanceof PageError ? e.status : undefined
+    failure = e instanceof PageError ? e.message : blocked ? 'login' : e instanceof SyntaxError ? 'submit' :
       ['form','submit','session','user','balance'].includes(reason) ? reason : 'traffic'
     retryAfter = Date.now()+60000
-    return reply({error:failure,retryAfter},502)
+    return reply({error:failure,retryAfter,upstreamStatus},502)
   } finally { busy = false }
 }
