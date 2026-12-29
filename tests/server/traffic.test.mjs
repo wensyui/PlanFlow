@@ -28,3 +28,18 @@ for(let i=0;i<2;i++){
 }
 assert.equal(calls,3)
 console.log('traffic mock passed')
+const fresh=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64')+'#failure')
+const partial=fresh.readTraffic('主套餐剩余:0B 流量包剩余:99.98GB')
+assert.equal(partial.pack,'99.98GB')
+assert.equal(partial.today,'—')
+const original=globalThis.fetch
+let release
+globalThis.fetch=async (url,opts)=>url.startsWith(env.SUPABASE_URL)?original(url,opts):new Promise(resolve=>{release=resolve})
+const pending=fresh.onRequestPost({request,env})
+await new Promise(resolve=>setImmediate(resolve))
+assert.equal((await fresh.onRequestPost({request,env})).status,409)
+release(new Response('unavailable',{status:503}))
+const failed=await (await pending).json()
+assert.equal(failed.error,'form')
+assert.deepEqual(await (await fresh.onRequestPost({request,env})).json(),failed)
+console.log('concurrency, partial details and cooldown passed')

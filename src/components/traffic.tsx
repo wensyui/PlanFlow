@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, RefreshCw, Wifi } from 'lucide-react'
 
+const errors:Record<string,string> = {
+  login:'V2free 登录失败，已暂停刷新', form:'无法读取登录页', submit:'登录接口响应异常',
+  session:'登录会话未生效', user:'无法读取用户中心', balance:'未识别到完整的流量余额',
+  traffic:'连接 V2free 失败', busy:'正在查询流量…'
+}
 type Traffic = { main:string; pack:string; today:string; reset:string; updated:number }
 function bytes(size:string) {
   return parseFloat(size)*1024**'BKMGT'.indexOf(size.replace(/[.0-9]/g,'')[0].toUpperCase())
@@ -20,8 +25,10 @@ export function TrafficCard({token}:{token:()=>Promise<string|null>}) {
   useEffect(()=>{
     let live=true, pending=false, stopped=false
     const controller=new AbortController()
-    async function load(manual=false) {
+    let retry:number|undefined
+    async function load(manual=false, attempt=0) {
       if(pending || (!manual && stopped)) return
+      window.clearTimeout(retry)
       pending=true
       setBusy(true)
       try {
@@ -39,7 +46,11 @@ export function TrafficCard({token}:{token:()=>Promise<string|null>}) {
         if(!live) return
         if(!res.ok){
           stopped=body?.error==='login'
-          setError(stopped?'登录失败，已暂停刷新':res.status===429?'请稍后刷新':'查询失败')
+          if(body?.error==='busy' && attempt<5){
+            retry=window.setTimeout(()=>void load(false,attempt+1),3000)
+          }
+          const hint=body?.retryAfter>Date.now() ? '，可在 '+new Date(body.retryAfter).toLocaleTimeString()+' 重试' : ''
+          setError(body?.error==='busy' && attempt>=5 ? '查询超时，请重新刷新' : (errors[body?.error] || '查询失败')+hint)
           return
         }
         if(body?.updated && body.main && body.pack){
@@ -53,7 +64,7 @@ export function TrafficCard({token}:{token:()=>Promise<string|null>}) {
     refresh.current=()=>void load(true)
     void load()
     const timer=setInterval(()=>{if(!document.hidden) void load()},1800000)
-    return ()=>{live=false; controller.abort(); clearInterval(timer)}
+    return ()=>{live=false; controller.abort(); window.clearTimeout(retry); clearInterval(timer)}
   },[token])
   if(!data && !error) return null
   const [value,unit]=data?balance(data):['—','']

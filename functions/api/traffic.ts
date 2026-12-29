@@ -7,6 +7,7 @@ const cookies = new Map<string,string>()
 let owner = ''
 let blocked = false
 let retryAfter = 0
+let failure = 'traffic'
 let cached: ReturnType<typeof readTraffic> | undefined
 let busy = false
 const origin = 'https://cdn.maxo.top'
@@ -16,7 +17,10 @@ export function readTraffic(html: string) {
     .replace(/<[^>]*>|&nbsp;|&#160;|\s/gi, '')
   function field(label: string, pattern: string) {
     const hits = [...plain.matchAll(new RegExp(label + '[:：]' + pattern, 'gi'))]
-    if (hits.length !== 1) throw Error('missing or ambiguous traffic data')
+    if (!hits.length || hits.some(hit=>hit[1]!==hits[0][1])) {
+      if (label==='今日已用' || label==='下次重置') return '—'
+      throw Error('balance')
+    }
     return hits[0][1]
   }
   const size = '([0-9]+(?:[.][0-9]+)?(?:[KMGT]i?)?B)'
@@ -33,7 +37,7 @@ async function visit(path: string, body?: URLSearchParams) {
   const cookie = Array.from(cookies, ([k,v]) => k + '=' + v).join('; ')
   const response = await fetch(origin + path, {
     method: body ? 'POST' : 'GET', body, redirect: 'manual',
-    headers: { cookie, 'Cache-Control': 'no-store', 'X-Requested-With':'XMLHttpRequest' },
+    headers: { cookie, 'Cache-Control': 'no-store', ...(body ? {'X-Requested-With':'XMLHttpRequest', Origin:origin, Referer:origin+'/auth/login'} : {}) },
     signal: AbortSignal.timeout(10000)
   })
   const headers = response.headers as Headers & { getAll(name:string): string[] }
@@ -43,7 +47,7 @@ async function visit(path: string, body?: URLSearchParams) {
     if (i > 0) cookies.set(pair.slice(0,i), pair.slice(i+1))
   }
   if (path === '/user' && response.status === 302 && new URL(response.headers.get('location') || '/', origin).pathname === '/auth/login') return ''
-  if (!response.ok) throw Error()
+  if (!response.ok) throw Error(path === '/user' ? 'user' : body ? 'submit' : 'form')
   return response.text()
 }
 
@@ -54,14 +58,19 @@ async function query(email:string, passwd:string) {
   }
   cookies.clear()
   const form = await visit('/auth/login')
-  if (!form.includes('id="passwd"')) throw Error()
-  const result = JSON.parse(await visit('/auth/login',new URLSearchParams({email,passwd,code:''})))
+  if (!form.includes('id="passwd"')) throw Error('form')
+  const result = JSON.parse(await visit('/auth/login',new URLSearchParams({email,passwd,code:'',agree:'',remember_me:''})))
   if (String(result.ret) !== '1' || !cookies.size) {
     cookies.clear()
     blocked = true
     throw Error()
   }
-  return readTraffic(await visit('/user'))
+  const page = await visit('/user')
+  if (!page || page.includes('id="passwd"')) {
+    cookies.clear()
+    throw Error('session')
+  }
+  return readTraffic(page)
 }
 
 // Warm isolates can reuse one owner's session. Never cache HTTP responses.
@@ -76,15 +85,19 @@ export async function onRequestPost({request,env}:{request:Request;env:Config}) 
   owner = id
   const manual = request.headers.get('X-Refresh') === '1'
   if (blocked && !manual) return reply({error:'login'},502)
-  if (busy || Date.now()<retryAfter) return reply({error:'wait'},429)
+  if (Date.now()<retryAfter) return reply({error:failure,retryAfter},502)
   if (cached && Date.now()-cached.updated < (manual ? 60000 : 1800000)) return reply(cached)
+  if (busy) return reply({error:'busy'},409)
   busy = true
   blocked = false
   try {
     cached = await query(email,password)
     return reply(cached)
-  } catch {
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : ''
+    failure = blocked ? 'login' : e instanceof SyntaxError ? 'submit' :
+      ['form','submit','session','user','balance'].includes(reason) ? reason : 'traffic'
     retryAfter = Date.now()+60000
-    return reply({error:blocked?'login':'traffic'},502)
+    return reply({error:failure,retryAfter},502)
   } finally { busy = false }
 }
