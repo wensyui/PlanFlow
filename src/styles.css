@@ -4752,3 +4752,34 @@ html[data-style=flow] :is(.avatar,.mobile-account-avatar) {border:2px solid var(
 .schedule-grid .schedule-block.done .schedule-block-main b span:first-child,
 .schedule-agenda-row .checked + .task-line-main b {color:var(--muted);text-decoration:line-through}
 .schedule-grid .schedule-block.done:not([data-density=marker]) > .live-check {display:inline-flex}
+
+.panel.traffic-card{display:flex;align-items:center;flex-wrap:wrap;gap:14px;padding:14px 18px;margin:0 0 18px;color:var(--ink);font-variant-numeric:tabular-nums}
+.traffic-name,.traffic-actions,.traffic-details{display:flex;align-items:center}
+.traffic-name{gap:9px;font-size:13px;font-weight:650}
+.traffic-name svg,.traffic-number{color:var(--accent)}
+.traffic-name small,.traffic-details span{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.traffic-number{font-size:32px;line-height:1.15;letter-spacing:-.035em;white-space:nowrap}
+.traffic-number small{font-size:15px;letter-spacing:0}
+.traffic-details{flex:1;justify-content:space-evenly;gap:10px;flex-wrap:wrap;border-left:1px solid var(--line);padding-left:10px}
+.traffic-details b{display:block;color:var(--ink);font-size:13px;margin-top:3px}
+.traffic-actions{order:2;margin-left:auto}
+.traffic-actions button{display:grid;place-items:center;width:36px;height:38px;background:transparent;color:var(--muted);border:0;border-radius:10px;padding:0}
+.traffic-actions button:hover{background:var(--soft);color:var(--ink)}
+.traffic-actions button:disabled{opacity:.45}
+.traffic-actions [aria-expanded]{display:none}
+.traffic-actions [aria-expanded=true] svg{transform:rotate(180deg)}
+.traffic-error{order:3;flex-basis:100%;color:var(--ink);font-size:12px}
+[data-style=sketch] .panel.traffic-card{border:1.5px solid var(--ink);border-radius:12px 6px 14px 7px;box-shadow:2px 3px 0 var(--ink);background-image:repeating-linear-gradient(transparent 0 23px,#869caa20 23px 24px)}
+[data-style=sketch] .traffic-number{color:var(--ink);background:linear-gradient(-2deg,transparent 10%,#e6b64256 11% 43%,transparent 44%);transform:rotate(-1deg)}
+@media(max-width:767px){
+  .panel.traffic-card{gap:5px;padding:7px 9px;margin-bottom:12px}
+  .traffic-name{font-size:11px}
+  .traffic-name svg{display:none}
+  .traffic-number{margin:auto;font-size:clamp(23px,7vw,30px)}
+  .traffic-number small{font-size:12px}
+  .traffic-actions{order:0;margin:0}
+  .traffic-actions [aria-expanded]{display:grid}
+  .traffic-details{display:none;flex:0 0 100%;border:0;border-top:1px dashed var(--line);padding:9px 2px 3px}
+  .traffic-details[data-open=true]{display:grid;grid-template-columns:1fr 1fr}
+  .traffic-details span:last-child{grid-column:1/-1;display:flex;align-items:baseline;gap:6px}
+}
