@@ -597,6 +597,24 @@ function formatStorageTime(value: string | null): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
 }
 
+const penChoices = {kai:'楷体', song:'宋体', hand:'手写体', system:'系统默认'}
+function PenPreview() {
+  const root = document.documentElement
+  const [pen,setPen] = useState(() => root.dataset.pen || 'kai')
+  return <fieldset className="pen-preview">
+    <legend>手账标题字体</legend>
+    <small>预览使用本机字体。若两行看起来相同，可能是系统用了同一种替代字体。</small>
+    {Object.entries(penChoices).map(([key,label])=><label key={key}>
+      <input type="radio" name="pen" checked={pen===key} onChange={()=>{
+        setPen(key)
+        root.dataset.pen=key
+        try { localStorage.setItem('planflow-pen',key) } catch { /* Keep the current session. */ }
+      }}/>
+      {label}<span data-pen={key}>今日计划 · 早起读书</span>
+    </label>)}
+  </fieldset>
+}
+
 function ThemeSetting() {
   const [style, setStyle] = useState(() => document.documentElement.dataset.style || 'flow')
   const [mode, setMode] = useState(() => document.documentElement.dataset.preference || 'system')
@@ -617,6 +635,7 @@ function ThemeSetting() {
       {Object.entries({ system: '跟随系统', light: '浅色', dark: '深色' }).map(([value, label]) =>
         <button key={value} type="button" aria-pressed={mode === value} onClick={() => choose(value)}>{label}</button>)}
     </div>
+    {style==='sketch'&&<PenPreview/>}
   </section>
 }
 

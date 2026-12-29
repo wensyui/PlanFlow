@@ -1,5 +1,5 @@
 import { useMenuDismiss } from '../lib/useMenuDismiss'
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import type { ProjectStatus, Project, Stage, Status, Task } from '../types'
 import {
   Archive, ArchiveRestore, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp,
@@ -20,7 +20,7 @@ export function ProjectCard({project,onClick,onDuplicate,onPin,onEdit,onDelete,o
   const [menu,setMenu]=useState(false)
   const menuPanel=useMenuDismiss(menu,setMenu)
   useMobileBackLayer(menu, () => setMenu(false))
-  return <div className="project-card" style={{borderTopColor:project.color}} onClick={onClick} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&onClick()}>
+  return <div className="project-card" style={{borderTopColor:project.color,'--project-tone':project.color} as CSSProperties} onClick={onClick} role="button" tabIndex={0} onKeyDown={e=>e.key==='Enter'&&onClick()}>
     <div className="project-card-top"><div className="project-symbol" data-category={project.category} style={{background:`${project.color}18`,color:project.color}}><FolderKanban size={19}/></div><div className="project-card-actions">{onPin&&<button type="button" className={`icon-btn tiny ${project.pinned?'pinned':''}`} onClick={e=>{e.stopPropagation();onPin()}} title={project.pinned?'取消置顶':'置顶项目'} aria-label={project.pinned?'取消置顶':'置顶项目'}>{project.pinned?<PinOff size={15}/>:<Pin size={15}/>}</button>}<div className="menu-wrap" onClick={e=>e.stopPropagation()}><button type="button" className="icon-btn tiny" onClick={()=>setMenu(value=>!value)} title="项目操作" aria-label="项目操作" aria-expanded={menu}><MoreHorizontal size={18}/></button>{menu&&<div ref={menuPanel} className="mini-menu project-menu"><button onClick={()=>{onClick();setMenu(false)}}><FolderKanban size={14}/> 打开项目</button>{onEdit&&<button onClick={()=>{onEdit();setMenu(false)}}><Pencil size={14}/> 编辑项目</button>}<button onClick={()=>{onDuplicate();setMenu(false)}}><Copy size={14}/> 复制项目</button>{onPin&&<button onClick={()=>{onPin();setMenu(false)}}>{project.pinned?<PinOff size={14}/>:<Pin size={14}/>} {project.pinned?'取消置顶':'置顶项目'}</button>}{onArchive&&<button onClick={()=>{onArchive();setMenu(false)}}>{project.status==='archived'?<ArchiveRestore size={14}/>:<Archive size={14}/>} {project.status==='archived'?'恢复归档':'归档项目'}</button>}{onDelete&&<button className="danger-option" onClick={()=>{onDelete();setMenu(false)}}><Trash2 size={14}/> 删除项目</button>}</div>}</div></div></div>
     <div className="project-card-title">{project.title}{project.isDemo&&<span className="demo-badge">示例</span>}{project.pinned&&<Pin size={12} className="card-pin"/>}</div>
     <p>{project.description}</p>
@@ -89,15 +89,17 @@ export function ProjectModal({project,templateOptions,categories,onClose,onSubmi
   const selectedTemplate=templateOptions?.find(option=>option.id===templateId)?.project
   const defaultProject=selectedTemplate??project
   const defaultTitle=selectedTemplate?selectedTemplate.title.replace(/模板$/,''):project?.title
-  const [color,setColor]=useState(defaultProject?.color||'#6d75df')
+  const swatches=document.documentElement.dataset.style==='sketch'
+    ? ['#839f68','#d9aa49','#cc8353','#c36f68','#b57592','#9181b5','#668eb1','#59948b']
+    : ['#6d75df','#d39b55','#4eaa74','#d46d68','#4f86a6','#8b6fd1','#c26b9b','#3f8f8f']
+  const [color,setColor]=useState(defaultProject?.color||swatches[0])
   const [error,setError]=useState('')
   const {formRef,confirmOpen,requestClose,discardAndClose,cancelDiscard}=useMobileFormGuard(onClose)
-  const swatches=['#6d75df','#d39b55','#4eaa74','#d46d68','#4f86a6','#8b6fd1','#c26b9b','#3f8f8f']
   const fieldKey=templateId||'blank'
   const submit=(form:HTMLFormElement)=>{const fd=new FormData(form);const startDate=String(fd.get('startDate')||'');const endDate=String(fd.get('endDate')||'');const message=projectDateError(startDate,endDate);if(message){setError(message);return}if(defaultProject&&(startDate!==defaultProject.startDate||endDate!==defaultProject.endDate)){const conflict=defaultProject.stages.find(stage=>stageDateError(stage.startDate,stage.endDate,startDate,endDate));if(conflict){setError(`新的项目日期范围与阶段「${conflict.title}」冲突，请先调整阶段日期`);return}}setError('');onSubmit(form)}
   return <Modal title={project?'编辑项目':'创建新项目'} onClose={requestClose}><form ref={formRef} className="form-stack" onSubmit={e=>{e.preventDefault();submit(e.currentTarget)}}>
     {error&&<div className="form-error" role="alert">{error}</div>}
-    {!project&&templateOptions&&templateOptions.length>0&&<label>从模板创建<Select name="templateId" value={templateId} onChange={e=>{setTemplateId(e.target.value);const next=templateOptions.find(option=>option.id===e.target.value)?.project;setColor(next?.color||'#6d75df')}}><option value="">空白项目</option>{templateOptions.map(option=><option key={option.id} value={option.id}>{option.title}</option>)}</Select></label>}
+    {!project&&templateOptions&&templateOptions.length>0&&<label>从模板创建<Select name="templateId" value={templateId} onChange={e=>{setTemplateId(e.target.value);const next=templateOptions.find(option=>option.id===e.target.value)?.project;setColor(next?.color||swatches[0])}}><option value="">空白项目</option>{templateOptions.map(option=><option key={option.id} value={option.id}>{option.title}</option>)}</Select></label>}
     <label>项目名称<input key={fieldKey} name="title" required defaultValue={defaultTitle} placeholder="例如：本科毕业设计"/></label>
     <label>项目简介<textarea key={fieldKey} name="description" rows={3} defaultValue={defaultProject?.description} placeholder="描述这个项目要达成什么目标"/></label>
     <div className="form-two"><label>项目分类<input key={fieldKey} name="category" list="planflow-category-options" defaultValue={defaultProject?.category||'个人项目'} placeholder="学习 / 工作 / 生活"/><datalist id="planflow-category-options">{(categories??[]).map(category=><option key={category} value={category}/>)}</datalist></label><label>优先级<Select key={fieldKey} name="priority" defaultValue={defaultProject?.priority||'medium'}><option value="high">高</option><option value="medium">中</option><option value="low">低</option></Select></label></div>

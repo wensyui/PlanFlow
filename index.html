@@ -12,6 +12,7 @@
         const media = matchMedia('(prefers-color-scheme: dark)')
         const root = document.documentElement
         const styleKey = 'planflow-style'
+        try { root.dataset.pen = localStorage.getItem('planflow-pen') || 'kai' } catch {}
         function apply(value, style = root.dataset.style) {
           const sketch = style === 'sketch'
           root.dataset.style = sketch ? 'sketch' : 'flow'
@@ -75,7 +76,7 @@
         background:url('/sketch-plant.webp') center/contain no-repeat;
       }
       html[data-style=sketch] #launch img {display:none}
-      html[data-style=sketch] #launch p {font:500 clamp(17px,min(5vw,3.3vh),26px)/1.8 KaiTi,STKaiti,FangSong,serif}
+      html[data-style=sketch] #launch p {font:500 clamp(17px,min(5vw,3.3vh),26px)/1.8 var(--pen,KaiTi,STKaiti,FangSong,serif)}
       html[data-style=sketch] #launch footer {color:var(--leaf);letter-spacing:.06em}
       html[data-style=sketch] #launch footer:before {width:112px;height:7px;background:url('/sketch-rule.svg') center/100% 100%}
       @media(max-height:480px){#launch{gap:10px}html[data-style=sketch] #launch b{flex-direction:row}#launch footer{gap:3px}}
