@@ -44,7 +44,8 @@ export function Modal({title,onClose,children,layerPriority=30}:{title:string;on
       ? Array.from(node.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]):not(.select-native), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
       : []
     const first = node?.querySelector<HTMLElement>('input:not([type=hidden]):not(.select-native), textarea, .select-trigger, button:not([data-modal-close])')
-    ;(first || node)?.focus()
+    const startsWithSearch = first?.matches('input[type=search], input[placeholder*="搜索"], input[aria-label*="搜索"]')
+    ;(startsWithSearch ? node : first || node)?.focus()
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -193,10 +194,12 @@ export function Select({ children, className, value, defaultValue, onChange, nam
 
   useEffect(() => {
     if (!open) return
-    const focusTimer = window.setTimeout(() => {
-      if (mode === 'modal' && showSearch) searchRef.current?.focus()
-      else optionRefs.current[activeIndex]?.focus()
-    }, 30)
+    const panel = panelRef.current
+    if (panel && !panel.contains(document.activeElement)) {
+      const option = optionRefs.current[activeIndex]
+      ;(option ?? panel.querySelector('button'))?.focus({ preventScroll: true })
+      option?.scrollIntoView({block:'nearest'})
+    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -241,7 +244,6 @@ export function Select({ children, className, value, defaultValue, onChange, nam
     }
     document.addEventListener('keydown', onKey, true)
     return () => {
-      window.clearTimeout(focusTimer)
       document.removeEventListener('keydown', onKey, true)
     }
   }, [open, mode, showSearch, activeIndex, query, filtered.length, enabledFiltered.length])

@@ -191,6 +191,12 @@ export class SupabaseStore implements PushStore {
     )
   }
 
+  async reminderDocument(userId:string, after:number) {
+    const rows=await this.requestJson<Array<{version:number;projects:unknown[]}>>(
+      `user_projects?user_id=eq.${encodeURIComponent(userId)}&version=gt.${after}&select=version,projects&limit=1`)
+    return rows[0] ?? null
+  }
+
   async getProjects(userId: string): Promise<unknown[] | null> {
     const rows = await this.requestJson<Array<{ projects?: unknown }>>(
       `user_projects?user_id=eq.${encodeURIComponent(userId)}&select=projects`,

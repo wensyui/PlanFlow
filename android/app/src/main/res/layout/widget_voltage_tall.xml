@@ -1,0 +1,19 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/entry" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:gravity="center_horizontal" android:paddingVertical="2dp">
+    <TextView android:id="@+id/status" android:shadowColor="#AAFF1494" android:shadowRadius="7" android:layout_width="wrap_content" android:layout_height="wrap_content" android:visibility="gone" android:includeFontPadding="false" android:textStyle="bold"/>
+    <ImageView android:id="@+id/focus_ink" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:visibility="gone" android:adjustViewBounds="true"/>
+    <TextView android:id="@+id/name" android:gravity="center" android:shadowColor="#78FF2496" android:shadowRadius="6" android:shadowDy="1" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:fontFamily="@font/han700" android:includeFontPadding="false" android:breakStrategy="balanced" android:maxLines="2" android:ellipsize="end"/>
+    <LinearLayout android:id="@+id/details" android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_vertical">
+        <TextView android:id="@+id/caption" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"/>
+        <TextView android:id="@+id/right" android:layout_marginStart="6dp" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:includeFontPadding="false" android:maxLines="1"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+        <ImageView android:id="@+id/bar" android:layout_width="0dp" android:layout_weight="1" android:layout_height="14dp" android:scaleType="fitXY" android:visibility="gone"/>
+        <TextView android:id="@+id/percent" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textStyle="bold" android:visibility="gone" android:includeFontPadding="false"/>
+    </LinearLayout>
+</LinearLayout>

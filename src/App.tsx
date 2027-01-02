@@ -1,3 +1,4 @@
+import { applyStamps } from './lib/widgets'
 import {command} from './components/workLog'
 import {hasConflict,interval,rankTasks,type Draft} from './lib/workLog'
 import { transferInboxTask } from './lib/inboxTransfer'
@@ -90,6 +91,9 @@ import { BACKUP_REMINDER_DAYS, backupDaysSince, dismissBackupReminder, markBacku
 import { ReminderPreferences } from './components/reminderSettings'
 import { rescheduleCheckin, taskReminderKind } from './lib/reminders'
 import { collectPushReminders } from './lib/webPush'
+import { useTodayWidget } from './components/todayWidget'
+import { AndroidActions, requestClockPermission } from './components/androidActions'
+import { isAndroidApp, useAndroidNotifications } from './components/androidNotifications'
 import { WebPushSettings } from './components/webPushSettings'
 import { AiManagementPage } from './components/ai/aiManagement'
 import { AiAssistantMark } from './components/ai/aiAssistantMark'
@@ -277,7 +281,8 @@ function App() {
   const [initialLoad] = useState(loadInitialProjects)
   const [projects, setProjects] = useState<Project[]>(initialLoad.projects)
   const [today, setToday] = useState(localDateString)
-  const [page, setPageState] = useState<AppPage>(() => readInitialPage())
+  const [requestedPage, setPageState] = useState<AppPage>(() => readInitialPage())
+  const page = requestedPage === 'widgets' && !isAndroidApp ? 'home' : requestedPage
   const [calendarView, setCalendarView] = useState<'month' | 'week' | 'day'>('month')
   const [calendarCursor, setCalendarCursor] = useState(today)
   const [calendarSelected, setCalendarSelected] = useState(today)
@@ -314,6 +319,9 @@ function App() {
   const [cloudLoadStatus, setCloudLoadStatus] = useState<CloudLoadStatus>('idle')
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>('idle')
   const [startupReady, setStartupReady] = useState(() => !supabase)
+  const [sessionResolved,setSessionResolved] = useState(!supabase)
+  const androidOwner = startupReady && sessionResolved ? cloudUserId ?? (userEmail ? null : 'local') : null
+  const androidReady = !!androidOwner && (!cloudUserId || cloudLoadStatus === 'ready')
   const pushTargetHandledRef = useRef(false)
   const lastCloudUserIdRef = useRef<string | null>(null)
   const [cloudRepairPending, setCloudRepairPending] = useState(false)
@@ -448,7 +456,6 @@ function App() {
     realtimeRetryTimerRef.current = window.setTimeout(() => {
       realtimeRetryTimerRef.current = null
       if (!supabase || !userRef.current.id) return
-      setRealtimeStatusState('connecting')
       void connectRealtime(`retry:${reason}`)
     }, delay)
     logSync('warn', 'realtime-retry-scheduled', { reason, delay, attempt: realtimeRetryCountRef.current })
@@ -486,6 +493,7 @@ function App() {
       .subscribe((status, error) => {
         if (generation !== realtimeGenerationRef.current || userRef.current.id !== userId) return
         if (status === 'SUBSCRIBED') {
+          clearRealtimeRetry()
           realtimeRetryCountRef.current = 0
           realtimeErrorNotifiedRef.current = false
           setRealtimeStatusState('subscribed')
@@ -969,6 +977,23 @@ function App() {
     return links
   }, [projects])
   const templateEditorProject = templateDraft?.draft ?? editingTemplate
+  const androidSettings = useAndroidNotifications(projects, androidOwner, androidReady, cloudBaseVersionRef.current,
+    isAndroidApp && !!cloudUserId && androidReady && !draftPending && !cloudRepairPending && !conflict && !tabConflict &&
+      !localTabConflict && !localSourceConflict && cloudStatus!=='saving' && cloudStatus!=='error' && !isCloudDirty(),
+    getCloudAccessToken)
+  const widgetSettings = useTodayWidget(projects,today,androidOwner,androidReady,cloudBaseVersionRef.current,!isAndroidApp||!cloudUserId||draftPending||isCloudDirty(),
+    Boolean(conflict || tabConflict || localTabConflict || localSourceConflict || cloudRepairPending),
+    operations=>updateProjects(prev=>updatePlanMeta(prev,meta=>applyStamps(meta,operations))),
+    (page,taskId)=>{
+      if(page==='important-days'){
+        navigate(page)
+        if(taskId && getPlanMeta(projectsRef.current).importantDays?.some(d=>d.id===taskId && !d.archived))openDay({id:taskId,view:'detail'})
+        return
+      }
+      const ref=taskId && findTaskRef(projectsRef.current,taskId)
+      if(ref)openPushTarget({projectId:ref.project.id,stageId:ref.stage.id,taskId:ref.task.id},false)
+      else navigate(page)
+    })
   const liveProjects = useMemo(() => taskProjects.filter(p => p.status !== 'archived'), [taskProjects])
   const sortedLiveProjects = useMemo(() => liveProjects.filter(p=>!p.isSystem).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))), [liveProjects])
   const activeProject = workProjects.find(p => p.id === activeProjectId) || workProjects[0]
@@ -1272,6 +1297,7 @@ function App() {
       seq: number,
     ) => {
       if (disposed || seq !== authSeqRef.current) return
+      setSessionResolved(true)
       const id = session?.user?.id ?? null
       const email = session?.user?.email ?? null
       const previousId = userRef.current.id
@@ -3661,8 +3687,8 @@ function App() {
 
   function announcePomodoro(fromMode: PomodoroMode, nextMode: PomodoroMode, message: string) {
     notify(message)
-    playPomodoroChime()
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+    if (!isAndroidApp || !document.hidden) playPomodoroChime()
+    if (isAndroidApp || typeof Notification === 'undefined' || Notification.permission !== 'granted') return
     try {
       const title = fromMode === 'focus'
         ? nextMode === 'long' ? '开始长休息' : '开始短休息'
@@ -3798,6 +3824,11 @@ function App() {
   }
 
   async function requestPomodoroNotifications() {
+    if (isAndroidApp) {
+      try { setNotificationPermission(await requestClockPermission()) }
+      catch { notify('请检查 Android 通知权限') }
+      return
+    }
     if (typeof Notification === 'undefined') { notify('当前浏览器不支持系统通知'); return }
     try {
       const permission = await Notification.requestPermission()
@@ -3861,7 +3892,7 @@ function App() {
       if(locked!==undefined) next.timeLocked=locked
       return next
     })
-    notify(slot ? '任务时间段已更新' : '任务已加入每日计划')
+    notify(isAndroidApp && ref.t.reminderEnabled===false ? '已安排时间，任务提醒已关闭，可在任务编辑中开启' : slot ? '任务时间段已更新' : '任务已加入每日计划')
     return { ok: true }
   }
 
@@ -3948,17 +3979,32 @@ function App() {
       },
     })
   }
-  function checkIn(task: CheckinTask) {
+  function checkIn(task: CheckinTask, action: 'record' | 'cancel' = 'record') {
     const now = new Date()
     const day = checkinDayInfo(now)
     const meta = getPlanMeta(projectsRef.current)
     const current = meta.checkinTasks.find(item => item.id === task.id)
     if (!current) { notify('该打卡任务已删除'); return }
-    const todayCount = meta.checkinRecords.filter(record => record.taskId === current.id && record.date === day.date).length
-    if (checkinLimitReached(current, todayCount)) { notify('今日已打卡'); return }
     if (!isCheckinActive(current, day.date)) { notify('今天不在该任务的有效日期范围'); return }
+    const records = meta.checkinRecords.filter(record => record.taskId === current.id && record.date === day.date)
+    const reached = checkinLimitReached(current, records.length)
+    if (action === 'cancel') {
+      if (!reached) { notify('打卡状态已变化，请重新查看'); return }
+      // Switching from multiple to single must never erase all earlier records.
+      const latest = records.reduce((a,b)=>Date.parse(b.checkedAt)>Date.parse(a.checkedAt)?b:a)
+      removeCheckinRecord(latest.id)
+      notify(`已取消本次打卡：${current.title}`)
+      return
+    }
+    if (reached) { notify('今日已打卡'); return }
     updateProjects(prev => updatePlanMeta(prev, meta => ({ ...meta, checkinRecords: [{ id: uid(), taskId: task.id, ...day, checkedAt: now.toISOString() }, ...meta.checkinRecords] })))
     notify(`已打卡：${task.title}`)
+  }
+  function removeCheckinRecord(id: string) {
+    const now = new Date().toISOString()
+    updateProjects(prev => updatePlanMeta(prev, meta => addTombstones({
+      ...meta, checkinRecords: meta.checkinRecords.filter(item => item.id !== id),
+    }, [{ id, kind: 'checkinRecord' }], now)))
   }
   function deleteCheckinRecord(record: CheckinRecord) {
     const task = planMeta.checkinTasks.find(item => item.id === record.taskId)
@@ -3966,7 +4012,7 @@ function App() {
       title: '删除打卡记录',
       message: `将删除「${task?.title || '常驻任务'}」在 ${record.date} ${new Date(record.checkedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})} 的打卡记录。此操作不可撤销。`,
       confirmLabel: '删除记录', danger: true,
-      onConfirm: () => { const now = new Date().toISOString(); updateProjects(prev => updatePlanMeta(prev, meta => addTombstones({ ...meta, checkinRecords: meta.checkinRecords.filter(item => item.id !== record.id) }, [{ id: record.id, kind: 'checkinRecord' }], now))); notify('打卡记录已删除') },
+      onConfirm: () => { removeCheckinRecord(record.id); notify('打卡记录已删除') },
     })
   }
   function duplicateDemo(p: Project) { const copy = duplicateProject(p, uid, '（我的副本）'); updateProjects(prev => [copy, ...prev]); setActiveProjectId(copy.id); notify('已复制为自己的项目') }
@@ -4497,7 +4543,7 @@ function App() {
         }} tasks={inboxTasks} today={today} add={()=>setCaptureOpen(true)} open={openInboxTask} plan={()=>{setScheduleDate(today);setPage('schedule')}}/>}
         {page === 'schedule' && <SchedulePage undo={lastInsert?undoInsert:undefined} projects={liveProjects} today={today} date={scheduleDate} onDateChange={setScheduleDate} onSchedule={scheduleTask} onOpenTask={ref=>{setActiveProjectId(ref.p.id);setSelectedTask({projectId:ref.p.id,stageId:ref.s.id,taskId:ref.t.id})}} checkinTasks={planMeta.checkinTasks} checkinRecords={planMeta.checkinRecords} onCheckIn={checkIn}/>}
         {page === 'checkin' && <CheckinPage tasks={planMeta.checkinTasks} records={planMeta.checkinRecords} today={today} onSave={saveCheckinTask} onDeleteTask={deleteCheckinTask} onCheckIn={checkIn} onDeleteRecord={deleteCheckinRecord}/>}
-        {page === 'more' && <MobileMorePage userEmail={userEmail} onNavigate={setPage} onLogin={()=>setAuthOpen(true)} onLogout={signOut} aiAssistantEnabled={AI_ASSISTANT_UI_ENABLED}/>}
+        {page === 'more' && <MobileMorePage showWidgets={isAndroidApp} userEmail={userEmail} onNavigate={setPage} onLogin={()=>setAuthOpen(true)} onLogout={signOut} aiAssistantEnabled={AI_ASSISTANT_UI_ENABLED}/>}
         {page === 'templates' && (templateEditorProject ? <TemplateEditorPage template={templateEditorProject} draftMode={Boolean(templateDraft)} expandedStages={expandedStages} onBack={discardTemplateDraft} onSaveDraft={saveTemplateDraft} onEditInfo={()=>setEditingProject(templateEditorProject)} onApply={()=>instantiateTemplate(templateEditorProject)} onAddStage={()=>setShowStageModal({projectId:templateEditorProject.id})} onToggleStage={toggleStage} onEditStage={stage=>setShowStageModal({projectId:templateEditorProject.id,stage})} onDeleteStage={stageId=>removeStage(templateEditorProject.id,stageId)} onMoveStage={(stageId,direction)=>reorderStage(templateEditorProject.id,stageId,direction)} onReorderStage={(draggedId,targetId,after)=>reorderStageTo(templateEditorProject.id,draggedId,targetId,after)} onReorderTask={(stageId,draggedId,targetId,after)=>reorderTaskTo(templateEditorProject.id,stageId,draggedId,targetId,after)} onMoveTask={(stageId,taskId,direction)=>moveTask(templateEditorProject.id,stageId,taskId,direction)} onToggleStageDone={stage=>toggleStageDone(templateEditorProject.id,stage)} onAddTask={stageId=>setShowTaskModal({projectId:templateEditorProject.id,stageId})} onOpenTask={(stageId,taskId)=>{const stage=templateEditorProject.stages.find(item=>item.id===stageId);const task=stage?.tasks.find(item=>item.id===taskId);if(stage&&task)setShowTaskModal({projectId:templateEditorProject.id,stageId,task})}} onEditTask={(stage,task)=>setShowTaskModal({projectId:templateEditorProject.id,stageId:stage.id,task})} onDeleteTask={(stage,task)=>deleteTask(templateEditorProject.id,stage.id,task.id)} onTaskStatus={(stage,task,status)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,status))} onToggleTaskStatus={(stage,task)=>patchTask(templateEditorProject.id,stage.id,task.id,x=>applyTaskStatus(x,x.status==='done'?'doing':'done'))}/> : <TemplatesPage templates={templates} builtIns={builtInTemplates} onNewTemplate={createBlankTemplate} onApply={instantiateTemplate} onEditTemplate={template=>setEditingTemplateId(template.id)} onEditCopy={startTemplateDraft} onDelete={removeTemplate} onBack={()=>setPage('projects')}/>)}
         {page === 'stats' && <StatsPage projects={liveProjects} trendProjects={taskProjects} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} overdueMarks={planMeta.overdueMarks ?? []} totals={totals} today={today} reviewForm={reviewForm} setReviewForm={setReviewForm} onSaveReview={saveReview} onAutoSummary={autoSummarizeReview} onOpenHistory={()=>setPage('reviews')}/>}
         {page === 'reviews' && <ReviewHistoryPage reviews={reviews} projects={workProjects} onBack={()=>setPage('stats')} onUpdateReview={updateReview} onDeleteReview={deleteReview}/>}
@@ -4505,7 +4551,8 @@ function App() {
         {page === 'assistant' && (AI_ASSISTANT_UI_ENABLED
           ? <AiAssistantPage initialPrompt={planningPrompt} onWorkCommand={handleWorkCommand} key={`ai-assistant-${cloudUserId || 'guest'}`} projects={projects} today={today} userId={cloudUserId} cloudSession={cloudSession} writeEnabled={AI_WRITE_UI_ENABLED} onLogin={()=>setAuthOpen(true)} onNotify={notify} onOpenAiSettings={()=>setPage('ai')} getAccessToken={getCloudAccessToken} onBack={goBack} onApplyWrite={applyAiOperation} onApplyAction={applyAiAction} onApplyDay={applyAiDay} activeProjectId={activeProjectId}/>
           : <section className="panel"><h3>AI 助手未启用</h3><p className="muted-paragraph">当前构建未开启 AI 助手入口。</p></section>)}
-        {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} webPush={<><WebPushSettings projects={projects} today={today} minute={localMinute} userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/><ReminderPreferences value={planMeta.reminderSettings} save={reminderSettings=>updateProjects(prev=>updatePlanMeta(prev,meta=>({...meta,reminderSettings})))}/></>} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
+        {isAndroidApp && page === 'widgets' && widgetSettings}
+        {page === 'settings' && <SettingsPage userEmail={userEmail} projects={projects} cloudInfo={{ session: cloudSession, version: cloudSession && cloudLoadStatus === 'ready' ? cloudBaseVersionRef.current : null, updatedAt: cloudSession && cloudLoadStatus === 'ready' ? cloudAckUpdatedAtRef.current : null, pending: cloudSession ? draftUnsynced : false, statusLabel: syncLabelText, unavailableReason: !supabase ? '未配置 Supabase，当前为本地模式' : !userEmail ? '未登录云端账号' : undefined }} webPush={<>{isAndroidApp ? androidSettings : <WebPushSettings projects={projects} today={today} minute={localMinute} userId={cloudUserId} userEmail={userEmail} cloudSession={cloudSession} onLogin={()=>setAuthOpen(true)} onNotify={notify} getAccessToken={getCloudAccessToken}/>}<ReminderPreferences value={planMeta.reminderSettings} save={reminderSettings=>updateProjects(prev=>updatePlanMeta(prev,meta=>({...meta,reminderSettings})))}/></>} onOpenDataManagement={()=>setPage('data-management')} onLogin={()=>setAuthOpen(true)} onExport={exportData} onImport={importData} onReset={resetDemo}/>}
         {page === 'data-management' && <DataManagementPage projects={projects} planMeta={planMeta} protectedKeys={protectedStorageKeys} userEmail={userEmail} cloudSession={cloudSession} offline={offline} syncLabel={syncLabelText} pending={cloudSession ? draftUnsynced : false} onBack={()=>setPage('settings')} onRestoreProject={project=>archiveProject(project,false)} onPermanentDeleteProject={permanentlyDeleteArchivedProject} onCleanup={cleanupHistory} onExportJson={(value,filename)=>downloadJson(value,filename)} onExportStorageKey={exportStorageKey} onDeleteStorageKey={deleteStorageKey} onRestoreStorageKey={restoreStorageKey}/>}
       </div>
       <footer className="footer"><span>PlanFlow · 把计划变成进度</span><span>{supabase ? (userEmail ? '云端数据空间' : '尚未登录') : '本地体验版'} · v1.0</span></footer>
@@ -4530,6 +4577,29 @@ function App() {
     {showProjectModal && <ProjectModal templateOptions={templateProjectOptions} categories={projectCategories} onClose={()=>setShowProjectModal(false)} onSubmit={createProject}/>}
     {editingProject && <ProjectModal project={editingProject} categories={projectCategories} onClose={()=>setEditingProject(null)} onSubmit={saveProject}/>}
     {showTaskModal && (()=>{const p=templateDraft?.draft.id===showTaskModal.projectId?templateDraft.draft:projects.find(item=>item.id===showTaskModal.projectId);const stage=p?.stages.find(item=>item.id===showTaskModal.stageId);return <TaskModal task={showTaskModal.task} tagOptions={tagOptions} manualActualHours={showTaskModal.task ? manualActualHours(showTaskModal.task, planMeta.timeEntries) : 0} dateBounds={p&&stage?{projectStart:p.startDate,projectEnd:p.endDate,stageStart:stage.startDate,stageEnd:stage.endDate}:undefined} checkinTasks={planMeta.checkinTasks} checkinLinks={checkinTaskLinks} allowCheckin={Boolean(p&&!p.isTemplate&&!p.isSystem)} onClose={()=>setShowTaskModal(null)} onSubmit={saveTask}/>})()}
+    {isAndroidApp && <AndroidActions drawer={!!selectedTask} owner={androidOwner} ready={androidReady} projects={projects} timer={activePomodoro}
+      blocked={Boolean(conflict || tabConflict || localTabConflict || localSourceConflict || cloudRepairPending)}
+      permission={setNotificationPermission} notify={notify}
+      control={command=>{
+        if(command==='start' && !getPlanMeta(projectsRef.current).activePomodoro)startPomodoro()
+        if(command==='pause')pausePomodoro()
+        if(command==='resume')resumePomodoro()
+        if(command==='end')endPomodoro('early')
+        if(command==='open')setFocusPanelOpen(true)
+      }}
+      act={(item,action)=>{
+        if('projectId' in item){
+          const ref=findTaskRef(projectsRef.current,item.taskId)
+          if(!ref || ref.project.id!==item.projectId || ref.stage.id!==item.stageId || ref.task.status==='done')return
+          if(action==='focus' && item.kind==='slot-start')startPomodoro(ref.task)
+          else if(ref.project.id===inboxId)openInboxTask(ref.task)
+          else openPushTarget(item.target)
+        }else if(action==='check' && item.kind==='checkin'){
+          const meta=getPlanMeta(projectsRef.current)
+          const task=meta.checkinTasks.find(t=>t.id===item.taskId)
+          if(task && !meta.checkinRecords.some(r=>r.taskId===task.id && r.date===localDateString()))checkIn(task)
+        }else {if(item.kind==='daily-plan')setScheduleDate(localDateString());navigate(item.target.page)}
+      }}/>}
     {focusPanelOpen && <FocusCenter work={{initial:workText,entries:planMeta.timeEntries,options:workOptions(),save:saveWork,start:id=>{const ref=findTaskRef(projects,id);if(ref)startTimer(ref)}}} activeTimer={activeTimer} timerTask={activeTimerRef} timerSeconds={timerSeconds} activePomodoro={activePomodoro} pomodoroRemaining={pomodoroRemaining} settings={planMeta.pomodoroSettings} timeEntries={planMeta.timeEntries} focusSessions={planMeta.focusSessions} projects={liveProjects} taskLabel={id=>findTaskRef(projects,id)?.task.title||'任务已删除'} onStartTimer={id=>{const ref=findTaskRef(projects,id);if(ref)startTimer(ref)}} onPauseTimer={pauseTimer} onResumeTimer={resumeTimer} onFinishTimer={finishTimer} onStartPomodoro={taskId=>{const ref=taskId?findTaskRef(projects,taskId):null;startPomodoro(ref?.task)}} onPausePomodoro={pausePomodoro} onResumePomodoro={resumePomodoro} onFinishEarly={()=>endPomodoro('early')} onSkipPomodoro={()=>endPomodoro('skip')} onResetPomodoro={resetPomodoro} notificationPermission={notificationPermission} onRequestNotifications={()=>void requestPomodoroNotifications()} onSaveSettings={updatePomodoroSettings} onDeleteTimeEntry={deleteTimeEntry} onDeleteFocusSession={deleteFocusSession} onOpenTask={id=>{const ref=findTaskRef(projects,id);if(ref){setActiveProjectId(ref.project.id);setSelectedTask({projectId:ref.project.id,stageId:ref.stage.id,taskId:id});setFocusPanelOpen(false)}}} onClose={()=>{setWorkText('');setFocusPanelOpen(false)}}/>}
     {showStageModal && (()=>{const p=templateDraft?.draft.id===showStageModal.projectId?templateDraft.draft:projects.find(item=>item.id===showStageModal.projectId);return <StageModal stage={showStageModal.stage} bounds={p?{projectStart:p.startDate,projectEnd:p.endDate}:undefined} onClose={()=>setShowStageModal(null)} onSubmit={saveStage}/>})()}
     {confirmDialog && <ConfirmDialog title={confirmDialog.title} message={confirmDialog.message} confirmLabel={confirmDialog.confirmLabel} danger={confirmDialog.danger} onClose={()=>setConfirmDialog(null)} onConfirm={()=>{const action=confirmDialog.onConfirm;setConfirmDialog(null);void action()}}/>}

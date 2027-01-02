@@ -1,10 +1,13 @@
+import { Capacitor } from '@capacitor/core'
 import { useEffect, useState } from 'react'
 import { getPlanMeta } from '../lib/meta'
-import { isCheckinActive } from '../lib/checkin'
+
 import { collectPushReminders, findReceipt, type ReminderReceipt, type PushReminder } from '../lib/webPush'
 import type { Project, ReminderSettings } from '../types'
 import { defaultReminders, REMINDER_INTERVAL, scheduledTime, shiftDay, validTime } from '../lib/reminders'
 import { Select } from './common'
+
+const android = Capacitor.getPlatform()==='android'
 
 export function ReminderTime({label, value, onChange}: {label: string; value: string; onChange: (time: string) => void}) {
   const [draft, setDraft] = useState(value)
@@ -15,7 +18,7 @@ export function ReminderTime({label, value, onChange}: {label: string; value: st
       setDraft(time)
       if (validTime(time)) onChange(time)
     }}/></label>
-    {validTime(draft) && <small>计划于 {scheduledTime(draft)} 提醒{scheduledTime(draft)!==draft && `，提前 ${Number(draft.slice(3)) % REMINDER_INTERVAL} 分钟`}</small>}
+    {!android && validTime(draft) && <small>计划于 {scheduledTime(draft)} 提醒{scheduledTime(draft)!==draft && `，提前 ${Number(draft.slice(3)) % REMINDER_INTERVAL} 分钟`}</small>}
   </div>
 }
 
@@ -25,16 +28,16 @@ export function ReminderPreferences({value, save}: {value?: ReminderSettings; sa
   return <div className="reminder-preferences">
     <h3>通知与提醒</h3>
     <label className="reminder-check"><input type="checkbox" checked={settings.dailyPlanEnabled} onChange={e=>update({dailyPlanEnabled:e.target.checked})}/>今日计划提醒</label>
-    <small>只汇总今天「每日计划」时间轴上未完成且开启提醒的任务，同一任务只计一次。</small>
+    <small>每天汇总一次时间轴上未完成且开启提醒的任务，同一任务只计一次。{android && '开工提醒可在本机单独设置。'}</small>
     {settings.dailyPlanEnabled && <ReminderTime label="今日计划提醒时间" value={settings.dailyPlanTime} onChange={dailyPlanTime=>update({dailyPlanTime})}/>}
     <label>任务截止提醒<Select value={value ? String(settings.taskAdvanceDays) : 'legacy'} onChange={e=>update({taskAdvanceDays:Number(e.target.value) as ReminderSettings['taskAdvanceDays']})}>
       {!value && <option value="legacy" disabled>沿用原规则</option>}
       <option value="0">当天提醒</option><option value="1">提前 1 天</option><option value="3">提前 3 天</option><option value="7">提前 1 周</option>
     </Select></label>
-    <small>{!value && '当前高优先级任务沿用原提醒规则。'}修改任一偏好后，有截止日期的任务统一按所选日期提醒，进入提前范围后首次提醒一次，截止当天再提醒一次。</small>
+    <small>{!value && '当前高优先级任务沿用原提醒规则。'}修改任一偏好后，有截止日期的任务统一按所选日期提醒，{android?'提前范围内每天提醒，截止当天可单独关闭。':'进入提前范围后首次提醒一次，截止当天再提醒一次。'}</small>
     <ReminderTime label="任务提醒时间" value={settings.taskReminderTime} onChange={taskReminderTime=>update({taskReminderTime})}/>
     <label className="reminder-check"><input type="checkbox" checked={settings.overdueEnabled} onChange={e=>update({overdueEnabled:e.target.checked})}/>逾期后每天提醒</label>
-    <small>打卡时间在各打卡任务中设置。系统每 {REMINDER_INTERVAL} 分钟检查一次，08:35 按 08:30 处理。实际送达可能延迟。偏好自动保存，后台推送需登录并开启本设备系统通知。</small>
+    {android ? <small>按手机本地时间提醒。截止提醒与时间轴开工提醒分开安排。</small> : <small>系统每 {REMINDER_INTERVAL} 分钟检查一次，08:35 按 08:30 处理。实际送达可能延迟。偏好自动保存，后台推送需登录并开启本设备系统通知。</small>}
   </div>
 }
 
@@ -46,8 +49,6 @@ export function ReminderPreview({projects,today,minute,receipts}: {
   const items = collectPushReminders(projects,today)
   const plan = items.find(item=>item.kind==='daily-plan')
   const tasks = items.filter(item=>'taskTitle' in item)
-  const checkins = meta.checkinTasks.filter(task=>task.reminderEnabled)
-  const checked = new Set(meta.checkinRecords.filter(r=>r.date===today).map(r=>r.taskId))
   const status = (item: PushReminder, time: string) => {
     const receipt = findReceipt(receipts ?? [],item,today)
     if (receipt?.status==='sent') return '推送服务已接收，本次不再发送'
@@ -71,15 +72,6 @@ export function ReminderPreview({projects,today,minute,receipts}: {
     {[...taskCounts].map(([label,count])=><small key={label}>任务 · {count} 项，{label}</small>)}
     {next.some(r=>r.kind==='daily-plan') && <small>明天的时间轴已有安排，预计明天 {scheduledTime(settings.dailyPlanTime)} 汇总</small>}
     {next.some(r=>'taskTitle' in r) && <small>按当前任务状态，预计明天 {scheduledTime(settings.taskReminderTime)} 有任务提醒</small>}
-    {!checkins.length && <small>打卡 · 未开启</small>}
-    {checkins.map(task=>{
-      const item = items.find(r=>r.kind==='checkin' && r.taskId===task.id)
-      const time = scheduledTime(task.reminderTime ?? '09:00')
-      const next = isCheckinActive(task,tomorrow) ? `，下次预计明天 ${time}` : ''
-      const reason = !isCheckinActive(task,today) ? '不在有效期内' : checked.has(task.id) ? '今天已打卡'+next
-        : item ? status(item,time)+(findReceipt(receipts ?? [],item,today)?.status==='sent' ? next : '') : '今日无需提醒'
-      return <small key={task.id}>打卡 · {task.title} · {reason}</small>
-    })}
     <small>{receipts ? '本机投递记录为打开设置时的快照，推送服务接收后仍可能延迟。' : '按本地计划估算，未取得本机投递记录。'}</small>
   </div>
 }

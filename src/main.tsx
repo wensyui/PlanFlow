@@ -5,7 +5,8 @@ import ErrorBoundary from './ErrorBoundary'
 import './styles.css'
 import { registerServiceWorker } from './sw-register'
 
-registerServiceWorker()
+import { Capacitor } from '@capacitor/core'
+if (!Capacitor.isNativePlatform()) registerServiceWorker()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

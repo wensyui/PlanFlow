@@ -4907,3 +4907,60 @@ html[data-style] .share-row input[type=checkbox]:checked {box-shadow:0 0 0 3px c
 @media(max-width:767px){
   .traffic-stamp{display:block;max-width:63px;text-align:right;color:var(--muted);font-size:11px}
 }
+
+
+/* Keep the full-screen detail toolbar inside both WebView and browser safe areas. */
+.task-drawer {
+  box-sizing:border-box;
+  padding-top:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));
+  padding-bottom:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));
+  padding-inline:max(env(safe-area-inset-left,0px),var(--safe-area-inset-left,0px)) max(env(safe-area-inset-right,0px),var(--safe-area-inset-right,0px));
+}
+.task-drawer .drawer-tools {flex-shrink:0}
+.task-drawer .drawer-breadcrumb {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.widget-settings,.widget-controls{display:grid;gap:12px;min-width:0}
+.widget-settings p{margin:0}
+.widget-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.widget-tabs button{border:1px solid var(--line);background:var(--panel);color:inherit;border-radius:10px;padding:8px 10px}
+.widget-tabs button[aria-pressed=true]{background:var(--accent);color:white}
+.widget-controls{padding:12px 0}
+.widget-controls label{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.widget-controls select,.widget-controls input[type=range]{flex:1;min-width:100px;max-width:100%;width:0}
+.widget-controls input[type=checkbox]{width:18px;height:18px}
+.widget-settings summary{cursor:pointer;font-weight:600;padding:8px 0;border-top:1px solid var(--line)}
+.widget-sample{padding:14px 17px;display:grid;gap:5px;background:linear-gradient(110deg,#fff,#e8ebff);color:#5059bd;overflow:hidden}
+.widget-sample b{font-size:1.2em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.widget-sample[data-look=sketch]{background:#fff4dc;color:#506938;outline:1px dashed #927555;outline-offset:-5px}
+.widget-sample[data-look=ink]{background:linear-gradient(140deg,#fff5de 55%,#a4c6ac);color:#193c33;font-family:serif}
+.widget-sample[data-look=volt]{background:#ff108e;color:#120816;font-weight:800}
+.widget-sample[data-look=night]{background:#20233a;color:#b8bdfc}
+.widget-sample[data-look=black]{background:#180c1b;color:#ff69bd}
+
+/* Android settings */
+.panel.device-panel {display:grid;gap:14px;align-content:start;min-width:0;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.device-panel :is(h3,h4,p) {margin:0}
+.device-panel :is(h3,h4),.device-heading,.device-actions {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.device-heading {justify-content:space-between}
+.device-panel :is(h3,h4) svg {color:var(--accent)}
+.device-panel :is(p,small) {font-size:13px;line-height:1.65;color:var(--muted)}
+.device-panel [role=status]:empty {display:none}
+.device-panel .next-alarm,.device-panel pre,.device-panel .alarm-list p {padding:12px 14px;border-radius:13px;background:color-mix(in srgb,var(--accent) 7%,var(--panel))}
+.device-panel .next-alarm strong {display:block;font-size:19px;font-variant-numeric:tabular-nums;color:var(--accent)}
+.device-panel summary {padding:12px 0 4px;border-top:1px solid var(--line);font-weight:600;cursor:pointer;font-size:14px}
+.device-panel summary::marker {color:var(--accent)}
+.device-panel details>*:not(summary) {margin-top:10px}
+.device-panel pre {max-height:190px;overflow:auto;font-size:12px;line-height:1.7}
+.device-panel .form-stack {border-top:1px solid var(--line);padding-top:14px;gap:10px}
+.device-panel :is(.alarm-options,.widget-controls) label {display:flex;align-items:center;justify-content:space-between;flex-direction:row;gap:10px;min-height:42px;font-size:14px}
+.device-panel :is(.alarm-options,.widget-controls) :is(select,input[type=time]) {width:auto;max-width:57%;min-width:0;flex:none;border-radius:10px;padding:8px;background:var(--panel);color:inherit;border:1px solid var(--line)}
+.device-panel :is(.alarm-options,.widget-controls) input[type=checkbox] {appearance:none;position:relative;order:1;width:40px;height:24px;flex:none;border:0;border-radius:20px;padding:0;background:color-mix(in srgb,var(--muted) 45%,var(--panel));cursor:pointer}
+.device-panel input[type=checkbox]::after {content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:white;box-shadow:0 1px 3px #0003}
+.device-panel :is(.alarm-options,.widget-controls) input[type=checkbox]:checked {background:var(--accent)}
+.device-panel input[type=checkbox]:checked::after {left:19px}
+.device-panel .widget-tabs {display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr))}
+.device-panel .widget-tabs button {padding:9px 3px;font-size:13px}
+.device-panel .widget-controls {display:grid;gap:8px}
+.device-panel button {min-height:40px;white-space:normal}
+.device-panel details>button {margin-right:6px}
+.device-panel :focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.content-wrap > .widget-settings {width:100%;grid-column:1/-1}

@@ -1,0 +1,12 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center">
+    <TextView android:includeFontPadding="false" android:id="@+id/clock_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:textSize="12sp"/>
+    <TextView android:id="@+id/clock_task" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1"
+        android:gravity="center" android:visibility="gone" android:includeFontPadding="false" android:ellipsize="end"/>
+    <Chronometer android:id="@+id/countdown" android:fontFamily="@font/roboto700" android:includeFontPadding="false" android:textSize="24sp" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+    <TextView android:id="@+id/stopped" android:fontFamily="@font/roboto700" android:includeFontPadding="false" android:textSize="24sp" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+    <LinearLayout android:id="@+id/controls" android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center">
+        <TextView android:includeFontPadding="false" android:id="@+id/toggle" android:background="@drawable/clock_flow" android:layout_width="48dp"  android:gravity="center" android:layout_height="48dp" android:textSize="13sp"/>
+        <TextView android:includeFontPadding="false" android:id="@+id/stop" android:background="@drawable/clock_flow" android:layout_width="48dp"  android:gravity="center" android:layout_height="48dp" android:textSize="13sp"/>
+    </LinearLayout>
+</LinearLayout>

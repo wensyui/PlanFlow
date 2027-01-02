@@ -31,6 +31,7 @@ try {
     path.join(root, 'functions', '_lib', 'dispatch.ts'),
     path.join(root, 'functions', 'api', 'push', 'subscriptions.ts'),
     path.join(root, 'functions', 'api', 'push', 'status.ts'),
+    path.join(root, 'functions', 'api', 'push', 'android.ts'),
     path.join(root, 'functions', 'api', 'push', 'dispatch.ts'),
     path.join(root, 'functions', 'api', 'push', 'test.ts'),
     path.join(root, 'workers', 'push-cron.ts'),
@@ -98,6 +99,52 @@ try {
 
   const tests = []
   const test = (name, fn) => tests.push([name, fn])
+
+  test('Android grants are read-only, account-scoped, time-limited and return only wall-clock alarms',async()=>{
+    const {handleAndroid}=require(path.join(outDir,'functions/api/push/android.js'))
+    const {defaults}=require(path.join(outDir,'src/lib/androidPlan.js'))
+    const owner='11111111-1111-4111-8111-111111111111'
+    const now=Date.parse('2027-01-01T17:00Z')
+    const config={...env,ANDROID_REMINDER_SECRET:crypto.randomBytes(32).toString('hex')}
+    let reads=0
+    const fetcher=async(url,init)=>{
+      if(url.endsWith('/auth/v1/user'))return Response.json({id:owner})
+      reads++
+      assert.equal(init.method??'GET','GET')
+      const params=new URL(url).searchParams
+      assert.equal(params.get('user_id'),'eq.'+owner)
+      if(params.get('version')==='gt.9')return Response.json([])
+      assert.equal(params.get('version'),'gt.8')
+      return Response.json([{version:9,projects:[{id:'p',title:'project',stages:[{id:'s',title:'stage',tasks:[
+        {id:'t',title:'Read',notes:'PRIVATE-NOTES',plannedStart:'2027-01-02T08:00',plannedEnd:'2027-01-02T09:00'}]}]}]}])
+    }
+    const call=(body,token,at=now)=>handleAndroid({env:config,request:new Request('https://local.test/api/push/android',{
+      method:'POST',headers:{authorization:'Bearer '+token},body:JSON.stringify(body)})},fetcher,at)
+    const {grant}=await (await call({mode:'enable'},'mock-login')).json()
+    assert.ok(grant)
+    const input={mode:'read',zone:'Asia/Shanghai',version:8,options:{...defaults,lead:5},userId:'other'}
+    assert.equal((await call(input,'mock-login')).status,401)
+    assert.equal((await call(input,grant,now+7*86400000)).status,401)
+    assert.equal((await call({...input,zone:'invalid'},grant)).status,400)
+    assert.equal(reads,0)
+    const result=await call(input,grant)
+    assert.equal(result.status,200)
+    assert.equal(result.headers.get('cache-control'),'private, no-store')
+    const payload=await result.json()
+    assert.equal(payload.owner,owner)
+    assert.ok(!('widget' in payload))
+    assert.ok(!('widget' in await (await call({...input,widgets:true},grant)).json()))
+    const display=await (await call({mode:'enable',widgets:true},'mock-login')).json()
+    const snapshot=await (await call(input,display.grant)).json()
+    assert.equal(snapshot.widget.day,'2027-01-02')
+    assert.equal(snapshot.widget.calendar.length,7)
+    assert.equal(snapshot.widget.timeline[0].title,'Read')
+    assert.ok(!JSON.stringify(snapshot).includes('PRIVATE-NOTES'))
+    assert.equal((await call(input,display.grant,now+7*86400000)).status,401)
+    assert.equal(payload.rows[0].wall,'2027-01-02T07:55')
+    assert.ok(!JSON.stringify(payload).includes('PRIVATE-NOTES'))
+    assert.deepEqual(await (await call({...input,version:9},grant)).json(),{owner,unchanged:true})
+  })
 
   test('Web Push aes128gcm payload decrypts with the subscription auth secret', async () => {
     const encrypted = await encryptWebPushPayload(payload, b64(uaPublic), b64(authSecret))

@@ -11,7 +11,7 @@ import { EmptyState, Modal } from './common'
 
 export interface CheckinForm { allowMultiplePerDay?: boolean; reminderEnabled?: boolean; reminderTime?: string; title: string; description: string; startDate: string; endDate: string }
 
-export function CheckinPage({tasks,records,today,onSave,onDeleteTask,onCheckIn,onDeleteRecord}:{tasks:CheckinTask[];records:CheckinRecord[];today:string;onSave:(form:CheckinForm,id?:string)=>void;onDeleteTask:(task:CheckinTask)=>void;onCheckIn:(task:CheckinTask)=>void;onDeleteRecord:(record:CheckinRecord)=>void}) {
+export function CheckinPage({tasks,records,today,onSave,onDeleteTask,onCheckIn,onDeleteRecord}:{tasks:CheckinTask[];records:CheckinRecord[];today:string;onSave:(form:CheckinForm,id?:string)=>void;onDeleteTask:(task:CheckinTask)=>void;onCheckIn:(task:CheckinTask,action:'record'|'cancel')=>void;onDeleteRecord:(record:CheckinRecord)=>void}) {
   const [formOpen,setFormOpen] = useState(false)
   const [editing,setEditing] = useState<CheckinTask|null>(null)
   const [detailId,setDetailId] = useState<string|null>(null)

@@ -54,8 +54,7 @@ function PickerPanel({tasks,timeEntries,focusSessions,value,optional,onChange,cl
   useEffect(()=>{
     const timer = window.setInterval(()=>setNow(Date.now()),15000)
     const node = panel.current!
-    if(!isMobileUi()) node.querySelector('input')?.focus()
-    else node.focus()
+    node.focus()
     function outside(e:MouseEvent) {
       if(!node.parentElement?.contains(e.target as Node)) close()
     }

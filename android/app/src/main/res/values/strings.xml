@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PlanFlow</string>
+    <string name="title_activity_main">PlanFlow</string>
+    <string name="package_name">com.wensyui.planflow</string>
+    <string name="custom_url_scheme">com.wensyui.planflow</string>
+</resources>

@@ -112,6 +112,22 @@ export function pickTodayFocus(
   return { current: current[0] ?? null, next: next[0] ?? null }
 }
 
+export function todayWidgetSnapshot(projects: readonly Project[], day: string, linkTasks = false) {
+  const slots = projects.flatMap(p => {
+    if ((p.isSystem && p.id !== inboxId) || p.isTemplate || p.status === 'archived') return []
+    return p.stages.flatMap(s => s.tasks.flatMap(t => t.status === 'done' ? [] :
+      taskSlots(t).filter(({start,end})=>start < day+'T24:00' && end > day+'T00:00' && end > start)
+        .map(({start,end})=>({start,end,project:p.title,title:t.title,task:t.id}))))
+  })
+  slots.sort((a,b)=>a.start.localeCompare(b.start) || a.end.localeCompare(b.end)
+    || a.project.localeCompare(b.project) || a.title.localeCompare(b.title))
+  const time = (v:string) => (v.slice(0,10)===day?'':v.slice(5,10)+' ')+v.slice(11,16)
+  return {day,slots:slots.map(({start,end,title,task})=>({
+    ...(linkTasks?{task}:{}),
+    start,end,title:title.slice(0,100),range:time(start)+'–'+time(end),
+  }))}
+}
+
 export const emptyTask = (): Task => ({
   id: uid(), title: '', description: '', status: 'todo', priority: 'medium',
   startDate: localDateString(), dueDate: '', estimatedHours: 2, completionCriteria: '',

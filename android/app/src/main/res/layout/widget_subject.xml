@@ -1,0 +1,13 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/entry" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:paddingVertical="2dp" android:minHeight="36dp">
+    <LinearLayout android:id="@+id/node" android:layout_width="18dp" android:layout_height="match_parent" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:includeFontPadding="false" android:id="@+id/dot" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp"/>
+        <TextView android:includeFontPadding="false" android:id="@+id/stem" android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+        <TextView android:includeFontPadding="false" android:id="@+id/name" android:layout_width="match_parent" android:layout_height="wrap_content" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+        <TextView android:includeFontPadding="false" android:id="@+id/caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:maxLines="1" android:ellipsize="end"/>
+        <ImageView android:id="@+id/bar" android:layout_width="match_parent" android:layout_height="14dp" android:scaleType="fitXY" android:visibility="gone"/>
+    </LinearLayout>
+    <TextView android:includeFontPadding="false" android:id="@+id/right" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="12sp" android:padding="6dp" android:textStyle="bold" android:maxWidth="108dp" android:gravity="center" android:maxLines="1"/>
+</LinearLayout>

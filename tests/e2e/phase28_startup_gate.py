@@ -483,6 +483,9 @@ def test_auth_timeout_releases_gate_and_ignores_late_session(browser, cloud_url,
         key = auth_storage_key(page)
         session_b = token_for(mock_port, "auth-b")
 
+        from android_actions import BRIDGE
+        page.evaluate("localStorage.setItem('planflow-android-reminder-owner','auth-a')")
+        page.add_init_script(BRIDGE)
         # Hold the Auth storage read so getSession() stays pending. Timers >1000ms
         # are shortened so the 5s startup timeout runs quickly in this test.
         page.add_init_script("""
@@ -508,6 +511,9 @@ def test_auth_timeout_releases_gate_and_ignores_late_session(browser, cloud_url,
         page.wait_for_selector(".app-shell", timeout=8000)
         wait_no_boot(page)
 
+        page.wait_for_timeout(250)
+        assert page.evaluate("localStorage.getItem('planflow-android-reminder-owner')") == 'auth-a'
+        assert page.evaluate("window.pendingQueries") == 0
         # Switch to B while the original A session read is still pending, then
         # release it. The late A result must be ignored by the auth sequence guard.
         page.evaluate("window.__holdAuthRead = false")

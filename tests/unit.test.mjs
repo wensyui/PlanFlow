@@ -23,6 +23,7 @@ try {
     path.join(root, 'src', 'syncDecision.ts'),
     path.join(root, 'src', 'storage.ts'),
     path.join(root, 'src', 'cloudDraft.ts'),
+    path.join(root, 'src', 'lib', 'widgets.ts'),
     path.join(root, 'src', 'lib', 'plan.ts'),
     path.join(root, 'src', 'lib', 'schedulePlan.ts'),
     path.join(root, 'src', 'lib', 'interrupt.ts'),
@@ -54,6 +55,7 @@ try {
     path.join(root, 'src', 'lib', 'focusCredit.ts'),
     path.join(root, 'src', 'lib', 'backupReminder.ts'),
     path.join(root, 'src', 'lib', 'account.ts'),
+    path.join(root, 'src', 'lib', 'androidPlan.ts'),
     path.join(root, 'src', 'lib', 'webPush.ts'),
     path.join(root, 'src', 'lib', 'pushApi.ts'),
     '--outDir', outDir,
@@ -87,7 +89,7 @@ try {
   const { mergeProjectDocuments, mergeKeepingBoth, duplicateProject } = require(path.join(outDir, 'merge.js'))
   const { decideRemoteUpdate } = require(path.join(outDir, 'syncDecision.js'))
   const { readDraft, writeDraft, clearDraft, readAck, writeAck, readEmergencyDraft, writeEmergencyDraft, CLOUD_DRAFT_PREFIX } = require(path.join(outDir, 'cloudDraft.js'))
-  const { effectiveQuadrant, greetingForHour, intervalError, safeResourceHref, taskSlots, taskTimeError, addTaskSlot, removeTaskSlot, replaceTaskSlot, withTaskSlots, pickTodayFocus } = require(path.join(outDir, 'lib', 'plan.js'))
+  const { effectiveQuadrant, greetingForHour, intervalError, safeResourceHref, taskSlots, taskTimeError, addTaskSlot, removeTaskSlot, replaceTaskSlot, withTaskSlots, pickTodayFocus, todayWidgetSnapshot } = require(path.join(outDir, 'lib', 'plan.js'))
   const { findScheduleConflict } = require(path.join(outDir, 'lib', 'schedulePlan.js'))
   const { checkinDayInfo, checkinLimitReached, checkinRange, countRecords, isCheckinActive } = require(path.join(outDir, 'lib', 'checkin.js'))
   const { createCheckinTaskInDocument, deleteCheckinTaskFromDocument } = require(path.join(outDir, 'lib', 'ai', 'checkinWrites.js'))
@@ -890,6 +892,25 @@ try {
         plannedSlots: [{ start: '2026-12-12T10:00', end: '2026-12-12T11:00' }],
       })
       const project = statsProject('focus-project', [done, first, second])
+      const {applyStamps,widgetData}=require(path.join(outDir,'lib','widgets.js'))
+      const meta={...defaultPlanMeta(),checkinTasks:[{id:'habit',title:'reading'}]}
+      const stamp={id:'a',habit:'habit',multiple:false,date:'2026-12-12',checkedAt:'2026-12-12T02:00:00Z',offset:480}
+      const ops=[stamp,{...stamp,id:'b',cancel:'a'},{...stamp,id:'c'}]
+      const recorded=applyStamps(meta,ops)
+      assert.deepEqual(recorded.checkinRecords.map(r=>r.id),['c'])
+      assert.equal(applyStamps(recorded,ops),recorded)
+      assert.equal(applyStamps(recorded,[{...stamp,id:'d',cancel:'wrong'}]),recorded)
+      assert.equal(applyStamps(meta,[{...stamp,multiple:true}]),meta)
+      const snapshot=widgetData(upsertPlanMeta([project],recorded),'2026-12-12')
+      assert.equal(widgetData(upsertPlanMeta([project],{...recorded,pomodoroSettings:{focusMinutes:42}}),'2026-12-12').focusMinutes,42)
+      assert.equal(snapshot.calendar.length,7)
+      assert.equal(snapshot.calendar[0].timeline.length,4)
+      assert.deepEqual(snapshot.calendar[0].habits[0].records,['c'])
+      assert.equal(snapshot.calendar[1].habits[0].records.length,0)
+      const widget = todayWidgetSnapshot([project,{...project,status:'archived'},{...project,isTemplate:true}], '2026-12-12')
+      assert.deepEqual(widget.slots.map(s=>s.range),['09:00–10:00','10:00–11:00','14:00–15:00'])
+      assert.deepEqual(Object.keys(widget.slots[0]).sort(),['end','range','start','title'])
+      assert.deepEqual(todayWidgetSnapshot([project],'2026-12-13').slots,[])
       const atNineThirty = pickTodayFocus([project], '2026-12-12', 9 * 60 + 30)
       assert.equal(atNineThirty.current?.task.id, 'focus-first')
       assert.equal(atNineThirty.next?.task.id, 'focus-second')
@@ -1959,6 +1980,60 @@ try {
         project('archived', [task('archived-task', { dueDate: '2026-12-07' })], { status: 'archived' }),
         project('template', [task('template-task', { dueDate: '2026-12-07' })], { isTemplate: true }),
       ]
+      const { androidPlan, currentSlot } = require(path.join(outDir, 'lib', 'androidPlan.js'))
+      const morning = androidPlan(projects, new Date('2026-12-07T08:59'))
+      assert.equal(new Set(morning.map(s=>s.wall.slice(0,10))).size,14)
+      assert.deepEqual(morning.slice(0,3).map(s=>s.reminders[0].kind),['overdue','due-today','important'])
+      assert.equal(morning[2].reminders.length,2)
+      assert.equal(morning[2].actionTypeId,'group')
+      const slot = morning[0]
+      const at = new Date('2026-12-07T09:05')
+      assert.equal(slot.actionTypeId,'task')
+      assert.equal(currentSlot(projects,slot.id,slot.signature,at).reminders.length,1)
+      assert.equal(currentSlot(projects,slot.id,slot.signature,new Date('2026-12-08T10:00')),undefined)
+      assert.equal(currentSlot(projects,slot.id,slot.signature,new Date('2026-12-07T08:55')),undefined)
+      assert.equal(currentSlot(projects,slot.id,'changed',at),undefined)
+      const single=[project('one',[task('only',{dueDate:'2026-12-07'})])]
+      const first=androidPlan(single,new Date('2026-12-07T08:00'))[0]
+      assert.equal(first.actionTypeId,'task')
+      const scheduledTask=single[0].stages[0].tasks[0]
+      scheduledTask.plannedSlots=[
+        {start:'2026-12-07T09:15',end:'2026-12-07T10:45'},
+        {start:'2026-12-07T23:45',end:'2026-12-08T00:15'}]
+      const daily=upsertPlanMeta(single,{...defaultPlanMeta(),reminderSettings:{
+        dailyPlanEnabled:true,dailyPlanTime:'08:35',taskAdvanceDays:0,taskReminderTime:'09:00',overdueEnabled:true}})
+      const schedule=androidPlan(daily,new Date('2026-12-07T07:00'),1)
+      assert.deepEqual(schedule.map(n=>n.reminders[0].kind),['daily-plan','due-today','slot-start','slot-start'])
+      assert.equal(schedule[0].schedule.at.getMinutes(),35)
+      assert.match(schedule[2].body,/09:15–10:45 · 1 小时 30 分钟/)
+      assert.match(schedule[3].body,/23:45–12-08 00:15 · 30 分钟/)
+      assert.equal(currentSlot(daily,schedule[2].id,schedule[2].signature,new Date('2026-12-07T09:16')).actionTypeId,'task')
+      scheduledTask.reminderEnabled=false
+      assert.equal(androidPlan(daily,new Date('2026-12-07T07:00'),1).length,0)
+      scheduledTask.reminderEnabled=true
+      assert.equal(androidPlan(single,new Date('2026-12-07T10:00'),1).length,1)
+      single[0].stages[0].tasks[0].status='done'
+      assert.equal(currentSlot(single,first.id,first.signature,at),undefined)
+      assert.equal(morning[0].schedule.at.getHours(), 9)
+      assert.equal(morning[0].title, '任务已逾期 2 天')
+      assert.ok(!schedule[0].body.includes('only'))
+      assert.match(schedule[0].body,/1 项任务/)
+      const overdue=androidPlan(projects,new Date('2026-12-23T08:00'),1).find(s=>s.reminders[0].kind==='overdue')
+      assert.equal(overdue.reminders.length,4)
+      assert.match(overdue.title,/4 项任务已逾期/)
+      assert.ok(overdue.body.includes('等任务已逾期'))
+      const {defaults}=require(path.join(outDir,'lib','androidPlan.js'))
+      const from=new Date('2026-12-07T07:00')
+      const temp=project('__planflow_inbox__',[task('temp',{plannedStart:'2026-12-07T09:15',plannedEnd:'2026-12-07T09:45'})],{isSystem:true})
+      const ordinary=project('normal',[task('regular',{plannedSlots:scheduledTask.plannedSlots})])
+      const starts=androidPlan([ordinary,temp],from,1,{...defaults,lead:5}).filter(r=>r.reminders[0].kind==='slot-start')
+      assert.deepEqual(starts.map(r=>r.wall),['2026-12-07T09:10','2026-12-07T23:40'])
+      assert.equal(starts[0].reminders.length,2)
+      assert.equal(starts[1].reminders[0].taskId,'regular')
+      assert.equal(androidPlan([ordinary],from,1,{...defaults,lead:-1}).filter(r=>r.reminders[0].kind==='slot-start').length,0)
+      assert.equal(androidPlan(projects,new Date('2026-12-07T07:00'),1,{...defaults,quiet:true,to:'10:00'}).length,0)
+      assert.equal(new Set(androidPlan(projects, new Date('2026-12-07T09:01')).map(s=>s.wall.slice(0,10))).size,13)
+      assert.deepEqual(androidPlan([]), [])
       const reminders = collectPushReminders(projects, '2026-12-07', { ownerKey: 'user-1' })
       assert.deepEqual(reminders.map(item => item.taskId), ['overdue', 'due-today', 'important-no-date', 'important-soon'])
       assert.equal(reminders[0].kind, 'overdue')
@@ -2048,6 +2123,9 @@ try {
     ['navigation page metadata and hash parsing are stable', () => {
       assert.equal(pageFromHash(''), 'home')
       assert.equal(pageFromHash('#settings'), 'settings')
+      assert.equal(pageFromHash('#widgets'), 'widgets')
+      assert.equal(PAGE_PARENTS.widgets, 'more')
+      assert.equal(isSecondaryPage('widgets'), true)
       assert.equal(pageFromHash('#/reviews'), 'reviews')
       assert.equal(pageFromHash('#not-a-page'), 'home')
       assert.equal(normalizePage('calendar'), 'calendar')

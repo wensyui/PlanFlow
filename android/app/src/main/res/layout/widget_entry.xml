@@ -1,0 +1,16 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/entry" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:paddingVertical="0dp" android:minHeight="48dp">
+    <LinearLayout android:id="@+id/node" android:layout_width="24dp" android:layout_height="match_parent" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:includeFontPadding="false" android:id="@+id/lead" android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1"/>
+        <ImageView android:scaleType="fitCenter" android:id="@+id/dot" android:layout_width="24dp" android:layout_height="24dp"/>
+        <TextView android:includeFontPadding="false" android:id="@+id/stem" android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/row_text" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+        <TextView android:includeFontPadding="false" android:id="@+id/caption" android:textStyle="bold" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:maxLines="1" android:ellipsize="end"/>
+        <TextView android:includeFontPadding="false" android:id="@+id/name" android:textStyle="bold" android:fontFamily="@font/han400" android:layout_width="match_parent" android:layout_height="wrap_content"  android:maxLines="1" android:ellipsize="end"/>
+        <ImageView android:id="@+id/bar" android:layout_width="match_parent" android:layout_height="14dp" android:scaleType="fitXY" android:visibility="gone"/>
+    </LinearLayout>
+    <TextView android:id="@+id/duration_rule" android:layout_width="1dp" android:layout_height="17dp"
+        android:layout_marginHorizontal="3dp" android:visibility="gone" android:importantForAccessibility="no"/>
+    <TextView android:includeFontPadding="false" android:id="@+id/right" android:textStyle="bold" android:layout_width="wrap_content" android:minWidth="52dp" android:layout_height="wrap_content" android:textSize="12sp" android:paddingHorizontal="3dp"  android:maxWidth="108dp" android:gravity="end|center_vertical" android:maxLines="1"/>
+</LinearLayout>

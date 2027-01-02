@@ -10,6 +10,7 @@ export type AppPage =
   | 'stats'
   | 'reviews'
   | 'templates'
+  | 'widgets'
   | 'settings'
   | 'ai'
   | 'assistant'
@@ -18,7 +19,7 @@ export type AppPage =
 
 export const APP_PAGES: AppPage[] = [
   'home', 'project-list', 'projects', 'calendar', 'important-days', 'inbox', 'schedule',
-  'checkin', 'stats', 'reviews', 'templates', 'settings', 'ai', 'assistant', 'data-management', 'more',
+  'checkin', 'stats', 'reviews', 'templates', 'widgets', 'settings', 'ai', 'assistant', 'data-management', 'more',
 ]
 
 export const PAGE_TITLES: Record<AppPage, string> = {
@@ -33,6 +34,7 @@ export const PAGE_TITLES: Record<AppPage, string> = {
   stats: '复盘统计',
   reviews: '复盘历史',
   templates: '项目模板',
+  widgets: '桌面小组件',
   settings: '设置与数据',
   ai: 'AI 管理',
   assistant: 'AI 助手',
@@ -45,7 +47,7 @@ export const PRIMARY_PAGES: AppPage[] = ['home', 'project-list', 'calendar', 'ch
 
 /** Pages reached from 「我的」 or a deeper entry. They hide the primary bottom nav on mobile. */
 export const SECONDARY_PAGES: AppPage[] = [
-  'important-days', 'inbox', 'schedule', 'templates', 'stats', 'reviews', 'settings', 'ai', 'assistant', 'data-management',
+  'important-days', 'inbox', 'schedule', 'templates', 'stats', 'reviews', 'widgets', 'settings', 'ai', 'assistant', 'data-management',
 ]
 
 /** Fallback parent when a secondary page is opened directly (no in-app history entry). */
@@ -57,6 +59,7 @@ export const PAGE_PARENTS: Partial<Record<AppPage, AppPage>> = {
   templates: 'more',
   stats: 'more',
   reviews: 'stats',
+  widgets: 'more',
   settings: 'more',
   ai: 'more',
   assistant: 'more',

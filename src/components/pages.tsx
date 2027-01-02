@@ -87,8 +87,8 @@ function TemplateThumb({visual,color}:{visual:TemplateVisual;color:string}) {
 type TaskRef = { p: Project; s: Stage; t: Task }
 type ReviewForm = { done: string; unfinished: string; reasons: string; next: string; projectId: string }
 
-export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout,aiAssistantEnabled=false}:{userEmail:string|null;onNavigate:(page:'important-days'|'inbox'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'assistant'|'settings')=>void;onLogin:()=>void;onLogout:()=>void;aiAssistantEnabled?:boolean}) {
-  type MoreLink = ['important-days'|'inbox'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'assistant'|'settings',ReactNode,string,string]
+export function MobileMorePage({showWidgets=false,userEmail,onNavigate,onLogin,onLogout,aiAssistantEnabled=false}:{showWidgets?:boolean;userEmail:string|null;onNavigate:(page:'important-days'|'inbox'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'assistant'|'widgets'|'settings')=>void;onLogin:()=>void;onLogout:()=>void;aiAssistantEnabled?:boolean}) {
+  type MoreLink = ['important-days'|'inbox'|'schedule'|'templates'|'stats'|'reviews'|'ai'|'assistant'|'widgets'|'settings',ReactNode,string,string]
   const links: MoreLink[] = [
     ['important-days',<CalendarDays size={18}/>,'重要日','倒计时与纪念日'],
     ['inbox',<Clock3 size={18}/>,'临时任务','收集和安排临时事务'],
@@ -99,6 +99,7 @@ export function MobileMorePage({userEmail,onNavigate,onLogin,onLogout,aiAssistan
     ['ai',<AiManagementMark size={18}/>,'AI 管理','服务、价格与用量'],
     ['settings',<Settings size={18}/>,'设置与数据','账号、同步与备份'],
   ]
+  if (showWidgets) links.splice(-1, 0, ['widgets',<Layers size={18}/>,'桌面小组件','添加组件与调整外观'])
   if (aiAssistantEnabled) links.splice(6, 0, ['assistant',<AiAssistantMark size={18}/>,'AI 助手','流式问答与任务操作'])
   return <>
     <div className="page-heading mobile-my-heading"><div><h1>我的</h1></div></div>

@@ -1,0 +1,7 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:gravity="bottom|fill_horizontal" android:height="6dp">
+        <vector android:width="120dp" android:height="6dp" android:viewportWidth="120" android:viewportHeight="6">
+            <path android:fillColor="#B5F4BF51" android:pathData="M0,2 Q36,1 76,2 L119,0 L120,4 Q80,4 55,5 L2,6Z"/>
+        </vector>
+    </item>
+</layer-list>

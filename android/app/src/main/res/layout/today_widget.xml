@@ -1,0 +1,26 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_card" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/paper" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitCenter" android:src="@drawable/widget_surface"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:id="@+id/inset" android:orientation="vertical" android:gravity="center_vertical" android:padding="10dp">
+        <LinearLayout android:id="@+id/heading" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+            <ImageView android:id="@+id/title_seal" android:layout_width="20dp" android:layout_height="22dp"
+                android:layout_marginStart="-1dp" android:layout_marginEnd="7dp" android:importantForAccessibility="no" android:visibility="gone"/>
+            <ImageView android:id="@+id/heading_icon" android:layout_width="19dp" android:layout_height="18dp" android:layout_marginEnd="4dp" android:visibility="gone"/>
+            <ImageView android:id="@+id/ink_title" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="28dp" android:scaleType="fitStart" android:visibility="gone"/>
+            <TextView android:includeFontPadding="false" android:id="@+id/widget_name" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="PlanFlow" android:textStyle="bold" android:textSize="14sp" android:textColor="#5059BD"/>
+            <TextView android:includeFontPadding="false" android:id="@+id/paper_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="PlanFlow" android:visibility="gone" android:fontFamily="@font/lxgwwenkaitc400" android:textSize="14sp" android:textColor="#5059BD"/>
+            <TextView android:includeFontPadding="false" android:id="@+id/neon_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="PlanFlow" android:visibility="gone" android:fontFamily="@font/han700" android:textStyle="bold|italic" android:textSize="14sp" android:textColor="#5059BD"/>
+            <TextView android:includeFontPadding="false" android:id="@+id/page_button" android:layout_width="48dp" android:layout_height="48dp" android:minWidth="48dp" android:gravity="center" android:maxLines="2" android:textStyle="bold" android:textSize="12sp"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/content" android:gravity="top" android:layout_weight="1" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="0dp"/>
+    </LinearLayout>
+    <TextView android:id="@+id/compact_page" android:layout_width="48dp" android:layout_height="48dp"
+        android:layout_gravity="top|end" android:gravity="center" android:visibility="gone"
+        android:includeFontPadding="false" android:fontFamily="sans-serif-medium"/>
+</FrameLayout>

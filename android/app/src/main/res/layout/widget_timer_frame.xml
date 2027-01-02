@@ -1,0 +1,15 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_card" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/paper" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitCenter" android:src="@drawable/widget_surface"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:id="@+id/inset" android:orientation="vertical" android:gravity="center_vertical" android:padding="10dp">
+        <LinearLayout android:id="@+id/heading" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+            <TextView android:includeFontPadding="false" android:id="@+id/widget_name" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:maxLines="1" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10dp" android:autoSizeMaxTextSize="16dp" android:autoSizeStepGranularity="1dp" android:text="PlanFlow" android:textStyle="bold" android:textSize="14sp" android:textColor="#5059BD"/>
+            <TextView android:includeFontPadding="false" android:id="@+id/widget_date" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+            <TextView android:includeFontPadding="false" android:id="@+id/page_button" android:layout_width="48dp" android:layout_height="48dp" android:minWidth="48dp" android:gravity="center" android:maxLines="2" android:textStyle="bold" android:textSize="12sp"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/content" android:gravity="center" android:layout_weight="1" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="0dp"/>
+    </LinearLayout>
+</FrameLayout>

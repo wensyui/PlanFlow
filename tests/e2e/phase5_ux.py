@@ -533,8 +533,11 @@ def test_mobile_navigation_all_pages(browser, url):
         page.wait_for_timeout(300)
         assert mobile_card.locator(".checkin-count-number").inner_text() == "1"
         count_size = page.evaluate("(el) => parseFloat(getComputedStyle(el).fontSize)", mobile_card.locator(".checkin-count-number").element_handle())
-        checked_button = mobile_card.get_by_role("button", name="今日已打卡")
-        assert checked_button.is_disabled()
+        checked_button = mobile_card.get_by_role("button", name="取消打卡")
+        assert checked_button.is_enabled()
+        checked_button.click()
+        assert mobile_card.locator(".checkin-count-number").inner_text() == "0"
+        mobile_card.get_by_role("button", name="打卡", exact=True).click()
         button_box = checked_button.bounding_box()
         assert count_size >= 40, count_size
         assert button_box and button_box["height"] >= 44, button_box
